@@ -1,0 +1,38 @@
+name: Feature request
+description: Suggest a new capability or parity improvement
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / use case
+      description: What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Source of parity / inspiration
+      options:
+        - Windows 11 File Explorer
+        - macOS Finder
+        - Linux desktop convention
+        - New idea (goes to Phase 14 parking lot unless promoted)
+  - type: input
+    id: phase
+    attributes:
+      label: Suggested phase / item (if known)
+      placeholder: e.g. Phase 14.10 parking lot
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I checked KESTREL-PLAN.md for an existing item
+          required: true

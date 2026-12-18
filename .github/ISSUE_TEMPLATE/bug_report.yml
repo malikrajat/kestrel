@@ -1,0 +1,60 @@
+name: Bug report
+description: Report a reproducible defect in Kestrel
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: "Please remove personal file names/paths from screenshots and logs before posting."
+  - type: input
+    id: version
+    attributes:
+      label: Kestrel version / commit
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11 x64
+        - Windows 11 Arm64
+        - Ubuntu 24.04+ (Wayland)
+        - Ubuntu 24.04+ (X11)
+        - Fedora Workstation
+        - Other Tier 2 Linux
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. ...\n2. ...\n3. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (optional)
+      description: Paste output from Settings → Advanced → Export diagnostics (review it for personal paths first).
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Suspected severity
+      options:
+        - P1 — data loss / crash / security (also report privately if security)
+        - P2 — broken core feature or parity
+        - P3 — polish / minor
+    validations:
+      required: true

@@ -1,0 +1,34 @@
+# Dependencies / build output
+node_modules/
+dist/
+target/
+*.tsbuildinfo
+.vite/
+coverage/
+playwright-report/
+test-results/
+
+# Tauri / local runtime data
+apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/target/
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# Editors / OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local env
+.env
+.env.*
+!.env.example
+
+# Benchmark / QA artifacts
+artifacts/
+bench-results/

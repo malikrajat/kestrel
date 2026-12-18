@@ -1,0 +1,174 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: Windows EXE setup + MSI fallback + MSIX
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Verify Microsoft Store readiness inputs
+        run: node scripts/verify-msix.mjs
+      - name: Security audit + SBOM
+        run: |
+          node scripts/security-audit.mjs
+          node scripts/generate-sbom.mjs
+      - name: Import Authenticode certificate (required for signed releases)
+        if: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'kestrel-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $pwd = ConvertTo-SecureString $env:WINDOWS_CERT_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pwd
+          Remove-Item $pfx -Force
+          "WINDOWS_CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Build NSIS EXE setup (primary) + MSI fallback (signed when a certificate is configured)
+        shell: pwsh
+        run: |
+          if ($env:WINDOWS_CERT_THUMBPRINT) {
+            $cfg = '{"bundle":{"windows":{"certificateThumbprint":"' + $env:WINDOWS_CERT_THUMBPRINT + '","digestAlgorithm":"sha256","timestampUrl":"http://timestamp.digicert.com"}}}'
+            pnpm --filter @kestrel/desktop tauri build --bundles nsis,msi --config $cfg
+          } else {
+            Write-Warning 'No Windows certificate configured; building unsigned NSIS EXE setup + MSI fallback.'
+            pnpm --filter @kestrel/desktop tauri build --bundles nsis,msi
+          }
+      - name: Pack MSIX for Microsoft Store (Store re-signs; signed locally when configured)
+        shell: pwsh
+        run: |
+          if ($env:WINDOWS_CERT_THUMBPRINT) {
+            node scripts/build-msix.mjs --skip-build --sign --thumbprint $env:WINDOWS_CERT_THUMBPRINT
+          } else {
+            Write-Warning 'No Windows certificate configured; packing unsigned MSIX (Microsoft Store re-signs submissions).'
+            node scripts/build-msix.mjs --skip-build
+          }
+      - name: Verify built MSIX hash and inputs
+        run: node scripts/verify-msix.mjs
+      - name: Generate SHA-256 checksums
+        run: node scripts/release-checksums.mjs
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/*.sha256
+            target/release/bundle/msix/*.msix
+            target/release/bundle/msix/*.sha256
+            target/release/bundle/msix/build-info.json
+            target/release/bundle/msi/*.msi
+            target/release/bundle/checksums.sha256
+            target/release/bundle/sbom.cdx.json
+          if-no-files-found: error
+
+  build-linux:
+    name: Linux AppImage + deb + rpm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev \
+            libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf rpm libfuse2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Security audit + SBOM
+        run: |
+          node scripts/security-audit.mjs
+          node scripts/generate-sbom.mjs
+      - name: Validate AppStream metadata
+        run: python3 -c "import xml.etree.ElementTree as ET; ET.parse('apps/desktop/src-tauri/linux/app.kestrel.desktop.metainfo.xml')"
+      - name: Build Linux bundles
+        run: pnpm --filter @kestrel/desktop tauri build --bundles appimage,deb,rpm
+      - name: Generate SHA-256 checksums
+        run: node scripts/release-checksums.mjs
+      - name: Sign Linux artifacts with GPG (optional; requires LINUX_GPG_PRIVATE_KEY)
+        if: ${{ secrets.LINUX_GPG_PRIVATE_KEY != '' }}
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+          LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
+        run: |
+          printf '%s' "$LINUX_GPG_PRIVATE_KEY" | gpg --batch --import
+          for f in target/release/bundle/appimage/*.AppImage target/release/bundle/deb/*.deb target/release/bundle/rpm/*.rpm target/release/bundle/checksums.sha256; do
+            [ -f "$f" ] || continue
+            gpg --batch --yes --pinentry-mode loopback --passphrase "$LINUX_GPG_PASSPHRASE" \
+              --local-user "$LINUX_GPG_KEY_ID" --detach-sign --armor "$f"
+          done
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/*.AppImage.asc
+            target/release/bundle/deb/*.deb
+            target/release/bundle/deb/*.deb.asc
+            target/release/bundle/rpm/*.rpm
+            target/release/bundle/rpm/*.rpm.asc
+            target/release/bundle/checksums.sha256
+            target/release/bundle/checksums.sha256.asc
+            target/release/bundle/sbom.cdx.json
+          if-no-files-found: error
+
+  publish-github-release:
+    name: Publish GitHub Release (tag builds)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create release and upload update assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          prerelease=()
+          case "$tag" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "Kestrel ${tag#v}" --generate-notes "${prerelease[@]}"
+          find artifacts -type f \( -name '*.exe' -o -name '*.msix' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.sha256' -o -name '*.asc' -o -name 'build-info.json' -o -name 'sbom.cdx.json' \) -print0 \
+            | xargs -0 -r gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber
