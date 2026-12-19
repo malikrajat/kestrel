@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["appimage", "deb", "rpm"],
+    "linux": {
+      "appimage": {
+        "files": {
+          "/usr/share/metainfo/app.kestrel.desktop.metainfo.xml": "linux/app.kestrel.desktop.metainfo.xml"
+        }
+      },
+      "deb": {
+        "depends": [],
+        "files": {
+          "/usr/share/metainfo/app.kestrel.desktop.metainfo.xml": "linux/app.kestrel.desktop.metainfo.xml",
+          "/usr/share/doc/kestrel/copyright": "../../../LICENSE"
+        }
+      },
+      "rpm": {
+        "depends": [],
+        "files": {
+          "/usr/share/metainfo/app.kestrel.desktop.metainfo.xml": "linux/app.kestrel.desktop.metainfo.xml",
+          "/usr/share/licenses/kestrel/LICENSE": "../../../LICENSE"
+        }
+      }
+    }
+  }
+}

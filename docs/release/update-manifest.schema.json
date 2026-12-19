@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://updates.kestrel.invalid/schemas/update-manifest-v1.json",
+  "title": "Kestrel signed update manifest (Phase 1 hook; finalized in Phase 13)",
+  "type": "object",
+  "required": ["schemaVersion", "version", "channel", "publishedAt", "notes", "platforms"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(?:-(?:beta|rc)\\.\\d+)?$"
+    },
+    "channel": { "enum": ["stable", "beta"] },
+    "publishedAt": { "type": "string", "format": "date-time" },
+    "notes": { "type": "string" },
+    "mandatory": { "type": "boolean", "default": false },
+    "rollbackFrom": { "type": "array", "items": { "type": "string" } },
+    "platforms": {
+      "type": "object",
+      "required": ["windows-x86_64", "linux-x86_64"],
+      "additionalProperties": {
+        "type": "object",
+        "required": ["url", "signature", "sizeBytes", "sha256"],
+        "additionalProperties": false,
+        "properties": {
+          "url": { "type": "string", "format": "uri", "pattern": "^https://" },
+          "signature": {
+            "type": "string",
+            "description": "Detached signature over the artifact (Tauri updater/minisign-compatible, verified before install)"
+          },
+          "sizeBytes": { "type": "integer", "minimum": 1 },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        }
+      }
+    },
+    "manifestSignature": {
+      "type": "string",
+      "description": "Detached signature over the canonical manifest body (excluding this field); verified before parsing updates"
+    }
+  }
+}

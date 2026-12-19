@@ -1,0 +1,61 @@
+[workspace]
+resolver = "2"
+members = [
+  "apps/desktop/src-tauri",
+  "crates/kestrel-archive",
+  "crates/kestrel-core",
+  "crates/kestrel-fs-local",
+  "crates/kestrel-metadata",
+  "crates/kestrel-ops",
+  "crates/kestrel-platform-win",
+  "crates/kestrel-platform-linux",
+  "crates/kestrel-power",
+  "crates/kestrel-preview",
+  "crates/kestrel-search",
+  "crates/kestrel-transfer",
+]
+
+[workspace.package]
+version = "1.4.0"
+edition = "2021"
+license = "MIT"
+authors = ["Rajat Malik"]
+
+[workspace.dependencies]
+kestrel-archive = { path = "crates/kestrel-archive" }
+kestrel-core = { path = "crates/kestrel-core" }
+kestrel-fs-local = { path = "crates/kestrel-fs-local" }
+kestrel-metadata = { path = "crates/kestrel-metadata" }
+kestrel-ops = { path = "crates/kestrel-ops" }
+kestrel-power = { path = "crates/kestrel-power" }
+kestrel-platform-win = { path = "crates/kestrel-platform-win" }
+kestrel-platform-linux = { path = "crates/kestrel-platform-linux" }
+kestrel-preview = { path = "crates/kestrel-preview" }
+kestrel-search = { path = "crates/kestrel-search" }
+kestrel-transfer = { path = "crates/kestrel-transfer" }
+
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "signal"] }
+tempfile = "3.27.0"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
+tracing-appender = "0.2.5"
+parking_lot = "0.13.0"
+notify = "8.2.2"
+zip = { version = "9.9.0", default-features = false, features = ["deflate", "aes-crypto"] }
+base64 = "0.23.1"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
+sevenz-rust2 = { version = "0.28.0", default-features = false, features = ["compress", "util", "aes256"] }
+flate2 = "1.1.11"
+tar = "0.4.44"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+libc = "0.2.191"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

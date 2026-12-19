@@ -41,6 +41,9 @@ test.describe("Phase 12 Nearby Transfer, share, actions, Quick Actions and prefe
     await page.getByTestId("context-share-nearby").click();
     const nearby = page.getByTestId("nearby-dialog");
     await expect(nearby).toBeVisible();
+    // Opening the panel never starts LAN discovery by itself; Refresh devices does.
+    await expect(nearby.getByTestId("nearby-device-nearby-demo")).toHaveCount(0);
+    await nearby.getByTestId("nearby-discover").click();
     await expect(nearby.getByTestId("nearby-device-nearby-demo")).toBeVisible();
     await expect(nearby.getByTestId("nearby-send-paths")).toContainText("notes.txt");
 

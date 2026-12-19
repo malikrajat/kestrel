@@ -1,0 +1,15 @@
+[package]
+name = "kestrel-fs-local"
+description = "Local filesystem streaming provider primitives for Kestrel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+kestrel-core.workspace = true
+notify.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

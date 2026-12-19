@@ -1,0 +1,15 @@
+[package]
+name = "kestrel-metadata"
+description = "Local file metadata extraction service for Kestrel (no Tauri dependency)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+image.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

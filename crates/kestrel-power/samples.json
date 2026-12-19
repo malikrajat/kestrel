@@ -1,0 +1,18 @@
+[
+  {
+    "path": "sample.hello/action.mjs",
+    "content": "// Sample Kestrel plugin action (API v1).\n// Receives the selected path as argv[2]; never invoked through a shell.\nimport fs from \"node:fs\";\nimport path from \"node:path\";\n\nconst target = process.argv[2] ?? \"\";\nif (!target) {\n  console.error(\"No path was provided.\");\n  process.exit(2);\n}\nconst stat = fs.statSync(target);\nconst summary = {\n  plugin: process.env.KESTREL_PLUGIN_ID ?? \"unknown\",\n  permissions: (process.env.KESTREL_PLUGIN_PERMISSIONS ?? \"\").split(\",\").filter(Boolean),\n  name: path.basename(target),\n  kind: stat.isDirectory() ? \"folder\" : \"file\",\n  bytes: stat.size,\n};\nconsole.log(JSON.stringify(summary));\n"
+  },
+  {
+    "path": "sample.hello/plugin.json",
+    "content": "{\n  \"apiVersion\": 1,\n  \"id\": \"sample.hello\",\n  \"name\": \"Sample: File Info Echo\",\n  \"version\": \"1.0.0\",\n  \"description\": \"Sample plugin that prints the name, size and declared permissions for selected items using Node.js. Read-only and safe to try.\",\n  \"author\": \"Kestrel\",\n  \"permissions\": [\"filesystem:read\"],\n  \"enabled\": true,\n  \"actions\": [\n    {\n      \"id\": \"echo-info\",\n      \"name\": \"Sample: Echo File Info\",\n      \"description\": \"Prints a JSON summary for each selected item.\",\n      \"runtime\": \"node\",\n      \"entry\": \"action.mjs\",\n      \"args\": [\"{path}\"],\n      \"confirm\": true,\n      \"readOnly\": true\n    }\n  ],\n  \"previewProviders\": [],\n  \"columnProviders\": [],\n  \"archiveProviders\": []\n}\n"
+  },
+  {
+    "path": "sample.notes-preview/plugin.json",
+    "content": "{\n  \"apiVersion\": 1,\n  \"id\": \"sample.notes-preview\",\n  \"name\": \"Sample: .kestrelnote Preview\",\n  \"version\": \"1.0.0\",\n  \"description\": \"Sample preview provider for .kestrelnote note files. Returns a JSON preview payload describing the first lines of the note.\",\n  \"author\": \"Kestrel\",\n  \"permissions\": [\"filesystem:read\"],\n  \"enabled\": true,\n  \"actions\": [],\n  \"previewProviders\": [\n    {\n      \"id\": \"notes\",\n      \"name\": \"Note preview\",\n      \"extensions\": [\".kestrelnote\"],\n      \"runtime\": \"node\",\n      \"entry\": \"preview.mjs\",\n      \"args\": [\"{path}\"]\n    }\n  ],\n  \"columnProviders\": [],\n  \"archiveProviders\": []\n}\n"
+  },
+  {
+    "path": "sample.notes-preview/preview.mjs",
+    "content": "// Sample Kestrel preview provider (API v1).\nimport fs from \"node:fs\";\nimport path from \"node:path\";\n\nconst target = process.argv[2] ?? \"\";\nif (!target) {\n  console.error(\"No path was provided.\");\n  process.exit(2);\n}\nconst text = fs.readFileSync(target, \"utf8\");\nconst lines = text.split(/\\r?\\n/);\nconsole.log(\n  JSON.stringify({\n    type: \"kestrelnote\",\n    fileName: path.basename(target),\n    lineCount: lines.length,\n    preview: lines.slice(0, 12).join(\"\\n\"),\n  }),\n);\n"
+  }
+]

@@ -1,0 +1,13 @@
+packages:
+  - "apps/desktop"
+
+minimumReleaseAgeExclude:
+  - '@tanstack/react-virtual@3.15.0'
+  - '@tanstack/virtual-core@3.21.0'
+  - '@types/react@19.3.4'
+  - vite@8.4.3
+
+onlyBuiltDependencies:
+  - "@biomejs/biome"
+  - "@tailwindcss/oxide"
+  - "esbuild"

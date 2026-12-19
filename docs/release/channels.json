@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "app": "app.kestrel.desktop",
+  "comment": "Channel configuration for the GitHub Releases update checker implemented in apps/desktop/src-tauri/src/updates.rs.",
+  "channels": {
+    "stable": {
+      "label": "Stable",
+      "githubEndpoint": "https://api.github.com/repos/{owner}/{repo}/releases/latest",
+      "autoCheckDefault": true,
+      "downloadRequiresUserAction": true
+    },
+    "beta": {
+      "label": "Beta (opt-in)",
+      "githubEndpoint": "https://api.github.com/repos/{owner}/{repo}/releases?per_page=20",
+      "autoCheckDefault": false,
+      "downloadRequiresUserAction": true
+    }
+  }
+}

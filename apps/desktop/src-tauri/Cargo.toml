@@ -1,0 +1,63 @@
+[package]
+name = "kestrel-desktop"
+description = "Kestrel desktop shell (Tauri 2) — Windows power. Finder flow. Kestrel speed."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "kestrel_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "kestrel"
+path = "src/main.rs"
+
+[features]
+# Used for production builds (Tauri CLI enables this when bundling): embeds
+# the built frontend instead of loading the Vite dev server URL.
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.1", features = [] }
+tauri-plugin-window-state = "2.5.1"
+tauri-plugin-single-instance = "2.5.5"
+kestrel-archive.workspace = true
+kestrel-core.workspace = true
+kestrel-fs-local.workspace = true
+kestrel-metadata.workspace = true
+kestrel-ops.workspace = true
+kestrel-power.workspace = true
+kestrel-preview.workspace = true
+kestrel-search.workspace = true
+kestrel-transfer.workspace = true
+notify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true
+parking_lot.workspace = true
+zip.workspace = true
+uuid.workspace = true
+base64.workspace = true
+image.workspace = true
+rusqlite.workspace = true
+minreq = { version = "3.0.0", default-features = false, features = ["https-native-tls", "json-using-serde"] }
+semver = "1.0.28"
+sha2 = "0.11.3"
+hex = "0.4.3"
+
+[target.'cfg(windows)'.dependencies]
+kestrel-platform-win.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+kestrel-platform-linux.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

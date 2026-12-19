@@ -1,0 +1,192 @@
+# Changelog
+
+All notable changes to Kestrel (formerly Explorer 2) are documented in this
+file. The format is based on [Keep a Changelog](https://keepachangelog.com/)
+and the project follows [Semantic Versioning](https://semver.org/).
+
+## [1.4.0] - 2026-12-19
+
+Offline-by-default hardening release. Every feature stays, but Kestrel no
+longer sends any network request on its own except the version check.
+
+### Added
+
+- Clear "Listening on your local network" warning with the live UDP/TCP ports
+  whenever Nearby Transfer's Discoverable switch is turned on (panel and
+  Settings).
+- Guard tests that lock the production CSP, core-window-only webview
+  capabilities, absence of developer tools in release builds, and confinement
+  of HTTP/socket code to the update module and Nearby Transfer node.
+- Documented network model, triggers, hardening and limits in `SECURITY.md`.
+
+### Changed
+
+- Update checks run once at startup (optional) and when "Check for updates
+  now" is clicked, but **downloads never start automatically**: the popup and
+  toast wait for an explicit click on Download update or Update now.
+- Opening This PC no longer scans the local network; discovery only runs when
+  you open Network, press Refresh, or connect to a server.
+- Opening Nearby Transfer no longer broadcasts a discovery request; click
+  Refresh devices to search. Nearby Transfer remains off by default and opens
+  zero network ports while off.
+- Tightened production page security policy (no remote origins, frames,
+  objects, manifests or wildcards; only the bundled PDF worker is allowed as a
+  worker) and kept webview permissions limited to core window controls.
+
+### Security
+
+- The downloaded update installer is re-hashed against its verified size and
+  SHA-256 record immediately before launch; swapped or unrecorded files are
+  blocked.
+- On Linux, app data/cache/log folders are restricted to your user account
+  (`0700`) and sensitive files (settings, databases, session/history, logs,
+  diagnostics, updates, device id, SQLite sidecars) to `0600`, including files
+  created by older builds.
+- Retired the legacy background auto-download setting; old settings files that
+  still contain `autoDownload` load safely and ignore the value.
+
+### Fixed
+
+- Clarified update, network and Nearby Transfer copy in Settings and the
+  Nearby panel so the user always knows when Kestrel can use the network.
+- Removed the confusing "Download updates automatically in the background"
+  switch from About & Updates.
+
+## [1.3.2] - 2026-12-18
+
+### Fixed
+
+- Removed spurious cloud overlay badges that appeared on ordinary local files
+  and folders in Explorer-style views.
+- Added distinct, Explorer-aligned file type icons so common file kinds are
+  easier to recognize at a glance in every view.
+
+### Changed
+
+- UI consistency polish across icon, list and detail views.
+
+## [1.3.1] - 2026-12-18
+
+### Fixed
+
+- Fixed disabled Rename, Duplicate, Cut, Copy, Delete and New Folder With Items
+  actions when right-clicking a folder shown in a parent column of Columns
+  view; actions now resolve the clicked ancestor folder and refresh the cached
+  column afterwards.
+
+### Changed
+
+- Navigation and selection polish in Columns view and related context menus.
+
+## [1.3.0] - 2026-12-18
+
+### Changed
+
+- Minor release with updated version metadata and refreshed desktop
+  installers.
+- Improved update pipeline and installer checksums/SBOM consistency.
+- General performance, navigation and UI polish, plus routine bug fixes.
+
+## [1.2.0] - 2026-12-18
+
+### Changed
+
+- Minor release with refreshed desktop installers and version metadata across
+  the app, packaging and documentation.
+- General stability, navigation and UI improvements, plus routine bug fixes.
+
+## [1.1.1] - 2026-12-18
+
+### Added
+
+- Automatic upgrade migration from the pre-rename Explorer 2 configuration and
+  data folders, preserving bookmarks, tags, comments, view memory, tabs,
+  recents, gallery sources and preferences.
+- Startup update popup with release notes and an explicit Update now action,
+  including Store builds redirecting to Microsoft Store.
+- Windows updates now prefer the NSIS setup `.exe` asset.
+
+### Fixed
+
+- Global Win+Shift+E shortcut now reliably reopens or focuses Kestrel after a
+  PC restart via the lightweight per-user background helper.
+- General bug fixes and stability improvements across startup, navigation and
+  UI flows.
+
+## [1.1.0] - 2026-12-18
+
+### Added
+
+- Windows global Win+Shift+E shortcut that also reopens Kestrel after closing
+  the window, backed by the lightweight background helper.
+- Taskbar Jump List quick actions and recent places.
+- Delta-only classic "Show more options" submenu on Windows 11.
+
+### Changed
+
+- Navigation and UI polish across shell integrations and context menus.
+
+## [1.0.0] - 2026-12-17
+
+First stable Kestrel release (renamed from Explorer 2), with the original
+Kestrel folder/wing icon and website https://kestrel.rajatmalik.dev.
+
+### Added
+
+- Complete Finder-style and Windows file-management feature set: seven
+  virtualized views (Icons, Tiles, Content, List, Details, Columns, Gallery),
+  Quick Look previews, tags, Smart Folders, search, Recents, Stack grouping and
+  Gallery timeline.
+- Safe background file operations with pause/resume/cancel, conflict
+  resolution, Trash/Recycle Bin restore, undo/redo, Job Center and crash
+  recovery journal.
+- Archive browsing/extraction/compression (ZIP, 7z, TAR, TAR.GZ, optional
+  AES-256), Quick Actions v2 (Create PDF from images, Convert image), custom
+  Actions, and shortcuts/aliases/symlink management.
+- Opt-in Nearby Transfer for encrypted LAN transfers between Windows and Linux
+  with 6-digit pairing codes.
+- Windows shell integration, WSL discovery, Linux XDG/Open With/portal
+  integration, This PC drive management, SMB/network discovery, cloud sync-root
+  detection and provider actions.
+- Developer right-click Copy Path As variants and Copy Folder Structure.
+- Privacy-first update checks, startup GitHub release notifications, verified
+  download and explicit install, diagnostics export and Microsoft Store
+  packaging.
+- Hardening: WCAG A/AA accessibility audit, keyboard/focus checks,
+  forced-colors/reduced-motion/zoom checks, performance and reliability tests,
+  SBOM/checksums and full documentation.
+
+### Fixed
+
+- Contrast, search layout, search suggestion/session behavior and strict
+  opt-in search indexing (no implicit Home indexing).
+- Accessible window tabs, ARIA grids/lists, dialog focus restore and
+  non-modal menus.
+- Upgraded `rustls` to 0.23.46, resolving RustSec advisories.
+
+## [0.2.0] - 2026-12-15
+
+Pre-Kestrel Explorer 2 preview release.
+
+### Added
+
+- Local browsing core with a streaming folder provider, file watcher,
+  breadcrumbs/editable path, sidebar, folder tree, Home, Recents, Go menu,
+  status bar, tabs, multi-window sessions and single-instance CLI.
+- Windows NSIS/MSI installer refresh.
+
+### Changed
+
+- Navigation, performance and UI polish across browsing flows, plus bug fixes.
+
+## [0.1.0] - 2026-12-15
+
+Initial pre-Kestrel Explorer 2 preview release.
+
+### Added
+
+- Tauri 2 + Rust workspace + React/TypeScript shell with typed IPC, versioned
+  settings, local logging/panic diagnostics, i18n and accessibility rails.
+- Native Windows shell icons/context menus/verb invocation and Linux
+  freedesktop icons/Open With/drag-out foundations.
+- First Windows and Linux installers/packages (NSIS, MSI, AppImage, deb, rpm).

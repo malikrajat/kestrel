@@ -1,0 +1,66 @@
+# Phase 14.09 Snap package template (Linux).
+#
+# Status: reference template only. snapcraft is not installed in the Phase 14
+# verification environment, so this manifest has NOT been built or validated
+# end-to-end. See docs/release/build.md ("Flatpak and Snap") for prerequisites
+# and known sandbox caveats.
+#
+# Snapcraft expects the project files in a `snap/` directory at the repository
+# root. From the repository root:
+#   pnpm install --frozen-lockfile
+#   pnpm --filter @kestrel/desktop build
+#   cargo build --release -p kestrel-desktop --features custom-protocol
+#   mkdir -p snap && cp packaging/snap/snapcraft.yaml snap/
+#   cp -r packaging/snap/gui snap/
+#   snapcraft pack --destructive-mode
+#
+# Build on Ubuntu 24.04 (core24) so the binary's glibc matches the base snap.
+name: kestrel
+title: Kestrel
+summary: Swift file manager: Windows power, Finder flow, Kestrel speed
+description: |
+  Windows power. Finder flow. Kestrel speed. Kestrel delivers Windows File
+  Explorer's file-management power with macOS Finder's navigation flow: seven
+  virtualized views, tabs and split panes, Quick Look previews, safe operations
+  with undo/redo, search, archives and Nearby Transfer. No telemetry, no
+  accounts and no cloud uploads.
+
+version: "1.4.0"
+base: core24
+grade: stable
+confinement: strict
+icon: snap/gui/kestrel.png
+
+apps:
+  kestrel:
+    command: bin/kestrel
+    extensions:
+      - gnome
+    plugs:
+      - home
+      - removable-media
+      - network
+      - network-bind
+      - gsettings
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - opengl
+      - unity7
+      - mount-observe
+
+parts:
+  kestrel:
+    plugin: nil
+    source: target/release
+    override-build: |
+      set -eux
+      install -Dm755 "$CRAFT_PART_SRC/kestrel" "$CRAFT_PART_INSTALL/bin/kestrel"
+    stage-packages:
+      - libwebkit2gtk-4.1-0
+      - libgtk-3-0t64
+      - libayatana-appindicator3-1
+      - librsvg2-2
+      - libxdo3
+      - xdg-utils

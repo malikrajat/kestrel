@@ -1,0 +1,23 @@
+[package]
+name = "kestrel-transfer"
+description = "Tauri-free Nearby Transfer protocol, pairing, discovery and encrypted LAN transfer engine for Kestrel (Phase 12)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+kestrel-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["net", "io-util"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "=0.26.4", default-features = false, features = ["ring", "tls12"] }
+rcgen = "0.14"
+sha2 = "0.11.3"
+hex = "0.4.3"
+uuid.workspace = true
+parking_lot.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

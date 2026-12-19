@@ -1,0 +1,24 @@
+[package]
+name = "kestrel-search"
+description = "Tauri-free search index, query parser, content extraction and gallery model for Kestrel (Phase 8)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+kestrel-core.workspace = true
+kestrel-metadata.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+parking_lot.workspace = true
+uuid.workspace = true
+zip.workspace = true
+flate2 = "1.1.11"
+time = { version = "0.3.55", features = ["local-offset"] }
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+kestrel-metadata.workspace = true

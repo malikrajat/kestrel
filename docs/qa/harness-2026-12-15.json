@@ -1,0 +1,37 @@
+{
+  "measuredAt": "2026-12-15T03:31:40.834Z",
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/160.0.8195.19 Safari/537.36",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "browserChannel": "chromium-bundled",
+  "rows": {
+    "mode": "rows",
+    "items": 100000,
+    "durationMs": 4013,
+    "frames": 241,
+    "avgFps": 60.06,
+    "p95FrameMs": 16.7,
+    "longFrames": 0
+  },
+  "tiles": {
+    "mode": "tiles",
+    "items": 10000,
+    "durationMs": 4021,
+    "frames": 241,
+    "avgFps": 59.93,
+    "p95FrameMs": 16.7,
+    "longFrames": 0
+  },
+  "jsHeap": {
+    "before": {
+      "usedJSHeapMB": 19.55,
+      "totalJSHeapMB": 26.32
+    },
+    "after": {
+      "usedJSHeapMB": 19.55,
+      "totalJSHeapMB": 26.32
+    }
+  }
+}

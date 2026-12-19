@@ -1,0 +1,65 @@
+# Phase 14.09 Flatpak manifest template (Linux).
+#
+# Status: reference template only. flatpak-builder is not installed in the
+# Phase 14 verification environment, so this manifest has NOT been built or
+# validated end-to-end. See docs/release/build.md ("Flatpak and Snap") for
+# prerequisites and known sandbox caveats.
+#
+# Build from the repository root:
+#   flatpak-builder --force-clean --user --install-deps-from=flathub \
+#     --repo=repo build-dir packaging/flatpak/app.kestrel.desktop.yml
+#   flatpak build-bundle repo Kestrel.flatpak app.kestrel.desktop
+#
+# The runtime/SDK and extensions below are matched version families
+# (org.gnome.Platform 46 uses the Freedesktop 24.08 SDK base). Bump runtime,
+# sdk and both sdk-extensions together when moving to a newer GNOME base.
+app-id: app.kestrel.desktop
+runtime: org.gnome.Platform
+runtime-version: "46"
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node20
+command: kestrel
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --share=network
+  # A file manager needs host filesystem access; GVFS mounts live under xdg-run.
+  - --filesystem=host
+  - --filesystem=xdg-run/gvfs:ro
+  - --filesystem=xdg-run/gvfsd
+  - --talk-name=org.freedesktop.portal.Desktop
+  - --talk-name=org.freedesktop.portal.FileChooser
+  - --talk-name=org.freedesktop.FileManager1
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.a11y.Bus
+  # WebKitGTK under Flatpak can fail to start with DMA-BUF renderers enabled.
+  - --env=WEBKIT_DISABLE_DMABUF_RENDERER=1
+modules:
+  - name: kestrel
+    buildsystem: simple
+    build-options:
+      build-args:
+        - --share=network
+      env:
+        PATH: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node20/bin:/app/bin:/usr/bin
+    build-commands:
+      - |
+        set -eux
+        corepack enable
+        corepack prepare pnpm@11.5.1 --activate
+        pnpm install --frozen-lockfile
+        pnpm --filter @kestrel/desktop build
+        cargo build --release -p kestrel-desktop --features custom-protocol
+      - install -Dm755 target/release/kestrel /app/bin/kestrel
+      - install -Dm644 packaging/flatpak/app.kestrel.desktop.desktop /app/share/applications/app.kestrel.desktop.desktop
+      - install -Dm644 packaging/flatpak/app.kestrel.desktop.metainfo.xml /app/share/metainfo/app.kestrel.desktop.metainfo.xml
+      - install -Dm644 apps/desktop/src-tauri/icons/32x32.png /app/share/icons/hicolor/32x32/apps/app.kestrel.desktop.png
+      - install -Dm644 apps/desktop/src-tauri/icons/128x128.png /app/share/icons/hicolor/128x128/apps/app.kestrel.desktop.png
+      - install -Dm644 apps/desktop/src-tauri/icons/128x128@2x.png /app/share/icons/hicolor/256x256/apps/app.kestrel.desktop.png
+    sources:
+      - type: dir
+        path: ../..

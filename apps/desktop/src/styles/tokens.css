@@ -1,0 +1,200 @@
+/* Kestrel design tokens (plan item 1.10).
+   Components never hard-code raw colors: everything resolves through these
+   custom properties so light/dark/high-contrast, density, accent and
+   reduced-motion changes apply live without a reload. */
+
+:root {
+  --font-ui:
+    "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Ubuntu", "Cantarell",
+    "Noto Sans", sans-serif;
+  --font-mono:
+    "Cascadia Mono", "Cascadia Code", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono",
+    monospace;
+  --font-scale: 1;
+
+  --text-xs: calc(0.6875rem * var(--font-scale));
+  --text-sm: calc(0.75rem * var(--font-scale));
+  --text-md: calc(0.8125rem * var(--font-scale));
+  --text-base: calc(0.875rem * var(--font-scale));
+  --text-lg: calc(1rem * var(--font-scale));
+  --text-xl: calc(1.25rem * var(--font-scale));
+  --text-2xl: calc(1.5rem * var(--font-scale));
+
+  /* Fluent/native desktop proportions: tighter control corners and calmer
+     flyout corners (no oversized web-style rounding). */
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+
+  --titlebar-height: 40px;
+  --commandbar-height: 46px;
+  --statusbar-height: 28px;
+  --row-height: 28px;
+  --control-height: 30px;
+  --control-height-sm: 26px;
+
+  --accent-default: #0a7cff;
+  /* Brand swatch stays #0a7cff; interactive fills/text derive a WCAG-AA
+     readable blue (≈5.3:1 with white, ≈4.95:1 on content surfaces). */
+  --accent-raw: var(--accent-user, var(--accent-default));
+  --accent: color-mix(in srgb, var(--accent-raw) 70%, black);
+  --accent-hover: color-mix(in srgb, var(--accent) 88%, black);
+  --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
+  --accent-contrast: #ffffff;
+  --accent-on: #ffffff;
+
+  /* Light theme: airy macOS Finder-inspired neutrals. The window chrome and
+     sidebar sit in soft cool grays while content is lifted just enough to feel
+     open and calm — never a wall of pure white (owner request). */
+  --bg-app: #e7e9ed;
+  --bg-titlebar: #f3f4f7;
+  --bg-surface: #f4f5f8;
+  --bg-elevated: #ffffff;
+  --bg-sidebar: #eaecf0;
+  --bg-content: #f6f7f9;
+  --bg-subtle: #eaedf1;
+  --bg-hover: rgba(15, 23, 42, 0.05);
+  --bg-active: rgba(15, 23, 42, 0.085);
+  --bg-selected: var(--accent-soft);
+  --bg-scrim: rgba(15, 23, 42, 0.32);
+  --border-subtle: #d9dde4;
+  --border-strong: #bec4cf;
+  --text-primary: #1b1d22;
+  --text-secondary: #575c67;
+  --text-tertiary: #5f6673;
+  --text-inverse: #ffffff;
+  --danger: #d13438;
+  --danger-soft: #fbe6e7;
+  --success: #15803d;
+  --success-soft: #dff3e4;
+  --warning: #9a5b00;
+  --warning-soft: #fbeed3;
+  --info: #0a7cff;
+  --info-soft: #e1efff;
+
+  /* Fallback item icon categories (Explorer-aligned distinct glyphs). */
+  --icon-file: var(--text-tertiary);
+  --icon-executable: #1f6fc5;
+  --icon-archive: #9a6412;
+  --icon-image: #0b7a70;
+  --icon-video: #6d3fc0;
+  --icon-audio: #b83273;
+  --icon-pdf: #c22f36;
+  --icon-document: #2b62a8;
+  --icon-spreadsheet: #237a4b;
+  --icon-presentation: #b34a1a;
+  --icon-code: #0d7168;
+  --icon-shortcut: var(--accent);
+  --icon-drive: var(--text-secondary);
+  --icon-network: #2563a8;
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.1);
+  --shadow-lg: 0 14px 36px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08);
+  --shadow-popover: 0 6px 18px rgba(15, 23, 42, 0.12), 0 0 0 1px var(--border-subtle);
+
+  --transition-fast: 100ms cubic-bezier(0.2, 0, 0, 1);
+  --transition-normal: 150ms cubic-bezier(0.2, 0, 0, 1);
+
+  /* Native caption-button states (shared by the custom title bar). */
+  --window-close-hover: #c42b1c;
+  --window-close-active: #b3261e;
+  --window-close-foreground: #ffffff;
+
+  --z-dropdown: 100;
+  --z-overlay: 200;
+  /* Toasts sit above the page but below modal dialogs so a notification can
+     never cover a dialog's footer/Close buttons (caught by e2e). */
+  --z-toast: 250;
+  --z-modal: 300;
+  --z-tooltip: 500;
+}
+
+[data-theme="dark"] {
+  --accent-default: #4da3ff;
+  --accent-raw: var(--accent-user, var(--accent-default));
+  /* Lighten the interactive accent in dark mode so accent text on accent-soft
+     surfaces stays ≥4.5:1 while dark text on solid fills stays high-contrast. */
+  --accent: color-mix(in srgb, var(--accent-raw) 65%, white);
+  --accent-hover: color-mix(in srgb, var(--accent) 88%, black);
+  --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
+  --accent-contrast: #ffffff;
+  --accent-on: #0b1220;
+  --bg-app: #1b1c20;
+  --bg-titlebar: #26282d;
+  --bg-surface: #282b31;
+  --bg-elevated: #31343c;
+  --bg-sidebar: #212328;
+  --bg-content: #1f2126;
+  --bg-subtle: #2c2f36;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active: rgba(255, 255, 255, 0.1);
+  --bg-scrim: rgba(0, 0, 0, 0.55);
+  --border-subtle: #3a3e47;
+  --border-strong: #4f5561;
+  --text-primary: #f4f5f7;
+  --text-secondary: #c7cad1;
+  --text-tertiary: #9aa1ae;
+  --text-inverse: #1a1a1a;
+  --danger: #ff6b6b;
+  --danger-soft: rgba(255, 107, 107, 0.16);
+  --success: #6ccb5f;
+  --success-soft: rgba(108, 203, 95, 0.16);
+  --warning: #fce100;
+  --warning-soft: rgba(252, 225, 0, 0.14);
+  --info: #4da3ff;
+  --info-soft: rgba(77, 163, 255, 0.16);
+  --icon-file: var(--text-tertiary);
+  --icon-executable: #74b9ff;
+  --icon-archive: #f0b44c;
+  --icon-image: #4fd1c5;
+  --icon-video: #b794f4;
+  --icon-audio: #f687b3;
+  --icon-pdf: #ff7b7b;
+  --icon-document: #90cdf4;
+  --icon-spreadsheet: #7bd88f;
+  --icon-presentation: #f6ad7a;
+  --icon-code: #5eead4;
+  --icon-shortcut: var(--accent);
+  --icon-drive: var(--text-secondary);
+  --icon-network: #90cdf4;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --shadow-popover: 0 6px 18px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--border-subtle);
+}
+
+[data-density="compact"] {
+  --row-height: 22px;
+  --control-height: 26px;
+  --control-height-sm: 22px;
+  --titlebar-height: 36px;
+  --commandbar-height: 40px;
+  --statusbar-height: 24px;
+}
+
+[data-reduced-motion="reduce"] {
+  --transition-fast: 0ms;
+  --transition-normal: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-reduced-motion="allow"]) {
+    --transition-fast: 0ms;
+    --transition-normal: 0ms;
+  }
+}
+
+/* High-contrast / forced-colors readiness */
+@media (forced-colors: active) {
+  :root {
+    --border-subtle: CanvasText;
+    --border-strong: CanvasText;
+    --shadow-popover: none;
+    --shadow-md: none;
+    --shadow-lg: none;
+  }
+}

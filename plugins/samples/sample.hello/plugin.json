@@ -1,0 +1,25 @@
+{
+  "apiVersion": 1,
+  "id": "sample.hello",
+  "name": "Sample: File Info Echo",
+  "version": "1.0.0",
+  "description": "Sample plugin that prints the name, size and declared permissions for selected items using Node.js. Read-only and safe to try.",
+  "author": "Kestrel",
+  "permissions": ["filesystem:read"],
+  "enabled": true,
+  "actions": [
+    {
+      "id": "echo-info",
+      "name": "Sample: Echo File Info",
+      "description": "Prints a JSON summary for each selected item.",
+      "runtime": "node",
+      "entry": "action.mjs",
+      "args": ["{path}"],
+      "confirm": true,
+      "readOnly": true
+    }
+  ],
+  "previewProviders": [],
+  "columnProviders": [],
+  "archiveProviders": []
+}

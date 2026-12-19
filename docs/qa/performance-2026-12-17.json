@@ -1,0 +1,243 @@
+{
+  "measuredAt": "2026-12-17T08:07:42.071Z",
+  "environment": {
+    "version": "10.0.26300",
+    "cpu": "Intel(R) Core(TM) i7-10850H CPU @ 2.70GHz",
+    "ramMB": 32540,
+    "build": "26300",
+    "cores": 6,
+    "os": "Microsoft Windows 11 Pro",
+    "logical": 12,
+    "diskFreeGB": 91.9
+  },
+  "fixture": {
+    "files": 11017,
+    "createMs": 3178
+  },
+  "startupWarm": [
+    {
+      "cdpReadyMs": 450,
+      "shellMs": 829,
+      "interactiveMs": 901
+    },
+    {
+      "cdpReadyMs": 451,
+      "shellMs": 751,
+      "interactiveMs": 792
+    },
+    {
+      "cdpReadyMs": 434,
+      "shellMs": 711,
+      "interactiveMs": 804
+    }
+  ],
+  "firstRunOnboarding": {
+    "cdpReadyMs": 986,
+    "shellMs": 1330,
+    "interactiveMs": 1453
+  },
+  "idle": {
+    "memory": {
+      "processes": 7,
+      "workingSetMB": 465.8,
+      "privateMB": 193,
+      "cpuSeconds": 2.77,
+      "breakdown": [
+        {
+          "name": "kestrel",
+          "wsMB": 41.3,
+          "privateMB": 12.9,
+          "cpuSeconds": 0.27
+        },
+        {
+          "name": "msedgewebview2",
+          "wsMB": 128.2,
+          "privateMB": 36.9,
+          "cpuSeconds": 1.17
+        },
+        {
+          "name": "msedgewebview2",
+          "wsMB": 25.3,
+          "privateMB": 6.1,
+          "cpuSeconds": 0.05
+        },
+        {
+          "name": "msedgewebview2",
+          "wsMB": 85.7,
+          "privateMB": 55.5,
+          "cpuSeconds": 0.38
+        },
+        {
+          "name": "msedgewebview2",
+          "wsMB": 52.1,
+          "privateMB": 15,
+          "cpuSeconds": 0.23
+        },
+        {
+          "name": "msedgewebview2",
+          "wsMB": 22.5,
+          "privateMB": 7,
+          "cpuSeconds": 0.05
+        },
+        {
+          "name": "msedgewebview2",
+          "wsMB": 110.8,
+          "privateMB": 59.7,
+          "cpuSeconds": 0.63
+        }
+      ]
+    },
+    "cpuPercent": 0,
+    "cpuSecondsDelta": 0
+  },
+  "themeSwitch": {
+    "samplesMs": [
+      19,
+      92,
+      25,
+      31
+    ],
+    "p50Ms": 31,
+    "p95Ms": 92
+  },
+  "navigation1k": {
+    "samplesMs": [
+      90,
+      92,
+      85,
+      133
+    ],
+    "p50Ms": 92,
+    "p95Ms": 133
+  },
+  "keyboardLatency": {
+    "samples": 16,
+    "p50Ms": 7.2,
+    "p95Ms": 10.1,
+    "maxMs": 10.1
+  },
+  "quickLook": {
+    "samplesMs": [
+      4,
+      3,
+      5,
+      4,
+      4,
+      4
+    ],
+    "p50Ms": 4,
+    "p95Ms": 5
+  },
+  "liveSearch1k": {
+    "samplesMs": [
+      138,
+      144,
+      117
+    ],
+    "p50Ms": 138
+  },
+  "navigation10k": {
+    "firstRowMs": 142,
+    "wallMs": 210
+  },
+  "loaded10k": {
+    "memory": {
+      "processes": 7,
+      "workingSetMB": 784.8,
+      "privateMB": 500.1,
+      "cpuSeconds": 23.56,
+      "breakdown": [
+        {
+          "name": "kestrel",
+          "wsMB": 83.9,
+          "privateMB": 51.9,
+          "cpuSeconds": 13.03
+        },
+        {
+          "name": "msedgewebview2",
+          "wsMB": 149.2,
+          "privateMB": 53.3,
+          "cpuSeconds": 2.59
+        },
+        {
+          "name": "msedgewebview2",
+          "wsMB": 25.3,
+          "privateMB": 6.1,
+          "cpuSeconds": 0.05
+        },
+        {
+          "name": "msedgewebview2",
+          "wsMB": 144.7,
+          "privateMB": 114.4,
+          "cpuSeconds": 2.08
+        },
+        {
+          "name": "msedgewebview2",
+          "wsMB": 56.1,
+          "privateMB": 19,
+          "cpuSeconds": 0.42
+        },
+        {
+          "name": "msedgewebview2",
+          "wsMB": 22.5,
+          "privateMB": 7,
+          "cpuSeconds": 0.05
+        },
+        {
+          "name": "msedgewebview2",
+          "wsMB": 303.2,
+          "privateMB": 248.4,
+          "cpuSeconds": 5.34
+        }
+      ]
+    }
+  },
+  "scroll10kDetails": {
+    "durationMs": 2011,
+    "frames": 105,
+    "avgFps": 52.07,
+    "p95FrameMs": 49.2,
+    "framesOver50ms": 3,
+    "finalScrollTop": 12020,
+    "domItems": 31
+  },
+  "viewSwitch10kIcons": {
+    "mountMs": 102
+  },
+  "scroll10kIcons": {
+    "durationMs": 2016,
+    "frames": 122,
+    "avgFps": 60.1,
+    "p95FrameMs": 17,
+    "framesOver50ms": 0,
+    "finalScrollTop": 12076.7998046875,
+    "domItems": 14
+  },
+  "rendered10kIcons": {
+    "domItems": 14
+  },
+  "quickLookMedia": {
+    "firstOpenMs": 34,
+    "samplesMs": [
+      9,
+      3,
+      10,
+      14
+    ],
+    "p50Ms": 10,
+    "p95Ms": 14
+  },
+  "summary": {
+    "startupWarmInteractiveMs": [
+      792,
+      804,
+      901
+    ],
+    "startupP50Ms": 804,
+    "startupP95Ms": 901,
+    "idleMemoryMB": 465.8,
+    "idlePrivateMB": 193,
+    "loaded10kMemoryMB": 784.8,
+    "idleCpuPercent": 0
+  }
+}

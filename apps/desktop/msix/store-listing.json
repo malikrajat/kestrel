@@ -1,0 +1,86 @@
+{
+  "displayName": "Kestrel",
+  "publisher": "Rajat Malik",
+  "shortDescription": "Windows power. Finder flow. Kestrel speed. A swift file manager for Windows 11 and newer.",
+  "description": "Kestrel is a swift, lightweight file manager for Windows 11 and newer. It pairs the file-management power of Windows File Explorer with the calm, column-based browsing flow of macOS Finder: tabs, a customisable sidebar, seven view modes (Icons, Tiles, Content, List, Details, Columns and Gallery), keyboard navigation, drag and drop with spring-loaded folders, tags, comments, metadata, Get Info, safe Trash with restore, undo/redo, conflict handling and a persistent operation engine designed for very large files and folders. Right-click developer shortcuts copy absolute, relative, quoted, Unix-style or Markdown paths and folder trees. No telemetry, no accounts, no ads, no bundled browser runtime.",
+  "whatsNew": "Startup GitHub release notifications with one-click download and install, a redesigned About & Updates panel with developer links, local UI error capture and diagnostics, a refreshed airy Finder-inspired palette, and verified Columns/keyboard navigation and terabyte-scale transfer handling.",
+  "category": "Developer tools",
+  "subcategory": "File management / Utilities",
+  "keywords": [
+    "file manager",
+    "kestrel",
+    "explorer",
+    "finder",
+    "columns",
+    "tabs",
+    "tags",
+    "trash",
+    "keyboard"
+  ],
+  "supportUrl": "https://kestrel.rajatmalik.dev",
+  "websiteUrl": "https://kestrel.rajatmalik.dev",
+  "privacyPolicyUrl": "https://kestrel.rajatmalik.dev/privacy",
+  "license": "MIT",
+  "pricing": "Free",
+  "ageRatingNotes": "No user-generated content, no ads, no social features, no location or sensitive data collection. Expected IARC rating: Everyone / 3+.",
+  "systemRequirements": {
+    "os": "Windows 11 (build 22000 or newer)",
+    "architecture": "x64 (Arm64 best-effort only when explicitly built)",
+    "memory": "4 GB RAM recommended",
+    "graphics": "DirectX 11-capable GPU recommended",
+    "notes": "Uses the Microsoft Edge WebView2 Runtime (preinstalled on Windows 11; the app package declares internetClient only for update checks)."
+  },
+  "declaredCapabilities": [
+    {
+      "name": "internetClient",
+      "restricted": false,
+      "justification": "Used only for optional GitHub Releases update checks (HTTPS to api.github.com / github.com) and for opening help/portfolio links in the default browser when the user clicks them. The app sends no telemetry and performs no other network requests."
+    },
+    {
+      "name": "runFullTrust",
+      "restricted": true,
+      "justification": "Kestrel is a full-trust Win32 file manager. It needs normal file-system access to browse, copy, move, rename, delete and restore files chosen by the user, shell integration for icons/context menus/Recycle Bin, and local SQLite storage for tags and operation recovery. It does not run services or drivers. A lightweight background helper is registered at sign-in so the global Win+Shift+E quick-launch shortcut keeps working when the main window is closed or right after a PC restart."
+    }
+  ],
+  "permissionsJustification": "internetClient is used only for optional GitHub release update checks when enabled in Settings. runFullTrust is required because Kestrel is a desktop file manager that reads and manages local files and folders under the user's control.",
+  "dataSafety": {
+    "telemetry": false,
+    "ads": false,
+    "accounts": false,
+    "tracksUsers": false,
+    "networkRequests": "Only HTTPS requests to GitHub Releases for the configured repository when update checks are enabled, plus links explicitly opened by the user.",
+    "localData": "Settings, local logs, SQLite metadata (tags/comments/view memory) and downloaded update installers stored under %APPDATA%\\Kestrel and %LOCALAPPDATA%\\Kestrel."
+  },
+  "screenshots": [
+    {
+      "file": "docs/store/screenshots/01-columns-light.png",
+      "caption": "Miller columns with preview pane and nested folders",
+      "minimumSize": "1366x768",
+      "recommendedSize": "1920x1080"
+    },
+    {
+      "file": "docs/store/screenshots/02-details-dark.png",
+      "caption": "Details view in dark mode with tags and metadata",
+      "minimumSize": "1366x768",
+      "recommendedSize": "1920x1080"
+    },
+    {
+      "file": "docs/store/screenshots/03-job-center.png",
+      "caption": "Job Center with progress, pause/resume and conflict handling",
+      "minimumSize": "1366x768",
+      "recommendedSize": "1920x1080"
+    },
+    {
+      "file": "docs/store/screenshots/04-about-updates.png",
+      "caption": "About & Updates with GitHub release notification",
+      "minimumSize": "1366x768",
+      "recommendedSize": "1920x1080"
+    }
+  ],
+  "submissionNotes": [
+    "Upload the unsigned MSIX from `pnpm msix`; Partner Center re-signs Store packages.",
+    "Copy Package/Identity/Name and Package/Identity/Publisher from Partner Center into apps/desktop/msix/store.config.json before the final package build.",
+    "Host docs/legal/privacy.md at the privacyPolicyUrl before submitting (or update store.config.json and store-listing.json to a public URL).",
+    "Capture the four screenshots from the real installed Windows 11 build at 1920x1080 (minimum 1366x768) and place them under docs/store/screenshots/."
+  ]
+}

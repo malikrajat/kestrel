@@ -1,0 +1,17 @@
+{
+  "$comment": "Microsoft Store / MSIX identity for Kestrel. After reserving the app name in Partner Center, copy Package/Identity/Name and Package/Identity/Publisher from Product identity into identityName and publisher. The defaults below build a locally testable unsigned package.",
+  "identityName": "RajatMalik.Kestrel",
+  "publisher": "CN=Rajat Malik",
+  "publisherDisplayName": "Rajat Malik",
+  "displayName": "Kestrel",
+  "shortName": "Kestrel",
+  "description": "Windows power. Finder flow. Kestrel speed. A swift file manager for Windows 11 and newer, inspired by macOS Finder and Windows File Explorer.",
+  "applicationId": "Kestrel",
+  "executable": "kestrel.exe",
+  "backgroundColor": "#0B1F35",
+  "minWindowsVersion": "10.0.22000.0",
+  "maxVersionTested": "10.0.26100.0",
+  "websiteUrl": "https://kestrel.rajatmalik.dev",
+  "supportUrl": "https://kestrel.rajatmalik.dev",
+  "privacyPolicyUrl": "https://kestrel.rajatmalik.dev/privacy"
+}

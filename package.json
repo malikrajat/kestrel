@@ -1,0 +1,36 @@
+{
+  "name": "kestrel",
+  "private": true,
+  "version": "1.4.0",
+  "description": "Kestrel — Windows power. Finder flow. Kestrel speed. Monorepo: Tauri 2 + Rust + React + TypeScript",
+  "license": "MIT",
+  "packageManager": "pnpm@11.5.1",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @kestrel/desktop dev",
+    "dev:web": "pnpm --filter @kestrel/desktop dev",
+    "build": "pnpm --filter @kestrel/desktop build",
+    "build:web": "pnpm --filter @kestrel/desktop build",
+    "tauri": "pnpm --filter @kestrel/desktop tauri",
+    "tauri:dev": "pnpm --filter @kestrel/desktop tauri dev",
+    "tauri:build": "pnpm --filter @kestrel/desktop tauri build",
+    "build:exe": "pnpm --filter @kestrel/desktop tauri build --no-bundle",
+    "start": "node scripts/run-exe.mjs",
+    "check": "biome check . && pnpm --filter @kestrel/desktop typecheck",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
+    "test": "pnpm --filter @kestrel/desktop test",
+    "test:e2e": "pnpm --filter @kestrel/desktop test:e2e",
+    "bench:ui": "pnpm --filter @kestrel/desktop bench:ui",
+    "msix": "node scripts/build-msix.mjs",
+    "verify:store": "node scripts/verify-msix.mjs",
+    "verify:security": "node scripts/security-audit.mjs",
+    "generate:sbom": "node scripts/generate-sbom.mjs",
+    "checksums": "node scripts/release-checksums.mjs"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11"
+  }
+}

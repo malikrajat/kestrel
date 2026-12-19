@@ -1,0 +1,23 @@
+{
+  "apiVersion": 1,
+  "id": "sample.notes-preview",
+  "name": "Sample: .kestrelnote Preview",
+  "version": "1.0.0",
+  "description": "Sample preview provider for .kestrelnote note files. Returns a JSON preview payload describing the first lines of the note.",
+  "author": "Kestrel",
+  "permissions": ["filesystem:read"],
+  "enabled": true,
+  "actions": [],
+  "previewProviders": [
+    {
+      "id": "notes",
+      "name": "Note preview",
+      "extensions": [".kestrelnote"],
+      "runtime": "node",
+      "entry": "preview.mjs",
+      "args": ["{path}"]
+    }
+  ],
+  "columnProviders": [],
+  "archiveProviders": []
+}

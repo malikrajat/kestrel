@@ -1,0 +1,18 @@
+[package]
+name = "kestrel-core"
+description = "Domain types, errors, locations and provider contracts for Kestrel (no Tauri dependency)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

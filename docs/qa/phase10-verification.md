@@ -1,0 +1,66 @@
+# Phase 10 verification — Drives, This PC, network, cloud and devices
+
+- **Date:** 2026-12-16
+- **Scope:** `KESTREL-PLAN.md` Phase 10 items 10.01–10.11 and exit gate.
+- **Windows host:** Windows 11 x64 (primary), WSL2 Ubuntu 24.04 available.
+- **Linux verification host:** WSL2 Ubuntu 24.04 (`/home/rajat_malik/kestrel-linux`, Rust 1.100.1, Node 24/pnpm 11).
+- **Decision record:** `docs/adr/ADR-008-drives-network-cloud.md`.
+
+## Implemented evidence by item
+
+| Item | Implementation evidence |
+|---|---|
+| 10.01 | `kestrel-core::phase10` DTOs (`DriveInfo`, `DriveToolInfo`, `ComputerOverview`, `PortableDevicesInfo`, capabilities flags); Windows `kestrel-platform-win::phase10` drive enumeration via Win32 (`GetLogicalDrives`/`GetDriveTypeW`/`GetVolumeInformationW`/`GetDiskFreeSpaceExW`, seek-penalty IOCTL for SSD/HDD, `WNetGetConnectionW` for mapped network drives); Linux `mounts.rs` + `phase10.rs` mountinfo+`lsblk --json`+`statvfs` drives incl. unmounted removable media; desktop `get_computer_overview`/`list_drives`/`get_drive_info`; `ComputerHub.tsx` sections (folders, drives with accessible capacity progress bars and keyboard navigation, network, cloud, Linux/WSL, portable fallback), sidebar drive tree with capacity indicators, drive/cloud icon glyphs, i18n strings. |
+| 10.02 | `DrivePropertiesDialog.tsx` (label, mount point, filesystem, total/used/free, type, read-only/removable flags, refresh, safe actions disabled with explanation). Core/desktop/Windows/Linux eject/unmount/mount validation returning `PROVIDER_UNSUPPORTED` for fixed/system drives. Windows native tool delegation (`format` shell verb, `dfrgui.exe`, BitLocker Control Panel, Sharing properties, Defender `MpCmdRun.exe` with typed absence, read-only `chkdsk`), ISO/VHD/VHDX/IMG mount via `Mount-DiskImage` with path via env var; Linux GNOME Disks (`gnome-disks`) delegation else typed absence, `udisksctl` mount/unmount/eject; UI confirmation/explanation before tool launch. Tests: Windows drive/tool/refusal/mount-validation unit tests, Linux drive/tool tests, UI/e2e/smoke dialog checks. |
+| 10.03 | UNC paths on Windows via existing local provider; Linux GVFS `gio mount` + `/run/user/<uid>/gvfs/...` FUSE path mapping and `gio` error parsing (auth failed/unreachable/timeout/not found/offline); polling watcher fallback (`kestrel-fs-local::watcher::watch_directory_polling`) used for UNC/GVFS paths in desktop watcher command; `resolve_path_input` recognizes UNC/GVFS/`This PC`/`Network`; address bar/breadcrumbs/path bar display UNC or GVFS URIs; credentials never in app config (Windows WNet/Credential Manager; Linux optional Secret Service keyring via `secret_store` with session-only fallback note). Tests: core URI/UNC helpers, Linux `normalizes_gio_uris_and_rejects_bad_input`, `parses_gio_and_avahi_discovery_output`, `maps_gio_failures_to_typed_errors`, `finds_gvfs_fuse_mount_directory_and_subpath`, watcher polling test, desktop path resolution checks. |
+| 10.04 | Windows WNet enumeration (`WNetOpenEnumW`/`WNetEnumResourceW`, server/share resources) and Linux `gio list network:///` + `avahi-browse` fallback, normalized to `NetworkDiscovery`/`NetworkResource`; desktop `discover_network` with 6 s timeout + cancellation request id and `source=timeout` result; `NetworkHub.tsx` (computers/shares expansion, loading/empty/error/timeout states with Retry/Cancel, recent servers, mapped drives, Map/Connect action); sidebar Network node; mock discovery delay helper for cancellation test (`Phase10.test.tsx`). |
+| 10.05 | Windows `map`/`connect_network` via `WNetAddConnection2W` (`CONNECT_CMD_SAVECRED` when remember selected, drive-letter validation, reconnect option) and `disconnect_network` via `WNetCancelConnection2W`; Linux `gio mount` SMB/URI connect with optional keyring password persistence and `gio mount -u` disconnect; recent servers persisted in `config/network.json` (URI/label/time only, dedupe/cap 30/remove/clear) via `Phase10Store`; `NetworkConnectDialog.tsx` (URI, drive letter, credentials, remember/bookmark, platform security copy); Settings/Sidebar/Home updates; mounted/connected server rows with disconnect. Tests: core parse/merge tests, `phase10_store` persistence tests, Windows validation/error tests, Linux connection/discovery tests, `Phase10.test.tsx` network scenarios, e2e phase10 network test, real smoke validation/discovery/recent-server clear. |
+| 10.06 | Windows cloud detection (`detect_cloud_roots`): OneDrive env + registry, iCloud only when actual sync root exists, Dropbox `info.json`, Google Drive, Nextcloud/ownCloud config parsing, custom roots; Linux detection in `detect_cloud_roots_in` (known folders + custom); dedupe/longest-path root matching; hide/show and add/remove custom roots persistent in `config/cloud.json` (`Phase10Store`); sidebar/Home v3/This PC cloud nodes; Settings → Cloud & Network toggles. Tests: core merge/dedupe/parser tests, Windows `detects_cloud_roots_without_fabricating_icloud`, Linux `detects_cloud_roots_and_builds_status`, desktop `phase10_store` tests, UI/e2e/settings tests, real smoke custom root add/persist/hide/show/remove + no fabricated iCloud. |
+| 10.07 | Windows cloud attributes via `MetadataExt` (recall-on-data-access/offline/pinned/cloud flags) → `cloud_status_from_windows_attributes`; Linux best-effort placeholder detection + documented limits; cloud-relevant shell verbs filtered by `is_cloud_verb_label` and executed through existing isolated shell helper, with `fallback_cloud_actions`; context menu cloud actions submenu, Details column (`entry-cloud-online-column`) and Details/Get Info cloud section; entry badges (`online-only`, `always keep`) and hydration spinner on open (`mock_phase10.ts` fixtures); typed failure notes; tests: core verb matching/attribute classification, UI placeholder badge/column/actions/hydration, real smoke custom-root status + provider actions. |
+| 10.08 | No Apple frameworks/accounts; iCloud root only shown when iCloud for Windows sync root exists; About & Updates cloud note + Settings Cloud & Network panel document that iCloud requires Apple's Windows client and Apple account; never fabricated in Windows/Linux detection and real smoke asserts absence when no root exists. |
+| 10.09 | Home hub v3 (`HomeHub.tsx`) adds drives summary and cloud summary; sidebar Locations section shows drives with capacity indicators, Network node, cloud roots, WSL/Linux entries; show/hide toggles persisted in settings (`sidebar.showDrives/showNetwork/showCloud`) via Settings → Cloud & Network (`CloudNetworkPanel.tsx`); expandable drive tree children with mountable/unmounted handling; accessible labels/tooltips; existing favorite/sidebar drag-drop unaffected. Tests: `Phase10.test.tsx` hub/settings scenarios, e2e phase10, real smoke hub/settings. |
+| 10.10 | **Decision: deferred to Phase 14.07** (ADR-008) with working "Open in system file manager" fallback (`open_system_file_manager` command; portable section in This PC hub; `portableDevices.deferred = true` with Phase 14.07 note in overview); no fabricated MTP devices; Control Panel/printers use fallback. Tests: real smoke asserts deferred decision note; `Phase10.test.tsx`/e2e assert portable section and system-file-manager call; desktop command test for `NOT_FOUND` on missing path. |
+| 10.11 | Verification runs below; added `Phase10.test.tsx` (7 scenarios), `e2e/phase10.spec.ts` (2 scenarios), `scripts/real-smoke-phase10.mjs` (39 PASS checks, `REAL_SMOKE_PHASE10_OK`), ADR-008, this QA doc; plan checkboxes/gates/status/progress log updated. |
+
+## Automated verification runs
+
+### Frontend (Windows host, 2026-12-16)
+
+- `pnpm exec biome check .` → clean (204 files).
+- `pnpm --filter @kestrel/desktop typecheck` → clean.
+- `pnpm --filter @kestrel/desktop test` → **34 files / 209 tests passed** (adds `Phase10.test.tsx` 7 scenarios covering This PC/drive properties/removable eject, cloud placeholder badges/columns/actions/hydration, network discovery/mapping/recent servers, discovery cancellation, Linux Computer/media/GVFS/Connect to Server, Cloud & Network settings/About iCloud; plus new `mock_phase10`/mock FS fixtures and command cases).
+- `pnpm --filter @kestrel/desktop build` → production build succeeded.
+- `pnpm --filter @kestrel/desktop test:e2e` → **41 passed, 6 skipped** (skipped are existing gated benchmark specs), including new `e2e/phase10.spec.ts` (2 scenarios: This PC/drive properties/cloud actions/Settings Cloud & Network; Network hub discovery/map/Connect dialog/recent servers/disconnect), with no visual snapshot changes required.
+
+### Rust — Windows 11 x64
+
+- `cargo fmt --all -- --check` → clean.
+- `cargo clippy --workspace --all-targets -- -D warnings` → clean.
+- `cargo test --workspace` → **260 passed, 2 ignored** (ignored are the existing manual benchmark tests).
+  - Per crate: core 49 (+8 Phase 10 helpers/tests); fs-local 16 (+1 ignored; Phase 10 polling watcher test); metadata 14; ops 18 + engine 17; platform-linux stub 1; platform-win 34 (+6 Phase 10 drive/cloud/network tests); preview 24; search 13 + 6 (+1 ignored); desktop 68 (+3 Phase 10 store/command tests).
+- `cargo build --release -p kestrel-desktop --features custom-protocol` → succeeded.
+- `pnpm --filter @kestrel/desktop smoke:phase10` → **REAL_SMOKE_PHASE10_OK** (real Tauri/WebView2 over CDP):
+  - Phase 10 Windows capabilities (`supportsDriveTools`, `supportsMountImages`, `supportsMapNetworkDrive`, `supportsNetworkDiscovery`, `supportsCloudProviderActions`, `supportsPortableDevices=false`);
+  - overview title "This PC", 7 standard folders, real drive list with fixed `C:\` capacity/type/source; drive info + Windows tools (Format, Defender, ...); portable decision note mentions Phase 14.07;
+  - fixed drive eject/unmount/mount → `PROVIDER_UNSUPPORTED`; unknown drive tool → `INVALID_INPUT`; missing `.iso` → `NOT_FOUND`, wrong extension → `INVALID_INPUT` (no destructive launch);
+  - `resolve_path_input` recognizes This PC/Network; invalid network URI / invalid drive letter / empty disconnect → `INVALID_INPUT`; discovery returns normalized result (`source=timeout` when no LAN answer);
+  - cloud roots normalized, no fabricated iCloud, custom sync folder added and persisted to `config/cloud.json`, cloud status detected for a fixture file, provider actions surfaced, hide/show/remove custom root persisted and reflected in overview;
+  - recent servers list/clear; `open_system_file_manager` missing path → `NOT_FOUND`;
+  - UI: sidebar This PC opens hub with real drive cards, drive properties dialog renders capacity/safe actions, Settings → Cloud & Network documents iCloud/credentials; clean window close (`EXE_EXIT code=0`).
+
+### Rust — Linux (WSL2 Ubuntu 24.04)
+
+- `cargo fmt --all -- --check` → clean.
+- `cargo clippy --workspace --all-targets -- -D warnings` → clean.
+- `cargo test --workspace` → **271 passed, 2 ignored** (core 51; fs-local 18 +1 ignored; metadata 14; ops 18 + 17; platform-linux 42 (+6 Phase 10 tests: GIO URI normalization/error mapping, GVFS mount dir mapping, network/avahi parsing, cloud roots/status, Linux drives/tools); preview 24; search 13 + 6 +1 ignored; desktop 68).
+- Frontend Linux branches are covered by the Linux mock platform in `Phase10.test.tsx`; Playwright e2e runs the OS-appropriate behavior when run on a Linux Chromium host in CI.
+
+## Residual / manual QA notes (documented gaps)
+
+- Real SMB server checks (valid auth, wrong password, unreachable host, disconnect mid-copy, mapped-drive reconnect at sign-in/Explorer restart) require a live SMB server/domain and remain manual QA; normalization, validation, typed error mapping, discovery timeout/cancellation, recent-server persistence and connect/disconnect flows are automated-tested with mocks/fixtures.
+- Real USB drive mount/eject/unmount and ISO/VHD/VHDX mount flows were not exercised destructively in automated runs (smoke verifies fixed-drive refusals, typed input validation, and image extension/missing-file errors; native Format/Optimize/BitLocker/Defender/chkdsk dialogs and UAC/elevation prompts remain manual QA).
+- Real cloud clients/accounts (OneDrive, iCloud for Windows, Dropbox, Google Drive, Nextcloud/ownCloud) and actual placeholder hydration/free-up/keep-on-device provider verbs depend on installed clients and accounts: detection, dedupe, hide/custom/remove persistence, attribute mapping, verb matching/fallbacks and custom-root status are automated-tested; provider-specific live behavior and codec/account differences remain manual QA.
+- Network discovery in the real smoke environment returned normalized `source=timeout` (no LAN SMB server responding); real LAN host/share expansion remains manual QA.
+- Linux interactive desktop checks — GVFS SMB connect via `gio mount`/Connect to Server, GNOME Disks format delegation, USB udisks2 mount/unmount/eject with polkit prompts — require a Linux desktop session and remain manual QA; WSL2 runs cover parsers, argument builders, GVFS path mapping, cloud fixture detection and polling watcher.
+- Portable devices/MTP are intentionally deferred to Phase 14.07 per ADR-008 with the "Open in system file manager" fallback verified in tests/smoke.
+- Remote GitHub Actions run remains pending push (local reproduction only).

@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.kestrel.desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Kestrel</name>
+  <summary>A swift, lightweight file manager for Windows 11+ and Linux</summary>
+  <developer id="dev.rajatmalik">
+    <name>Rajat Malik</name>
+  </developer>
+  <description>
+    <p>
+      Windows power. Finder flow. Kestrel speed. Kestrel delivers Windows File Explorer's
+      file-management power with macOS Finder's navigation and browsing flow in one swift,
+      lightweight native desktop application.
+    </p>
+    <ul>
+      <li>Seven virtualized views: Icons, Tiles, Content, List, Details, Columns and Gallery</li>
+      <li>Full keyboard operation, type-ahead selection, tabs, split panes and Quick Look previews</li>
+      <li>Safe file operations with undo/redo, conflict handling, Trash and recovery</li>
+      <li>Tags, Smart Folders, fast local search and optional content indexing (off by default)</li>
+      <li>Archive browsing and compression (ZIP, 7z, TAR, TAR.GZ), shortcuts/aliases and Nearby Transfer</li>
+    </ul>
+    <p>No telemetry, no accounts and no cloud uploads. Everything stays on your computer.</p>
+  </description>
+  <launchable type="desktop-id">Kestrel.desktop</launchable>
+  <url type="homepage">https://kestrel.rajatmalik.dev</url>
+  <url type="bugtracker">https://github.com/rajatmalik/kestrel/issues</url>
+  <project_group>Kestrel</project_group>
+  <categories>
+    <category>Utility</category>
+    <category>FileTools</category>
+    <category>FileManager</category>
+  </categories>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="1.4.0" date="2026-12-19">
+      <description>
+        <p>Kestrel 1.4.0: offline-by-default hardening with explicit update downloads and verified installer re-checks before launch, Nearby Transfer off with zero open ports until enabled, no automatic LAN scan on This PC, stricter page security and owner-only app data.</p>
+      </description>
+    </release>
+    <release version="1.3.2" date="2026-12-18">
+      <description>
+        <p>Kestrel 1.3.2: removes spurious cloud overlay badges from local items and adds distinct Explorer-aligned file type icons.</p>
+      </description>
+    </release>
+    <release version="1.3.1" date="2026-12-18">
+      <description>
+        <p>Kestrel 1.3.1: fixes context-menu item actions on ancestor folders in Columns view.</p>
+      </description>
+    </release>
+    <release version="1.3.0" date="2026-12-18">
+      <description>
+        <p>Kestrel 1.3.0: minor release with updated version metadata, refreshed desktop installers and general performance, navigation and UI polish.</p>
+      </description>
+    </release>
+    <release version="1.2.0" date="2026-12-18">
+      <description>
+        <p>Kestrel 1.2.0: minor release with refreshed desktop installers, version metadata updates and general stability, navigation and UI polish.</p>
+      </description>
+    </release>
+    <release version="1.1.1" date="2026-12-18">
+      <description>
+        <p>Kestrel 1.1.1: preserves bookmarks, tags, view memory, tabs and recents when upgrading from Explorer 2, adds the startup update popup with explicit Update now, prefers the NSIS setup for Windows updates and improves global shortcut reliability.</p>
+      </description>
+    </release>
+    <release version="1.1.0" date="2026-12-18">
+      <description>
+        <p>Kestrel 1.1.0: Windows global Win+Shift+E shortcut that also reopens Kestrel after closing the window, taskbar Jump List quick actions and recent places, and a delta-only classic "Show more options" submenu.</p>
+      </description>
+    </release>
+    <release version="1.0.0" date="2026-12-17">
+      <description>
+        <p>Kestrel 1.0.0 major release: Kestrel branding and original icon, full Windows/Linux file-management parity, developer copy-path and folder-structure tools, and hardening.</p>
+      </description>
+    </release>
+    <release version="0.2.0" date="2026-12-15">
+      <description>
+        <p>Explorer 2 0.2.0 (pre-Kestrel): local browsing, tabs and windows, session restore, sidebar, Home and Recents, plus installer and stability improvements.</p>
+      </description>
+    </release>
+    <release version="0.1.0" date="2026-12-15">
+      <description>
+        <p>Explorer 2 0.1.0 (pre-Kestrel): initial Tauri 2 + Rust + React shell with native file listings, typed IPC, settings, logging and Windows/Linux packages.</p>
+      </description>
+    </release>
+  </releases>
+</component>
