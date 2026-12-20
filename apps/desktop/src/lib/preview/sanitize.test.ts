@@ -75,6 +75,8 @@ describe("Phase 7 preview sanitization (items 7.02/7.08)", () => {
     expect(documentHtml).toContain("script-src 'none'");
     expect(documentHtml).toContain("connect-src 'none'");
     expect(documentHtml).toContain("frame-src 'none'");
+    expect(documentHtml).toContain("scrollbar-width:none");
+    expect(documentHtml).toContain("overflow-x:hidden");
     expect(documentHtml).toContain("<p>Hello</p>");
     expect(documentHtml).not.toContain("<script>alert(1)");
   });

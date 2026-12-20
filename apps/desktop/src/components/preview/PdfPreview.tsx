@@ -75,6 +75,7 @@ export function PdfPreview({
   const [numPages, setNumPages] = useState(pageCountHint ?? 0);
   const [pageNumber, setPageNumber] = useState(1);
   const [zoom, setZoom] = useState(compact ? 0.9 : 1.25);
+  const userZoomedRef = useRef(false);
   const [password, setPassword] = useState("");
   const [needsPassword, setNeedsPassword] = useState(encrypted);
   const [passwordError, setPasswordError] = useState<string | null>(null);
@@ -176,6 +177,8 @@ export function PdfPreview({
     setSearchStatus(null);
     setPasswordError(null);
     setNeedsPassword(encrypted);
+    userZoomedRef.current = false;
+    setZoom(compact ? 0.9 : 1.25);
     if (!dataBase64) {
       setLoading(false);
       setError(t("preview.pdf.unavailable"));
@@ -250,6 +253,7 @@ export function PdfPreview({
     if (!documentProxy || !containerRef.current) return;
     const width = containerRef.current.clientWidth;
     if (width <= 0) return;
+    userZoomedRef.current = true;
     void documentProxy
       .getPage(pageNumber)
       .then((page) => {
@@ -259,6 +263,49 @@ export function PdfPreview({
       })
       .catch(() => {});
   };
+
+  const fitCurrentPage = useCallback(() => {
+    const container = containerRef.current;
+    if (!documentProxy || !container) return;
+    const width = container.clientWidth;
+    const height = container.clientHeight;
+    if (width <= 0 || height <= 0) return;
+    void documentProxy
+      .getPage(pageNumber)
+      .then((page) => {
+        const unscaled = page.getViewport({ scale: 1 });
+        const next = Math.max(
+          0.25,
+          Math.min(4, Math.min((width - 32) / unscaled.width, (height - 32) / unscaled.height)),
+        );
+        const rounded = Number(next.toFixed(2));
+        setZoom((current) => (Math.abs(current - rounded) < 0.005 ? current : rounded));
+      })
+      .catch(() => {});
+  }, [documentProxy, pageNumber]);
+
+  // Default PDF preview fits the whole page into the preview window (no
+  // vertical or horizontal scrolling) until the user chooses a manual zoom.
+  useEffect(() => {
+    if (loading || !documentProxy || userZoomedRef.current) return;
+    fitCurrentPage();
+  }, [documentProxy, loading, fitCurrentPage]);
+
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element || !documentProxy || loading || typeof ResizeObserver === "undefined") return;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (userZoomedRef.current) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => fitCurrentPage());
+    });
+    observer.observe(element);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, [documentProxy, loading, fitCurrentPage]);
 
   const runSearch = async () => {
     if (!documentProxy) return;
@@ -349,7 +396,7 @@ export function PdfPreview({
   return (
     <div
       data-testid="preview-pdf"
-      className="flex h-full min-h-0 w-full flex-col bg-[var(--bg-subtle)]"
+      className="flex h-full min-h-0 min-w-0 w-full flex-col bg-[var(--bg-subtle)]"
     >
       <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1">
         <button
@@ -383,7 +430,10 @@ export function PdfPreview({
           type="button"
           aria-label={t("preview.pdf.zoomOut")}
           title={t("preview.pdf.zoomOut")}
-          onClick={() => setZoom((value) => Math.max(0.25, Number((value - 0.25).toFixed(2))))}
+          onClick={() => {
+            userZoomedRef.current = true;
+            setZoom((value) => Math.max(0.25, Number((value - 0.25).toFixed(2))));
+          }}
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
         >
           <ZoomOutIcon size={14} />
@@ -398,7 +448,10 @@ export function PdfPreview({
           type="button"
           aria-label={t("preview.pdf.zoomIn")}
           title={t("preview.pdf.zoomIn")}
-          onClick={() => setZoom((value) => Math.min(4, Number((value + 0.25).toFixed(2))))}
+          onClick={() => {
+            userZoomedRef.current = true;
+            setZoom((value) => Math.min(4, Number((value + 0.25).toFixed(2))));
+          }}
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
         >
           <ZoomInIcon size={14} />
@@ -511,7 +564,7 @@ export function PdfPreview({
           {t("common.loading")}
         </div>
       ) : (
-        <div ref={containerRef} className="scroll-area min-h-0 flex-1 overflow-auto p-4">
+        <div ref={containerRef} className="preview-scroll min-h-0 min-w-0 flex-1 p-4">
           <div className="relative mx-auto w-fit bg-white shadow-[var(--shadow-md)]">
             <canvas data-testid="pdf-canvas" ref={canvasRef} className="block" />
             <section

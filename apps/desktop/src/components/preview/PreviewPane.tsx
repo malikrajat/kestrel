@@ -57,7 +57,7 @@ export function PreviewPane() {
     return (
       <div
         data-testid="preview-multi-summary"
-        className="flex h-full flex-col gap-3 overflow-auto p-4"
+        className="preview-scroll flex h-full min-w-0 flex-col gap-3 p-4"
       >
         <div className="grid grid-cols-3 gap-2">
           {selectedEntries.slice(0, 6).map((entry) => (

@@ -68,6 +68,7 @@
     "label": "Navigation sidebar",
     "expand": "Expand sidebar",
     "collapse": "Collapse sidebar",
+    "showSidebar": "Show sidebar",
     "favorites": "Favorites",
     "recents": "Recents",
     "home": "Home",
@@ -1117,6 +1118,11 @@
   },
   "preview": {
     "truncated": "Showing a truncated preview.",
+    "viewMode": {
+      "label": "Preview mode",
+      "rendered": "Preview",
+      "raw": "Raw"
+    },
     "actions": {
       "open": "Open",
       "openWith": "Open With",
@@ -2300,10 +2306,10 @@
     "nearbyDiscoverable": "Make this device discoverable for Nearby Transfer (optional)",
     "nearbyHint": "Off by default. When enabled, other Kestrel instances on your local network can see this device and send files after you accept and confirm a pairing code. Nothing uses the cloud.",
     "whatsNewTitle": "What's new in {version}",
-    "whatsNew1": "Automatic maintenance: Kestrel cleans stale caches, rotated logs, old update downloads and temporary files in the background, keeping disk and memory use lean.",
-    "whatsNew2": "Security hardening: safer Windows editor and Open With command handling, plugin validation, and unused keyring commands removed from the app interface.",
-    "whatsNew3": "Offline by default remains: update checks stay optional, nothing downloads until you click, and Nearby Transfer opens zero ports until enabled.",
-    "whatsNew4": "Help bring Kestrel to macOS: an independent developer project, with community support via GitHub Sponsors linked in the README and FAQ.",
+    "whatsNew1": "Sidebar controls: collapse the navigation sidebar to a slim rail and expand it again from the sidebar, toolbar, View menu or Ctrl+B.",
+    "whatsNew2": "Clean previews without scrollbars: Markdown, HTML, code, tables and PDFs fit the preview window cleanly, with PDF pages opening fit-to-page.",
+    "whatsNew3": "Raw source view: switch Markdown, HTML and SVG previews between the formatted Preview and their actual Raw source code.",
+    "whatsNew4": "Minor release 1.6.0 refreshes version metadata, documentation and the Windows installer.",
     "skip": "Skip for now",
     "finish": "Finish setup",
     "tourTitle": "Quick tour (optional)",

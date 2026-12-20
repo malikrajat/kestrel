@@ -10,7 +10,9 @@ Smart Folders, aliases, Stacks) without any Apple frameworks or cloud dependency
    starting view, and optionally opt in to indexing your Home folder or making this PC discoverable
    for Nearby Transfer. Both privacy-sensitive options are **off by default**.
 2. Use the sidebar to jump to Home, Documents, Downloads, drives, network locations and cloud folders.
-   Right-click any folder/file to pin it to Favorites or Quick Access.
+   Collapse the sidebar with its own collapse button (or the toolbar toggle, View → Show sidebar, or
+   Ctrl+B) and expand it again from the slim rail. Right-click any folder/file to pin it to Favorites
+   or Quick Access.
 3. Open Settings (`Ctrl+,` or the gear button) for all preferences: Appearance, General, Views,
    Sidebar, Tags, Preview, Search, Integrations, Cloud & Network, Actions, Nearby Transfer, Toolbar,
    Advanced and About & Updates. Use **Reset section** or **Reset all** at the bottom, or export/import
@@ -38,7 +40,8 @@ Smart Folders, aliases, Stacks) without any Apple frameworks or cloud dependency
   right-click for duplicate/new tab to right/close others/move to new window. Tear off a tab to open a
   new window or drag tabs between windows.
 - **Preview & Details panes:** toggle with Alt+P / Alt+Shift+P or the toolbar buttons. Resize panes by
-  dragging the splitter (or keyboard arrows); widths persist.
+  dragging the splitter (or keyboard arrows); widths persist. Preview panes never show horizontal or
+  vertical scrollbars, and PDF pages fit the preview window by default.
 
 ## Selecting, copying and file operations
 
@@ -86,8 +89,10 @@ Smart Folders, aliases, Stacks) without any Apple frameworks or cloud dependency
 - Supported previews: images (including SVG/GIF/TIFF/AVIF where available), PDF (local PDF.js),
   text/code, CSV/JSON/XML, Markdown and sanitized HTML, audio/video with codec fallback, Office/ODF
   text, archive contents listing, fonts and metadata cards for folders/shortcuts/unknown files.
-- Images can be rotated left/right (overwrite with undo or save a copy). HTML/Markdown previews strip
-  scripts, inline handlers, remote images and unsafe links; links open only via allowlisted HTTPS hosts.
+- Images can be rotated left/right (overwrite with undo or save a copy). Markdown, HTML and SVG
+  previews include a **Preview / Raw** switch so you can read the rendered result or the actual source
+  code with line numbers and wrapping. HTML/Markdown previews strip scripts, inline handlers, remote
+  images and unsafe links; links open only via allowlisted HTTPS hosts.
 
 ## Search, indexing and Smart Folders
 

@@ -861,10 +861,21 @@ export function CommandBar() {
                       {allowLabels ? t("shell.viewMenu") : <SlidersIcon size={15} />}
                     </button>
                   </MenuTrigger>
-                  <MenuContent className="min-w-[250px]">
+                  <MenuContent className="max-h-[min(560px,calc(100vh-96px))] min-w-[250px] overflow-y-auto">
                     <MenuLabel>{t("shell.viewMenu")}</MenuLabel>
                     {viewMenuItems}
                     <MenuSeparator />
+                    <MenuCheckboxItem
+                      checked={!shell.sidebarCollapsed}
+                      onCheckedChange={(checked) =>
+                        void mutate((current) => ({
+                          ...current,
+                          shell: { ...current.shell, sidebarCollapsed: checked !== true },
+                        }))
+                      }
+                    >
+                      {t("sidebar.showSidebar")}
+                    </MenuCheckboxItem>
                     <MenuCheckboxItem
                       checked={settings.sidebar.pathBarEnabled}
                       onCheckedChange={(checked) =>

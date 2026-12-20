@@ -214,4 +214,36 @@ test.describe("Phase 2 local browsing (browser mock IPC)", () => {
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByTestId("path-bar")).toHaveCount(0);
   });
+
+  test("collapses, expands and persists the navigation sidebar from its controls and View menu", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByTestId("home-hub").waitFor();
+
+    const sidebar = page.getByTestId("sidebar");
+    await sidebar.getByTestId("sidebar-collapse").click();
+    await expect(page.getByTestId("sidebar")).toHaveCount(0);
+    await expect(page.getByTestId("sidebar-rail")).toBeVisible();
+    await expect(page.getByTestId("sidebar-expand")).toBeVisible();
+
+    await page.getByTestId("sidebar-expand").click();
+    await expect(page.getByTestId("sidebar")).toBeVisible();
+    await expect(page.getByTestId("sidebar-rail")).toHaveCount(0);
+
+    // Keyboard toggle collapses; View → Show sidebar restores.
+    await page.keyboard.press("Control+B");
+    await expect(page.getByTestId("sidebar-rail")).toBeVisible();
+    await page.getByTestId("toolbar-view-menu").click();
+    await page.getByRole("menuitemcheckbox", { name: "Show sidebar" }).click();
+    await expect(page.getByTestId("sidebar")).toBeVisible();
+
+    // Collapsed state persists across reloads.
+    await page.getByTestId("sidebar-collapse").click();
+    await expect(page.getByTestId("sidebar-rail")).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId("sidebar-rail")).toBeVisible();
+    await page.getByTestId("sidebar-expand").click();
+    await expect(page.getByTestId("sidebar")).toBeVisible();
+  });
 });

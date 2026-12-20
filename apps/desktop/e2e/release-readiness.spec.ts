@@ -2,21 +2,21 @@ import { expect, test } from "@playwright/test";
 
 const UPDATE_RESULT = {
   status: "update_available",
-  currentVersion: "1.5.0",
+  currentVersion: "1.6.0",
   channel: "stable",
   repository: "malikrajat/kestrel",
   checkedAtMs: Date.UTC(2026, 11, 18, 12, 0),
   update: {
-    version: "1.6.0",
-    tag: "v1.6.0",
-    name: "Kestrel 1.6.0",
+    version: "1.7.0",
+    tag: "v1.7.0",
+    name: "Kestrel 1.7.0",
     notes: "Preserves bookmarks, tags and updates with one click.",
-    releaseUrl: "https://github.com/malikrajat/kestrel/releases/tag/v1.6.0",
+    releaseUrl: "https://github.com/malikrajat/kestrel/releases/tag/v1.7.0",
     publishedAt: "2026-12-18T12:00:00Z",
     prerelease: false,
     asset: {
-      name: "Kestrel_1.6.0_x64-setup.exe",
-      url: "https://github.com/malikrajat/kestrel/releases/download/v1.6.0/Kestrel_1.6.0_x64-setup.exe",
+      name: "Kestrel_1.7.0_x64-setup.exe",
+      url: "https://github.com/malikrajat/kestrel/releases/download/v1.7.0/Kestrel_1.7.0_x64-setup.exe",
       sizeBytes: 4 * 1024 * 1024,
       sha256: "a".repeat(64),
       kind: "exe",
@@ -40,10 +40,10 @@ test.describe("Release readiness (mock IPC)", () => {
     // downloads anything before the user clicks.
     const updateDialog = page.getByTestId("update-dialog");
     await expect(updateDialog).toBeVisible({ timeout: 10_000 });
-    await expect(updateDialog).toContainText("Kestrel 1.6.0 is available");
+    await expect(updateDialog).toContainText("Kestrel 1.7.0 is available");
     await expect(updateDialog).toContainText("Preserves bookmarks, tags and updates");
     const availableToast = page.getByTestId("toast").last();
-    await expect(availableToast).toContainText("Kestrel 1.6.0 is available");
+    await expect(availableToast).toContainText("Kestrel 1.7.0 is available");
     await expect(availableToast.getByRole("button", { name: "Download update" })).toBeVisible();
     await updateDialog.getByTestId("update-dialog-update").click();
     await expect(page.getByTestId("toast").last()).toContainText("Update installer launched");
@@ -68,7 +68,7 @@ test.describe("Release readiness (mock IPC)", () => {
 
     const hero = dialog.getByTestId("about-hero");
     await expect(hero).toContainText("Kestrel");
-    await expect(hero).toContainText("v1.5.0");
+    await expect(hero).toContainText("v1.6.0");
     await expect(hero).toContainText("Built by Rajat Malik");
     await expect(hero).toContainText("MIT");
     await expect(hero).toContainText("Windows power. Finder flow. Kestrel speed.");
@@ -81,9 +81,9 @@ test.describe("Release readiness (mock IPC)", () => {
     await expect(updates.getByLabel("GitHub repository (owner/name)")).toHaveValue(
       "malikrajat/kestrel",
     );
-    await expect(updates).toContainText("Kestrel 1.6.0");
+    await expect(updates).toContainText("Kestrel 1.7.0");
     const available = updates.getByTestId("about-update-available");
-    await expect(available).toContainText("Version 1.6.0 is available");
+    await expect(available).toContainText("Version 1.7.0 is available");
     await expect(available).toContainText("Preserves bookmarks, tags and updates");
     await expect(available.getByRole("button", { name: /Install & restart/i })).toBeVisible();
 

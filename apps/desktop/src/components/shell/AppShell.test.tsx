@@ -63,6 +63,29 @@ describe("AppShell", () => {
     expect(useSettingsStore.getState().settings?.shell.sidebarCollapsed).toBe(false);
   });
 
+  it("collapses and expands the sidebar from its own controls and the View menu", async () => {
+    const user = userEvent.setup();
+    await renderApp();
+    const sidebar = screen.getByTestId("sidebar");
+    await user.click(within(sidebar).getByTestId("sidebar-collapse"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("sidebar")).not.toBeInTheDocument();
+    });
+    expect(screen.getByTestId("sidebar-rail")).toBeInTheDocument();
+    expect(useSettingsStore.getState().settings?.shell.sidebarCollapsed).toBe(true);
+
+    await user.click(screen.getByTestId("sidebar-expand"));
+    await screen.findByTestId("sidebar");
+    expect(screen.queryByTestId("sidebar-rail")).not.toBeInTheDocument();
+    expect(useSettingsStore.getState().settings?.shell.sidebarCollapsed).toBe(false);
+
+    await user.click(screen.getByTestId("toolbar-view-menu"));
+    await user.click(await screen.findByRole("menuitemcheckbox", { name: "Show sidebar" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("sidebar")).not.toBeInTheDocument();
+    });
+  });
+
   it("supports Ctrl+B and Alt+P / Alt+Shift+P shortcuts outside text inputs", async () => {
     await renderApp();
     expect(screen.queryByTestId("preview-pane")).not.toBeInTheDocument();

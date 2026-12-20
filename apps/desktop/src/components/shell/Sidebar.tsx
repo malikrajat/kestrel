@@ -136,7 +136,7 @@ function SidebarSection({
         type="button"
         aria-expanded={!collapsed}
         onClick={() => onToggle(id)}
-        className="flex h-6 w-full cursor-pointer items-center gap-1 rounded-[var(--radius-sm)] px-1 text-left text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
+        className="flex h-6 w-full cursor-pointer items-center gap-1 rounded-[var(--radius-sm)] px-1 pr-8 text-left text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
       >
         {collapsed ? <ChevronRightIcon size={11} /> : <ChevronDownIcon size={11} />}
         <span>{title}</span>
@@ -600,8 +600,11 @@ export function Sidebar() {
       tabIndex={-1}
       aria-label={t("sidebar.label")}
       onKeyDown={handleNavKeyDown}
-      className="flex h-full min-h-0 flex-col bg-[var(--bg-sidebar)] focus:outline-none"
+      className="relative flex h-full min-h-0 flex-col bg-[var(--bg-sidebar)] focus:outline-none"
     >
+      <div className="absolute right-1.5 top-1.5 z-10 rounded-[var(--radius-sm)] bg-[var(--bg-sidebar)]">
+        <SidebarCollapseButton />
+      </div>
       <div className="scroll-area flex flex-1 flex-col px-2 py-2">
         {sidebar?.showFavorites !== false ? (
           <SidebarSection
@@ -1654,28 +1657,41 @@ export function SidebarRail() {
       shell: { ...current.shell, sidebarCollapsed: false },
     }));
   return (
-    <div className="flex h-full w-12 flex-col items-center gap-2 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] py-2">
-      <IconButton label={t("sidebar.expand")} tooltip={t("sidebar.expand")} onClick={expand}>
+    <nav
+      id="sidebar"
+      data-testid="sidebar-rail"
+      data-focus-region="sidebar"
+      tabIndex={-1}
+      aria-label={t("sidebar.label")}
+      className="flex h-full w-12 shrink-0 flex-col items-center gap-2 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] py-2 focus:outline-none"
+    >
+      <IconButton
+        label={t("sidebar.expand")}
+        tooltip={`${t("sidebar.expand")} (Ctrl+B)`}
+        data-testid="sidebar-expand"
+        onClick={expand}
+      >
         <ChevronRightIcon />
       </IconButton>
-      <span className="mt-1 text-[var(--text-tertiary)]">
+      <span className="mt-1 text-[var(--text-tertiary)]" aria-hidden="true">
         <StarIcon size={15} />
       </span>
-      <span className="text-[var(--text-tertiary)]">
+      <span className="text-[var(--text-tertiary)]" aria-hidden="true">
         <HomeIcon size={15} />
       </span>
-    </div>
+    </nav>
   );
 }
 
-/** Small helper button used by tests and future tab-strip collapse affordances. */
+/** In-sidebar toggle that collapses the navigation pane into its slim rail. */
 export function SidebarCollapseButton() {
   const mutate = useSettingsStore((state) => state.mutate);
   return (
     <IconButton
       label={t("sidebar.collapse")}
-      tooltip={t("sidebar.collapse")}
+      tooltip={`${t("sidebar.collapse")} (Ctrl+B)`}
       size="sm"
+      data-testid="sidebar-collapse"
       onClick={() =>
         void mutate((current) => ({
           ...current,

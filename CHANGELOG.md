@@ -4,6 +4,36 @@ All notable changes to Kestrel (formerly Explorer 2) are documented in this
 file. The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [1.6.0] - 2026-12-20
+
+### Added
+
+- Navigation sidebar controls: collapse the sidebar into a slim rail with the
+  new button in the sidebar itself, expand it from the rail, toggle it from the
+  command bar or View menu, or press `Ctrl+B`. The collapsed state persists.
+- Preview / Raw source switch for Markdown, HTML and SVG previews, showing the
+  actual file text with line numbers and optional line wrapping. Other
+  converted previews stay rendered by default.
+- Preview content is now fitted to the preview window: Markdown, HTML, code,
+  CSV and archive previews wrap/constrain content so horizontal scrollbars do
+  not appear, and preview surfaces hide vertical/horizontal scrollbar chrome.
+
+### Changed
+
+- PDF previews now fit the full page to the preview window automatically on
+  open and resize (until you choose a zoom level); Fit width still works.
+- Markdown/HTML preview typography constrains tables, code blocks and images to
+  the preview width, and Markdown/HTML text is selectable.
+- Minor version bump to 1.6.0 with refreshed version metadata, onboarding
+  What's new notes, SBOM and Windows installer.
+
+### Fixed
+
+- Preview panes and Quick Look no longer show unintended horizontal or vertical
+  scrollbars when viewing long or wide documents.
+- Markdown links inside rendered previews keep working after switching between
+  Preview and Raw modes.
+
 ## [1.5.0] - 2026-12-20
 
 ### Changed

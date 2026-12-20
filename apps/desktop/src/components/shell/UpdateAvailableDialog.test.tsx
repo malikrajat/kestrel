@@ -10,21 +10,21 @@ import { useUpdatesStore } from "@/stores/updates";
 
 const availableResult: UpdateCheckResult = {
   status: "update_available",
-  currentVersion: "1.5.0",
+  currentVersion: "1.6.0",
   channel: "stable",
   repository: "malikrajat/kestrel",
   checkedAtMs: Date.UTC(2026, 11, 18, 12, 0),
   update: {
-    version: "1.6.0",
-    tag: "v1.6.0",
-    name: "Kestrel 1.6.0",
+    version: "1.7.0",
+    tag: "v1.7.0",
+    name: "Kestrel 1.7.0",
     notes: "Preserves bookmarks and tags across upgrades.",
-    releaseUrl: "https://github.com/malikrajat/kestrel/releases/tag/v1.6.0",
+    releaseUrl: "https://github.com/malikrajat/kestrel/releases/tag/v1.7.0",
     publishedAt: "2026-12-18T12:00:00Z",
     prerelease: false,
     asset: {
-      name: "Kestrel_1.6.0_x64-setup.exe",
-      url: "https://github.com/malikrajat/kestrel/releases/download/v1.6.0/Kestrel_1.6.0_x64-setup.exe",
+      name: "Kestrel_1.7.0_x64-setup.exe",
+      url: "https://github.com/malikrajat/kestrel/releases/download/v1.7.0/Kestrel_1.7.0_x64-setup.exe",
       sizeBytes: 5 * 1024 * 1024,
       sha256: "a".repeat(64),
       kind: "exe",
@@ -62,7 +62,7 @@ describe("UpdateAvailableDialog", () => {
       await useUpdatesStore.getState().check({ manual: false });
     });
     expect(await screen.findByTestId("update-dialog")).toHaveTextContent(
-      "Kestrel 1.6.0 is available",
+      "Kestrel 1.7.0 is available",
     );
     expect(screen.getByTestId("update-dialog")).toHaveTextContent(
       "Preserves bookmarks and tags across upgrades.",

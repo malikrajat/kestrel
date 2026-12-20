@@ -523,6 +523,73 @@ describe("Phase 7 previews, Quick Look, panes and Quick Actions", () => {
     expect(useToastStore.getState().toasts).toHaveLength(0);
   });
 
+  it("switches Markdown, HTML and SVG previews between rendered output and raw source without preview scrollbars", async () => {
+    const user = userEvent.setup();
+    const markdownDoc = baseDoc({
+      kind: "markdown",
+      name: "notes.md",
+      content: {
+        type: "text",
+        text: "# Title\n\n**Bold** example",
+        encoding: "UTF-8",
+        language: "markdown",
+        lineCount: 3,
+        totalBytes: 24,
+      },
+    });
+    const { rerender } = render(<PreviewRenderer doc={markdownDoc} />);
+    const renderedMarkdown = screen.getByTestId("preview-markdown");
+    expect(renderedMarkdown).toHaveTextContent("Title");
+    expect(renderedMarkdown).toHaveClass("preview-scroll");
+
+    await user.click(screen.getByTestId("preview-mode-raw"));
+    expect(screen.queryByTestId("preview-markdown")).not.toBeInTheDocument();
+    const markdownSource = screen.getByTestId("preview-markdown-source");
+    expect(markdownSource).toHaveTextContent("# Title");
+    expect(markdownSource).toHaveTextContent("**Bold** example");
+    await user.click(screen.getByTestId("preview-mode-rendered"));
+    expect(screen.getByTestId("preview-markdown")).toHaveTextContent("Bold");
+
+    const htmlSourceText = "<h1>Hello</h1><script>alert(1)</script>";
+    const htmlDoc = baseDoc({
+      kind: "html",
+      name: "page.html",
+      content: {
+        type: "text",
+        text: htmlSourceText,
+        encoding: "UTF-8",
+        language: "html",
+        lineCount: 1,
+        totalBytes: htmlSourceText.length,
+      },
+    });
+    rerender(<PreviewRenderer doc={htmlDoc} />);
+    const iframe = screen.getByTestId("preview-html") as HTMLIFrameElement;
+    expect(iframe.getAttribute("srcdoc")).toContain("scrollbar-width:none");
+    expect(iframe.getAttribute("srcdoc")).toContain("overflow-x:hidden");
+    await user.click(screen.getByTestId("preview-mode-raw"));
+    expect(screen.queryByTestId("preview-html")).not.toBeInTheDocument();
+    const htmlSource = screen.getByTestId("preview-html-source");
+    expect(htmlSource).toHaveTextContent("<h1>Hello</h1>");
+    expect(htmlSource).toHaveTextContent("<script>alert(1)</script>");
+
+    const svgText =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="red"/></svg>';
+    rerender(
+      <PreviewRenderer
+        doc={baseDoc({
+          kind: "svg",
+          name: "shape.svg",
+          content: { type: "svg", svg: svgText, width: 20, height: 20 },
+        })}
+      />,
+    );
+    expect(screen.getByTestId("preview-svg")).toBeInTheDocument();
+    await user.click(screen.getByTestId("preview-mode-raw"));
+    expect(screen.queryByTestId("preview-svg")).not.toBeInTheDocument();
+    expect(screen.getByTestId("preview-svg-source")).toHaveTextContent("<rect");
+  });
+
   it("shows preview cache management in Settings and clears both caches", async () => {
     const user = userEvent.setup();
     await openFolder("Documents");

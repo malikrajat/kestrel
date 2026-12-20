@@ -496,7 +496,7 @@ export function QuickLook() {
           {showIndex ? (
             <div
               data-testid="quicklook-index"
-              className="scroll-area min-h-0 flex-1 overflow-auto bg-[var(--bg-content)] p-5"
+              className="preview-scroll min-h-0 flex-1 bg-[var(--bg-content)] p-5"
             >
               <div className="grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-3">
                 {selectedEntries.map((entry) => (
@@ -522,7 +522,7 @@ export function QuickLook() {
             </div>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-              <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-content)]">
+              <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-content)]">
                 {preview.status === "loading" || preview.status === "idle" ? (
                   <div
                     data-testid="quicklook-loading"
@@ -560,7 +560,7 @@ export function QuickLook() {
               <aside
                 data-testid="quicklook-panel"
                 aria-label={t("preview.quickLook.details")}
-                className="scroll-area flex w-full shrink-0 flex-col gap-3 overflow-auto border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 md:w-[260px] md:border-l md:border-t-0"
+                className="preview-scroll flex w-full shrink-0 flex-col gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 md:w-[260px] md:border-l md:border-t-0"
               >
                 <div>
                   <p className="break-words text-[length:var(--text-sm)] font-semibold text-[var(--text-primary)]">

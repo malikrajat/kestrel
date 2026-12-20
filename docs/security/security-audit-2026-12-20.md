@@ -1,6 +1,6 @@
 # Kestrel — Security audit report (2026-12-20)
 
-**Application:** Kestrel 1.5.0 (audited 1.4.0 baseline + 1.5.0 changes; Tauri 2 + Rust + React/TypeScript)
+**Application:** Kestrel 1.6.0 (audited 1.4.0 baseline + 1.5.0 security changes + 1.6.0 sidebar/preview UI changes; Tauri 2 + Rust + React/TypeScript)
 **Platforms reviewed:** Windows 11 x64 (primary test host), Linux (code paths reviewed; WSL2 Ubuntu 24.04 test host)
 **Audit type:** Strict pre-deployment source/config/dependency review requested by the owner before recommending installation inside a company. This is an independent developer self-audit plus automated gates — not a third-party penetration test or compliance certification.
 **Scope:** Tauri shell/capabilities/CSP, typed IPC command surface, local filesystem/archive/preview handling, updater, Nearby Transfer, custom actions/plugins, platform integrations, credential handling, dependency supply chain, and the new automatic maintenance/garbage-collection code.

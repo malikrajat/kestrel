@@ -2029,7 +2029,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-archive"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "flate2",
  "kestrel-core",
@@ -2044,7 +2044,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-core"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "libc",
  "serde",
@@ -2055,7 +2055,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-desktop"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "base64 0.23.1",
  "hex",
@@ -2094,7 +2094,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-fs-local"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "kestrel-core",
  "notify",
@@ -2104,7 +2104,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-metadata"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "image",
  "serde",
@@ -2114,7 +2114,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-ops"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "kestrel-archive",
  "kestrel-core",
@@ -2134,7 +2134,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-platform-linux"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "gtk",
  "kestrel-core",
@@ -2146,7 +2146,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-platform-win"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -2160,7 +2160,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-power"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "base64 0.23.1",
  "crc32fast",
@@ -2176,7 +2176,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-preview"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -2192,7 +2192,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-search"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "flate2",
  "kestrel-core",
@@ -2210,7 +2210,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-transfer"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "hex",
  "kestrel-core",

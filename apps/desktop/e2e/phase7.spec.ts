@@ -62,6 +62,12 @@ test.describe("Phase 7 preview, Quick Look, panes and Quick Actions", () => {
     await expect(markdown.locator('a[href^="https://rajatmalik.dev"]')).toHaveCount(1);
     expect(await markdown.innerHTML()).not.toContain("evil.example");
     expect(await markdown.innerHTML()).not.toContain("javascript:");
+    // Preview / Raw source switch shows the actual Markdown text.
+    await page.getByTestId("preview-mode-raw").click();
+    await expect(page.getByTestId("preview-markdown-source")).toContainText("# Weekly plan");
+    await expect(page.getByTestId("preview-markdown")).toHaveCount(0);
+    await page.getByTestId("preview-mode-rendered").click();
+    await expect(page.getByTestId("preview-markdown")).toContainText("Weekly plan");
     await page.keyboard.press("Escape");
 
     // Archive + Office built-in previews.

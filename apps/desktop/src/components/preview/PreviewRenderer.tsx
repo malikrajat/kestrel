@@ -14,6 +14,8 @@ import {
 import { EntryVisual } from "@/components/browser/EntryVisual";
 import {
   AlertTriangleIcon,
+  CodeIcon,
+  EyeIcon,
   FileIcon,
   FolderIcon,
   ImageIcon,
@@ -59,6 +61,113 @@ function TruncatedNotice({ doc }: { doc: PreviewDocument }) {
       className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--warning-soft,var(--bg-subtle))] px-3 py-1.5 text-[length:var(--text-xs)] text-[var(--text-secondary)]"
     >
       {doc.message ?? t("preview.truncated")}
+    </div>
+  );
+}
+
+type PreviewDisplayMode = "rendered" | "raw";
+
+/** Preview / Raw source switch used by Markdown, HTML and SVG previews. */
+function PreviewModeToggle({
+  mode,
+  onChange,
+}: {
+  mode: PreviewDisplayMode;
+  onChange: (mode: PreviewDisplayMode) => void;
+}) {
+  const tabClass = (active: boolean) =>
+    `inline-flex h-6 cursor-pointer items-center gap-1 rounded-[var(--radius-sm)] px-2 text-[length:var(--text-xs)] font-medium transition-colors ${
+      active
+        ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
+        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+    }`;
+  return (
+    <fieldset
+      aria-label={t("preview.viewMode.label")}
+      className="m-0 inline-flex min-w-0 shrink-0 items-center gap-0.5 rounded-[var(--radius-md)] border-0 bg-[var(--bg-subtle)] p-0.5"
+    >
+      <button
+        type="button"
+        aria-pressed={mode === "rendered"}
+        data-testid="preview-mode-rendered"
+        onClick={() => onChange("rendered")}
+        className={tabClass(mode === "rendered")}
+      >
+        <EyeIcon size={12} />
+        {t("preview.viewMode.rendered")}
+      </button>
+      <button
+        type="button"
+        aria-pressed={mode === "raw"}
+        data-testid="preview-mode-raw"
+        onClick={() => onChange("raw")}
+        className={tabClass(mode === "raw")}
+      >
+        <CodeIcon size={12} />
+        {t("preview.viewMode.raw")}
+      </button>
+    </fieldset>
+  );
+}
+
+const MAX_SOURCE_LINES = 4000;
+
+/** Scrollbar-free monospace source view showing the actual file text. */
+function RawSourceView({
+  text,
+  language,
+  testId,
+}: {
+  text: string;
+  language: string;
+  testId: string;
+}) {
+  const [wrap, setWrap] = useState(true);
+  const lines = useMemo(() => text.replace(/\r\n?/g, "\n").split("\n"), [text]);
+  const visibleLines = lines.slice(0, MAX_SOURCE_LINES);
+  const clipped = lines.length > MAX_SOURCE_LINES;
+  const gutter = `${Math.max(3, String(lines.length).length) + 1}ch`;
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 text-[length:var(--text-xs)] text-[var(--text-secondary)]">
+        <span>{language}</span>
+        <span aria-hidden="true">·</span>
+        <span>{t("preview.text.lines", { count: lines.length })}</span>
+        <span className="ml-auto" />
+        <Button
+          size="sm"
+          variant="ghost"
+          data-testid="raw-wrap-toggle"
+          aria-pressed={wrap}
+          onClick={() => setWrap((value) => !value)}
+        >
+          {wrap ? t("preview.text.nowrap") : t("preview.text.wrap")}
+        </Button>
+      </div>
+      <div
+        data-testid={testId}
+        className="preview-scroll text-selectable min-h-0 flex-1 bg-[var(--bg-surface)] py-2 font-[var(--font-mono)] text-[length:var(--text-xs)] text-[var(--text-primary)]"
+      >
+        {visibleLines.map((line, index) => (
+          <div key={index} className="flex min-w-0 px-1">
+            <span
+              aria-hidden="true"
+              className="select-none pr-3 text-right text-[var(--text-tertiary)]"
+              style={{ minWidth: gutter }}
+            >
+              {index + 1}
+            </span>
+            <span className={wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"}>
+              {line || "\u00a0"}
+            </span>
+          </div>
+        ))}
+        {clipped ? (
+          <p className="px-4 py-2 text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
+            {t("preview.text.linesClipped", { shown: MAX_SOURCE_LINES, total: lines.length })}
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -124,7 +233,7 @@ function FallbackCard({
     <div
       data-testid="preview-fallback"
       data-preview-status={doc.status}
-      className="flex h-full min-h-0 flex-col items-center justify-center gap-3 overflow-auto p-6 text-center"
+      className="preview-scroll flex h-full min-h-0 min-w-0 flex-col items-center justify-center gap-3 p-6 text-center"
     >
       <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-tertiary)]">
         {showImageIcon ? (
@@ -271,7 +380,7 @@ function ImageCanvas({
   }
 
   return (
-    <div data-testid="preview-image-wrap" className="flex h-full min-h-0 flex-col">
+    <div data-testid="preview-image-wrap" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <div
         className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[var(--bg-subtle)] p-2"
         style={{ touchAction: "none", cursor: zoom > 1 ? "grab" : "default" }}
@@ -379,7 +488,7 @@ function CodeTextPreview({
   const visibleLines = lines.slice(0, MAX_RENDERED_LINES);
   const clipped = lines.length > MAX_RENDERED_LINES;
   return (
-    <div data-testid="preview-text-wrap" className="flex h-full min-h-0 flex-col">
+    <div data-testid="preview-text-wrap" className="flex h-full min-h-0 min-w-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[length:var(--text-xs)] text-[var(--text-secondary)]">
         <span>{content.language}</span>
         <span aria-hidden>·</span>
@@ -397,7 +506,7 @@ function CodeTextPreview({
           {wrap ? t("preview.text.nowrap") : t("preview.text.wrap")}
         </Button>
       </div>
-      <div className="scroll-area min-h-0 flex-1 overflow-auto bg-[var(--bg-surface)] py-2 font-[var(--font-mono)] text-[length:var(--text-xs)] text-[var(--text-primary)]">
+      <div className="preview-scroll min-h-0 flex-1 bg-[var(--bg-surface)] py-2 font-[var(--font-mono)] text-[length:var(--text-xs)] text-[var(--text-primary)]">
         {visibleLines.map((line, index) => (
           <div key={index} className="flex min-w-0 px-1">
             <span
@@ -433,9 +542,15 @@ function MarkdownPreview({
   doc: PreviewDocument;
   content: Extract<PreviewContent, { type: "text" }>;
 }) {
+  const [mode, setMode] = useState<PreviewDisplayMode>("rendered");
   const html = useMemo(() => renderMarkdown(content.text), [content.text]);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset to rendered preview when switching files
   useEffect(() => {
+    setMode("rendered");
+  }, [doc.path]);
+  useEffect(() => {
+    if (mode !== "rendered") return;
     const element = containerRef.current;
     if (!element) return;
     const onClick = (event: MouseEvent) => {
@@ -452,16 +567,31 @@ function MarkdownPreview({
     };
     element.addEventListener("click", onClick);
     return () => element.removeEventListener("click", onClick);
-  }, []);
+  }, [mode]);
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div
-        ref={containerRef}
-        data-testid="preview-markdown"
-        className="preview-markdown scroll-area min-h-0 flex-1 overflow-auto bg-[var(--bg-surface)] px-5 py-4 text-[length:var(--text-sm)] text-[var(--text-primary)]"
-        // biome-ignore lint/security/noDangerouslySetInnerHtml: output comes from the strict allowlist sanitizer
-        dangerouslySetInnerHTML={{ __html: html }}
-      />
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[length:var(--text-xs)] text-[var(--text-secondary)]">
+        <span>{content.language}</span>
+        <span aria-hidden>·</span>
+        <span>{content.encoding}</span>
+        <span className="ml-auto" />
+        <PreviewModeToggle mode={mode} onChange={setMode} />
+      </div>
+      {mode === "raw" ? (
+        <RawSourceView
+          text={content.text}
+          language={content.language || "markdown"}
+          testId="preview-markdown-source"
+        />
+      ) : (
+        <div
+          ref={containerRef}
+          data-testid="preview-markdown"
+          className="preview-scroll preview-markdown text-selectable min-h-0 min-w-0 flex-1 bg-[var(--bg-surface)] px-5 py-4 text-[length:var(--text-sm)] text-[var(--text-primary)]"
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: output comes from the strict allowlist sanitizer
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      )}
       <TruncatedNotice doc={doc} />
     </div>
   );
@@ -474,22 +604,97 @@ function HtmlPreview({
   doc: PreviewDocument;
   content: Extract<PreviewContent, { type: "text" }>;
 }) {
+  const [mode, setMode] = useState<PreviewDisplayMode>("rendered");
   const sanitized = useMemo(() => sanitizeHtml(content.text), [content.text]);
   const documentHtml = useMemo(() => sandboxedHtmlDocument(sanitized), [sanitized]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset to rendered preview when switching files
+  useEffect(() => {
+    setMode("rendered");
+  }, [doc.path]);
   return (
-    <div data-testid="preview-html-wrap" className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
-        {t("preview.html.sandboxNote")}
+    <div data-testid="preview-html-wrap" className="flex h-full min-h-0 min-w-0 flex-col">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
+        <span className="min-w-0 flex-1 truncate-1">{t("preview.html.sandboxNote")}</span>
+        <PreviewModeToggle mode={mode} onChange={setMode} />
       </div>
-      <iframe
-        data-testid="preview-html"
-        title={doc.name}
-        sandbox=""
-        referrerPolicy="no-referrer"
-        srcDoc={documentHtml}
-        className="min-h-0 w-full flex-1 border-0 bg-white"
-      />
+      {mode === "raw" ? (
+        <RawSourceView
+          text={content.text}
+          language={content.language || "html"}
+          testId="preview-html-source"
+        />
+      ) : (
+        <iframe
+          data-testid="preview-html"
+          title={doc.name}
+          sandbox=""
+          referrerPolicy="no-referrer"
+          srcDoc={documentHtml}
+          className="min-h-0 min-w-0 w-full flex-1 border-0 bg-white"
+        />
+      )}
       <TruncatedNotice doc={doc} />
+    </div>
+  );
+}
+
+function SvgPreview({
+  doc,
+  content,
+  variant,
+  zoomProp,
+  onOpen,
+}: {
+  doc: PreviewDocument;
+  content: Extract<PreviewContent, { type: "svg" }>;
+  variant: "overlay" | "pane" | "gallery" | "column";
+  zoomProp?: number;
+  onOpen?: () => void;
+}) {
+  const [mode, setMode] = useState<PreviewDisplayMode>("rendered");
+  const safeSvg = useMemo(() => sanitizeSvg(content.svg), [content.svg]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset to rendered preview when switching files
+  useEffect(() => {
+    setMode("rendered");
+  }, [doc.path]);
+  if (!safeSvg) {
+    return (
+      <FallbackCard
+        doc={{ ...doc, status: "corrupt", message: t("preview.fallback.corruptHint") }}
+        onOpen={onOpen}
+      />
+    );
+  }
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
+        <span>
+          SVG
+          {content.width && content.height
+            ? ` · ${formatNumber(content.width)} × ${formatNumber(content.height)}`
+            : ""}
+        </span>
+        <span className="ml-auto" />
+        <PreviewModeToggle mode={mode} onChange={setMode} />
+      </div>
+      {mode === "raw" ? (
+        <RawSourceView text={content.svg} language="svg" testId="preview-svg-source" />
+      ) : (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <ImageCanvas
+            doc={doc}
+            variant={variant}
+            zoomProp={zoomProp}
+            content={{
+              dataUrl: svgDataUrl(safeSvg),
+              width: content.width,
+              height: content.height,
+              label: "svg",
+            }}
+            onOpen={onOpen}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -503,8 +708,8 @@ function CsvPreview({
 }) {
   const [header, ...rest] = content.rows;
   return (
-    <div data-testid="preview-csv-wrap" className="flex h-full min-h-0 flex-col">
-      <div className="scroll-area min-h-0 flex-1 overflow-auto bg-[var(--bg-surface)] p-2">
+    <div data-testid="preview-csv-wrap" className="flex h-full min-h-0 min-w-0 flex-col">
+      <div className="preview-scroll min-h-0 flex-1 bg-[var(--bg-surface)] p-2">
         {content.rows.length === 0 ? (
           <p className="p-4 text-[length:var(--text-sm)] text-[var(--text-tertiary)]">
             {t("preview.csv.empty")}
@@ -512,7 +717,7 @@ function CsvPreview({
         ) : (
           <table
             data-testid="preview-csv"
-            className="w-full border-collapse text-left text-[length:var(--text-xs)]"
+            className="w-full table-fixed border-collapse text-left text-[length:var(--text-xs)]"
           >
             {header ? (
               <thead className="sticky top-0 bg-[var(--bg-subtle)]">
@@ -520,7 +725,7 @@ function CsvPreview({
                   {header.map((cell, index) => (
                     <th
                       key={index}
-                      className="border border-[var(--border-subtle)] px-2 py-1 font-semibold text-[var(--text-primary)]"
+                      className="border border-[var(--border-subtle)] px-2 py-1 font-semibold break-words text-[var(--text-primary)]"
                     >
                       {cell}
                     </th>
@@ -534,7 +739,7 @@ function CsvPreview({
                   {row.map((cell, cellIndex) => (
                     <td
                       key={cellIndex}
-                      className="border border-[var(--border-subtle)] px-2 py-1 text-[var(--text-secondary)]"
+                      className="border border-[var(--border-subtle)] px-2 py-1 break-words text-[var(--text-secondary)]"
                     >
                       {cell}
                     </td>
@@ -566,7 +771,7 @@ function StructuredPreview({
 }) {
   const [wrap, setWrap] = useState(true);
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[length:var(--text-xs)] text-[var(--text-secondary)]">
         <span>{content.format.toUpperCase()}</span>
         <span className="ml-auto" />
@@ -582,7 +787,7 @@ function StructuredPreview({
       <pre
         data-testid="preview-structured"
         data-format={content.format}
-        className={`scroll-area min-h-0 flex-1 overflow-auto bg-[var(--bg-surface)] p-3 font-[var(--font-mono)] text-[length:var(--text-xs)] text-[var(--text-primary)] ${
+        className={`preview-scroll text-selectable min-h-0 flex-1 bg-[var(--bg-surface)] p-3 font-[var(--font-mono)] text-[length:var(--text-xs)] text-[var(--text-primary)] ${
           wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"
         }`}
       >
@@ -612,7 +817,7 @@ function FontPreview({
   return (
     <div
       data-testid="preview-font"
-      className="scroll-area flex h-full min-h-0 flex-col gap-4 overflow-auto bg-[var(--bg-surface)] p-5"
+      className="preview-scroll flex h-full min-h-0 min-w-0 flex-col gap-4 bg-[var(--bg-surface)] p-5"
     >
       {safeDataUrl ? (
         <style>{`@font-face{font-family:"KestrelPreviewFont";src:url("${safeDataUrl}");font-display:swap;}`}</style>
@@ -664,7 +869,7 @@ function ArchivePreview({
   content: Extract<PreviewContent, { type: "archive" }>;
 }) {
   return (
-    <div data-testid="preview-archive-wrap" className="flex h-full min-h-0 flex-col">
+    <div data-testid="preview-archive-wrap" className="flex h-full min-h-0 min-w-0 flex-col">
       <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[length:var(--text-xs)] text-[var(--text-secondary)]">
         {t("preview.archive.summary", {
           format: content.format.toUpperCase(),
@@ -672,10 +877,10 @@ function ArchivePreview({
           total: content.totalEntries,
         })}
       </div>
-      <div className="scroll-area min-h-0 flex-1 overflow-auto">
+      <div className="preview-scroll min-h-0 flex-1">
         <table
           data-testid="preview-archive"
-          className="w-full border-collapse text-left text-[length:var(--text-xs)]"
+          className="w-full table-fixed border-collapse text-left text-[length:var(--text-xs)]"
         >
           <thead className="sticky top-0 bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
             <tr>
@@ -719,7 +924,7 @@ function OfficePreview({
   content: Extract<PreviewContent, { type: "office" }>;
 }) {
   return (
-    <div data-testid="preview-office-wrap" className="flex h-full min-h-0 flex-col">
+    <div data-testid="preview-office-wrap" className="flex h-full min-h-0 min-w-0 flex-col">
       <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[length:var(--text-xs)] text-[var(--text-secondary)]">
         {t("preview.office.summary", {
           format: content.format.toUpperCase(),
@@ -728,7 +933,7 @@ function OfficePreview({
       </div>
       <div
         data-testid="preview-office"
-        className="scroll-area min-h-0 flex-1 overflow-auto bg-[var(--bg-surface)] p-4"
+        className="preview-scroll min-h-0 flex-1 bg-[var(--bg-surface)] p-4"
       >
         {content.sections.map((section, index) => (
           <section key={`${section.name}:${index}`} className="mb-4 last:mb-0">
@@ -775,7 +980,7 @@ function FolderPreview({
   return (
     <div
       data-testid="preview-folder"
-      className="scroll-area flex h-full min-h-0 flex-col gap-4 overflow-auto bg-[var(--bg-surface)] p-5"
+      className="preview-scroll flex h-full min-h-0 min-w-0 flex-col gap-4 bg-[var(--bg-surface)] p-5"
     >
       <div className="flex items-center gap-3">
         <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
@@ -847,7 +1052,7 @@ function ShortcutPreview({
   return (
     <div
       data-testid="preview-shortcut"
-      className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center"
+      className="flex h-full min-w-0 flex-col items-center justify-center gap-3 p-6 text-center"
     >
       <FileIcon size={26} className="text-[var(--text-tertiary)]" />
       <p className="text-[length:var(--text-md)] font-semibold text-[var(--text-primary)]">
@@ -910,7 +1115,7 @@ function AudioPreview({
   return (
     <div
       data-testid="preview-audio-wrap"
-      className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center"
+      className="flex h-full min-w-0 flex-col items-center justify-center gap-4 p-6 text-center"
     >
       <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
         <PlayIcon size={22} />
@@ -974,7 +1179,7 @@ function VideoPreview({
   return (
     <div
       data-testid="preview-video-wrap"
-      className="flex h-full flex-col items-center justify-center gap-3 bg-black/90 p-4"
+      className="flex h-full min-w-0 flex-col items-center justify-center gap-3 bg-black/90 p-4"
     >
       {/* biome-ignore lint/a11y/useMediaCaption: user-provided media has no caption track */}
       <video
@@ -1031,23 +1236,12 @@ export function PreviewRenderer({
       break;
     }
     case "svg": {
-      const safeSvg = sanitizeSvg(content.svg);
-      body = safeSvg ? (
-        <ImageCanvas
+      body = (
+        <SvgPreview
           doc={doc}
+          content={content}
           variant={variant}
           zoomProp={imageZoom}
-          content={{
-            dataUrl: svgDataUrl(safeSvg),
-            width: content.width,
-            height: content.height,
-            label: "svg",
-          }}
-          onOpen={onOpen}
-        />
-      ) : (
-        <FallbackCard
-          doc={{ ...doc, status: "corrupt", message: t("preview.fallback.corruptHint") }}
           onOpen={onOpen}
         />
       );
@@ -1108,9 +1302,9 @@ export function PreviewRenderer({
     <div
       data-testid="preview-renderer"
       data-preview-kind={doc.kind}
-      className={`flex min-h-0 flex-col overflow-hidden ${className}`}
+      className={`flex min-h-0 min-w-0 max-w-full flex-col overflow-hidden ${className}`}
     >
-      <div className="flex min-h-0 flex-1 flex-col">{body}</div>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{body}</div>
     </div>
   );
 }

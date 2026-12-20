@@ -62,7 +62,7 @@ describe("AboutPanel", () => {
     const user = userEvent.setup();
     render(<AboutPanel />);
     expect(screen.getByTestId("about-hero")).toHaveTextContent("Kestrel");
-    expect(screen.getByTestId("about-hero")).toHaveTextContent("v1.5.0");
+    expect(screen.getByTestId("about-hero")).toHaveTextContent("v1.6.0");
     expect(screen.getByTestId("about-hero")).toHaveTextContent("Built by Rajat Malik");
     expect(screen.getByTestId("about-hero")).toHaveTextContent("MIT");
 

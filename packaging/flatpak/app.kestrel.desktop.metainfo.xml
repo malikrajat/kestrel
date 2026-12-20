@@ -34,6 +34,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.6.0" date="2026-12-20">
+      <description>
+        <p>Kestrel 1.6.0: collapsible navigation sidebar controls (collapse, expand, toolbar and View menu toggle), preview windows without horizontal or vertical scrollbars, PDF previews fit to the page by default, and a Preview/Raw source switch for Markdown, HTML and SVG previews.</p>
+      </description>
+    </release>
     <release version="1.5.0" date="2026-12-20">
       <description>
         <p>Kestrel 1.5.0: strict security hardening (safer Windows editor/Open With command handling, keyring IPC removed, plugin and desktop.ini validation), automatic background cleanup of caches, logs, temp/undo files, SQLite WALs and idle memory caches, and macOS community sponsorship documentation.</p>
