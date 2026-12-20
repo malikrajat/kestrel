@@ -34,6 +34,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.5.0" date="2026-12-20">
+      <description>
+        <p>Kestrel 1.5.0: strict security hardening (safer Windows editor/Open With command handling, keyring IPC removed, plugin and desktop.ini validation), automatic background cleanup of caches, logs, temp/undo files, SQLite WALs and idle memory caches, and macOS community sponsorship documentation.</p>
+      </description>
+    </release>
     <release version="1.4.0" date="2026-12-19">
       <description>
         <p>Kestrel 1.4.0: offline-by-default hardening with explicit update downloads and verified installer re-checks before launch, Nearby Transfer off with zero open ports until enabled, no automatic LAN scan on This PC, stricter page security and owner-only app data.</p>

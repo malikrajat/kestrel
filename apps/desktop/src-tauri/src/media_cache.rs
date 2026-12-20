@@ -236,6 +236,11 @@ impl ThumbnailService {
         Some(format!("data:image/png;base64,{encoded}"))
     }
 
+    /// Drops the in-memory thumbnail cache while keeping disk entries.
+    pub fn clear_memory(&self) {
+        self.memory.lock().clear();
+    }
+
     /// Removes all disk and memory thumbnail entries; returns `(bytes, files)`.
     pub fn clear(&self) -> (u64, u64) {
         self.memory.lock().clear();

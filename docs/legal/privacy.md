@@ -26,11 +26,11 @@ All of the following stays in your local user profile:
 | Logs | `%LOCALAPPDATA%\Kestrel\logs\` | Rotating diagnostic logs, `panic.log` and `ui-errors.log` which record app version, error message and developer contact information when something fails |
 | Diagnostics exports | `%LOCALAPPDATA%\Kestrel\diagnostics\` | Only created when you click **Export diagnostics**; a zip of logs, versions and settings (never file contents; paths are redacted if you enabled that option) |
 | Downloaded updates | `%LOCALAPPDATA%\Kestrel\updates\` | Installer packages downloaded after an update notification, verified by SHA-256 when GitHub publishes a digest |
-| Thumbnail/icons/view cache | `%LOCALAPPDATA%\Kestrel\cache\` | Local caching so browsing stays fast |
+| Thumbnail/icons/view cache | `%LOCALAPPDATA%\Kestrel\cache\` | Local caching so browsing stays fast; automatically pruned (age/size caps) by the built-in maintenance sweep |
 
 On Linux the equivalent files live under the XDG directories used by `kestrel-core` (`~/.config/kestrel`, `~/.local/share/kestrel`, `~/.cache/kestrel`, `~/.local/state/kestrel/logs`). Portable mode stores its data next to the application executable.
 
-You can delete these folders at any time; uninstalling the app removes the program but leaves your settings, tags and logs in place unless you remove them yourself.
+You can delete these folders at any time; uninstalling the app removes the program but leaves your settings, tags and logs in place unless you remove them yourself. Kestrel also performs local, automatic cleanup of its own caches, rotated logs (14-day retention, 10-file cap), diagnostics exports (14-day retention, 5-file cap), old update downloads, expired undo backups, temporary files, old metadata-cache rows and SQLite WAL files; this cleanup never touches your files, Trash, tags, comments or settings.
 
 ## Network requests
 
@@ -39,7 +39,7 @@ Kestrel makes network requests only in these cases:
 1. **Update checks (optional, on by default).** When update checks are enabled, Kestrel requests the public GitHub Releases API for the repository in Settings → About & Updates:
    - `https://api.github.com/repos/<owner>/<repo>/releases/latest` (Stable channel)
    - `https://api.github.com/repos/<owner>/<repo>/releases?per_page=20` (Beta channel)
-   - If a newer release exists and you choose to download it (or auto-download is on), Kestrel downloads the matching installer asset from `https://github.com/<owner>/<repo>/releases/download/...` and verifies its size and SHA-256 digest when published.
+   - If a newer release exists and you choose to download it, Kestrel downloads the matching installer asset from `https://github.com/<owner>/<repo>/releases/download/...` and verifies its size and SHA-256 digest when published. Nothing is downloaded or installed automatically.
    As with any HTTPS request, GitHub receives your IP address, the app's User-Agent (`Kestrel/<version>`) and standard request metadata under [GitHub's Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). Kestrel sends no identifiers, file names or usage data with these requests. You can disable automatic checks and downloads, or clear the repository field, in Settings → About & Updates.
 2. **Links you click.** Buttons such as the Kestrel website (`https://kestrel.rajatmalik.dev`), the developer portfolio (`https://rajatmalik.dev`), GitHub repository or bug report link open in your default browser only when you click them.
 3. **Microsoft Store builds.** If you installed Kestrel from the Microsoft Store, updates are delivered by the Microsoft Store; the app itself does not download or install Store updates.

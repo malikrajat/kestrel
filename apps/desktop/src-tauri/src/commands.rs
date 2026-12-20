@@ -190,8 +190,7 @@ impl AppState {
         self.cancel_flags.lock().clear();
         self.watchers.lock().clear();
         self.search.shutdown();
-        self.icons.clear();
-        self.shell_menu_cache.clear();
+        crate::maintenance::run_shutdown_maintenance(self);
         // Start listener teardown on the async runtime and wait briefly so the
         // process exits with sockets/tasks already aborted.
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
@@ -1359,6 +1358,11 @@ pub fn open_native_properties(
 /// Preserves unrelated sections and keys; never used implicitly.
 #[tauri::command]
 pub fn apply_desktop_ini_icon(folder: String, icon_path: String) -> Result<(), KestrelError> {
+    if icon_path.contains(['\r', '\n', '\0']) {
+        return Err(KestrelError::invalid_input(
+            "The icon path contains invalid characters.",
+        ));
+    }
     let folder_path = Path::new(&folder);
     if !folder_path.is_dir() {
         return Err(KestrelError::not_found("The folder could not be found.").with_location(folder));
@@ -3221,42 +3225,6 @@ pub async fn eject_volume(id: String) -> Result<(), KestrelError> {
         .await
         .map_err(|error| {
             KestrelError::internal("Eject task failed.").with_detail(error.to_string())
-        })?
-}
-
-#[tauri::command]
-pub async fn secret_store(key: String, value: String) -> Result<(), KestrelError> {
-    if key.trim().is_empty() {
-        return Err(KestrelError::invalid_input("Keyring key is empty."));
-    }
-    tokio::task::spawn_blocking(move || platform_bridge::platform().secret_store(&key, &value))
-        .await
-        .map_err(|error| {
-            KestrelError::internal("Keyring task failed.").with_detail(error.to_string())
-        })?
-}
-
-#[tauri::command]
-pub async fn secret_lookup(key: String) -> Result<Option<String>, KestrelError> {
-    if key.trim().is_empty() {
-        return Err(KestrelError::invalid_input("Keyring key is empty."));
-    }
-    tokio::task::spawn_blocking(move || platform_bridge::platform().secret_lookup(&key))
-        .await
-        .map_err(|error| {
-            KestrelError::internal("Keyring task failed.").with_detail(error.to_string())
-        })?
-}
-
-#[tauri::command]
-pub async fn secret_delete(key: String) -> Result<(), KestrelError> {
-    if key.trim().is_empty() {
-        return Err(KestrelError::invalid_input("Keyring key is empty."));
-    }
-    tokio::task::spawn_blocking(move || platform_bridge::platform().secret_delete(&key))
-        .await
-        .map_err(|error| {
-            KestrelError::internal("Keyring task failed.").with_detail(error.to_string())
         })?
 }
 

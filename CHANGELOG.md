@@ -4,6 +4,27 @@ All notable changes to Kestrel (formerly Explorer 2) are documented in this
 file. The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] - 2026-12-20
+
+### Changed
+
+- Minor version bump to 1.5.0 with refreshed Windows installer and version metadata.
+
+### Added
+
+- Automatic application-level garbage collection/maintenance (20 s after launch, every 30 minutes and at exit): prunes old logs/diagnostics/update downloads, cache temp files, expired undo backups, archive temp files and stale config temp/corrupt copies; caps disk thumbnail/preview caches; trims old metadata-cache rows; truncates SQLite WAL files; releases idle in-memory caches; and bounds retained operation/transfer job and undo history in memory. Only Kestrel app-data folders are touched.
+- Frontend periodic preview-cache sweep (10-minute idle timer when Quick Look is closed) and bounded drag volume cache.
+- README/FAQ section "Help bring Kestrel to macOS" explaining that macOS is not available yet because the independent developer lacks MacBook/Apple hardware and build environment, with GitHub Sponsors link `https://github.com/sponsors/malikrajat` for community support.
+- Strict security audit report `docs/security/security-audit-2026-12-20.md` with company deployment checklist.
+
+### Security
+
+- Fixed Windows editor/VS Code `.cmd` shim command injection through crafted file names (removed manual `cmd.exe /D /S /C` wrappers; direct invocation uses Rust's safe batch escaping).
+- Windows `open_with_app` now only launches app ids enumerated by `open_with_apps` (no raw command templates from IPC).
+- Removed unused keyring IPC commands (`secret_store`/`secret_lookup`/`secret_delete`) from the webview surface.
+- Plugin enable/disable validates plugin ids and plugin stdout/stderr reads are bounded to 64 KiB; `desktop.ini` icon paths reject control characters.
+- Expanded static security gate from 21 to 26 checks.
+
 ## [1.4.0] - 2026-12-19
 
 Offline-by-default hardening release. Every feature stays, but Kestrel no

@@ -33,6 +33,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const PROOF_TIMEOUT: Duration = Duration::from_secs(300);
 const ACK_TIMEOUT: Duration = Duration::from_secs(30);
 const CANCEL_POLL_MS: u64 = 40;
+const MAX_RETAINED_JOBS: usize = 200;
 
 type ServerStream = tokio_rustls::server::TlsStream<TcpStream>;
 type ClientStream = tokio_rustls::client::TlsStream<TcpStream>;
@@ -132,8 +133,36 @@ fn abort_listener(listener: ListenerState) {
     }
 }
 
+fn is_terminal_job_status(status: &str) -> bool {
+    matches!(status, "completed" | "failed" | "cancelled" | "declined")
+}
+
+fn prune_retained_jobs(jobs: &mut HashMap<String, TransferJob>) {
+    if jobs.len() <= MAX_RETAINED_JOBS {
+        return;
+    }
+    let mut excess = jobs.len() - MAX_RETAINED_JOBS;
+    let mut finished: Vec<(String, i64)> = jobs
+        .iter()
+        .filter(|(_, job)| is_terminal_job_status(&job.status))
+        .map(|(id, job)| (id.clone(), job.updated_ms))
+        .collect();
+    finished.sort_by_key(|(id, updated)| (*updated, id.clone()));
+    for (id, _) in finished {
+        if excess == 0 {
+            break;
+        }
+        jobs.remove(&id);
+        excess -= 1;
+    }
+}
+
 fn insert_job(inner: &NodeInner, job: &TransferJob) {
-    inner.jobs.lock().insert(job.id.clone(), job.clone());
+    {
+        let mut jobs = inner.jobs.lock();
+        jobs.insert(job.id.clone(), job.clone());
+        prune_retained_jobs(&mut jobs);
+    }
     (inner.events)(NearbyEvent::JobUpdated { job: job.clone() });
 }
 
@@ -2386,6 +2415,40 @@ mod tests {
             tcp.is_ok(),
             "TCP transfer port stayed bound after disabling: {tcp:?}"
         );
+    }
+
+    #[test]
+    fn retained_jobs_are_capped_without_dropping_active_transfers() {
+        let mut jobs = HashMap::new();
+        let make_job = |id: &str, status: &str, updated_ms: i64| TransferJob {
+            id: id.to_string(),
+            direction: "send".to_string(),
+            peer_device_id: "peer".to_string(),
+            peer_name: "Peer".to_string(),
+            status: status.to_string(),
+            phase: status.to_string(),
+            total_bytes: 0,
+            transferred_bytes: 0,
+            total_items: 0,
+            completed_items: 0,
+            current_item: None,
+            destination: None,
+            error: None,
+            error_code: None,
+            paused: false,
+            created_ms: updated_ms,
+            updated_ms,
+        };
+        jobs.insert("active".to_string(), make_job("active", "transferring", 1));
+        for index in 0..(MAX_RETAINED_JOBS + 10) {
+            let id = format!("done-{index}");
+            jobs.insert(id.clone(), make_job(&id, "completed", index as i64));
+        }
+        prune_retained_jobs(&mut jobs);
+        assert_eq!(jobs.len(), MAX_RETAINED_JOBS);
+        assert!(jobs.contains_key("active"));
+        assert!(!jobs.contains_key("done-0"));
+        assert!(jobs.contains_key(&format!("done-{}", MAX_RETAINED_JOBS + 9)));
     }
 
     #[test]

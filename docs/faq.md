@@ -63,6 +63,28 @@ Linux uses WebKitGTK (vs WebView2/Chromium on Windows). Media codecs and AT-SPI 
 depend on the distro; previews and accessibility expose fallbacks and known limitations are documented
 in [`docs/qa/parity-audit.md`](qa/parity-audit.md).
 
+**Why isn't there a macOS release? Can I help?**
+Kestrel is built and maintained by an independent developer. I would love to support the macOS community too,
+but I do not currently have a MacBook or Apple hardware to build, sign and test a macOS release properly — and
+I would rather not publish an untested build. If you would like to help make macOS (and ongoing Windows/Linux
+maintenance) possible, you can support the project via GitHub Sponsors:
+[https://github.com/sponsors/malikrajat](https://github.com/sponsors/malikrajat). Thank you!
+
+**Does Kestrel clean up its own caches and temporary data automatically?**
+Yes. In addition to Rust's compile-time memory safety and the webview's own JavaScript garbage collector,
+Kestrel runs an automatic maintenance sweep shortly after launch, every 30 minutes while open, and a
+lightweight sweep on exit. It prunes old logs/diagnostics/update downloads, stale cache temp files and
+expired undo backups, caps thumbnail/preview caches, truncates SQLite WAL files, trims old metadata-cache
+rows and releases idle in-memory caches. Only Kestrel's own app-data folders are touched; your files and
+Trash are never modified by this sweep (Trash auto-purge is a separate setting). You can still clear
+preview/thumbnail caches manually in Settings → Preview. Set `KESTREL_DISABLE_AUTO_MAINTENANCE=1` only for
+troubleshooting.
+
+**Has Kestrel been security reviewed for company installs?**
+Yes — see [`docs/security/security-audit-2026-12-20.md`](security/security-audit-2026-12-20.md) for the
+strict review, fixed findings, dependency scan results, deployment guidance and residual risks (notably that
+code-signed release artifacts still depend on external certificates/Store identity).
+
 **How do I report a bug or security issue?**
 Use the GitHub issue templates for bugs/features (include diagnostics export if appropriate). Report
 security vulnerabilities privately per [`SECURITY.md`](../SECURITY.md) — do not open public issues.

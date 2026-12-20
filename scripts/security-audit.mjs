@@ -221,7 +221,63 @@ const badLockPlugins = lockPlugins.filter(
 if (badLockPlugins.length > 0) fail("Cargo.lock tauri plugins", badLockPlugins.join(", "));
 else pass("Cargo.lock tauri plugins", lockPlugins.join(", ") || "none");
 
-// 7. Network-call surface on the Rust side (non-test files): count external URLs.
+// 7. Keyring IPC commands must not be exposed to the webview (credentials stay
+//    in the platform layer, used only by connect_network / OS integrations).
+const libRs = read("apps/desktop/src-tauri/src/lib.rs");
+const exposedKeyring = ["secret_store", "secret_lookup", "secret_delete"].filter((cmd) =>
+  libRs.includes(`commands::${cmd}`),
+);
+if (exposedKeyring.length > 0) {
+  fail("keyring IPC surface", `unexpected commands: ${exposedKeyring.join(", ")}`);
+} else {
+  pass("keyring IPC not exposed to webview", "credential commands stay platform-internal");
+}
+
+// 8. No manual cmd.exe batch wrappers in the desktop shell (batch arguments
+//    must go through Rust std's CVE-2024-24576 escaping, not `cmd.exe /C`), and
+//    Windows Open With must only launch enumerated app ids.
+const shellRustFiles = walk(path.join(root, "apps/desktop/src-tauri/src"), (file) =>
+  file.endsWith(".rs"),
+);
+const genericWrapperHits = [];
+for (const file of shellRustFiles) {
+  if (path.basename(file) === "security_tests.rs") continue;
+  const text = fs.readFileSync(file, "utf8");
+  if (text.includes('args(["/D", "/S", "/C"]')) genericWrapperHits.push(path.relative(root, file));
+}
+if (genericWrapperHits.length > 0) {
+  fail("no manual cmd.exe batch wrappers", genericWrapperHits.join(", "));
+} else {
+  pass("no manual cmd.exe batch wrappers", "Windows batch args use Rust std escaping");
+}
+const phase6Win = read("crates/kestrel-platform-win/src/phase6_win.rs");
+if (phase6Win.includes("launch_command_template(app_id")) {
+  fail("Windows Open With allowlist", "open_with_app still accepts raw command templates");
+} else {
+  pass("Windows Open With allowlist", "only enumerated app ids are launched");
+}
+const developerRs = read("apps/desktop/src-tauri/src/developer.rs");
+if (developerRs.includes('Command::new("cmd.exe")')) {
+  fail("editor launch command", "developer.rs wraps editor launches in cmd.exe");
+} else {
+  pass("editor launch uses direct argv", "no cmd.exe wrapper in developer.rs");
+}
+
+// 9. Frontend sources must not contain embedded private keys or tokens either.
+const frontendSecretHits = [];
+for (const file of sourceFiles) {
+  const text = fs.readFileSync(file, "utf8");
+  if (
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text) ||
+    /ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}/.test(text)
+  ) {
+    frontendSecretHits.push(path.relative(root, file));
+  }
+}
+if (frontendSecretHits.length > 0) fail("embedded frontend secrets", frontendSecretHits.join(", "));
+else pass("no embedded private keys/tokens in frontend sources", "");
+
+// 10. Network-call surface on the Rust side (non-test files): count external URLs.
 const networkUrls = new Set();
 for (const file of rustFiles) {
   const rel = path.relative(root, file).replaceAll("\\", "/");

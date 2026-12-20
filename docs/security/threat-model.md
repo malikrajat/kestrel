@@ -1,9 +1,10 @@
-# Kestrel — Security review and threat model (Phase 13.04)
+# Kestrel — Security review and threat model (Phase 13.04 + 2026-12-20 audit)
 
-- **Date:** 2026-12-17
-- **Scope:** Tauri shell, webview/IPC boundary, local filesystem operations, archive/preview parsing, custom actions, updater, Nearby Transfer, dependency supply chain and secrets.
-- **Static gate:** `pnpm verify:security` (`scripts/security-audit.mjs`, 21 checks) — passes.
-- **Dependency scans:** `cargo audit` (RustSec DB, 2026-12-17): **0 vulnerabilities** after upgrading `rustls` 0.23.37 → 0.23.46; 3 transitive unmaintained warnings (`zbus_names` 4.3.5, `zvariant` 5.15.1, `zvariant_derive` 5.15.1 — pulled in by Tauri/GTK on Linux, no fixed upgrade, not exploitable by app input; accepted/documented). `pnpm audit --prod --json`: **0 advisories** across 57 production packages. SBOM: `docs/release/sbom.cdx.json` (CycloneDX 1.5, 599 components).
+- **Date:** 2026-12-17 (Phase 13.04); re-audited 2026-12-20 for pre-deployment/company review
+- **Scope:** Tauri shell, webview/IPC boundary, local filesystem operations, archive/preview parsing, custom actions/plugins, updater, Nearby Transfer, dependency supply chain, secrets and automatic maintenance/garbage collection.
+- **Static gate:** `pnpm verify:security` (`scripts/security-audit.mjs`, **26 checks**) — passes (added keyring-IPC removal, no manual `cmd.exe` batch wrappers, Windows Open With allowlist, frontend secret scan and direct-argv editor checks on 2026-12-20).
+- **Dependency scans:** `cargo audit` (RustSec DB, 2026-12-20): **0 vulnerabilities**; 3 transitive unmaintained warnings (`zbus_names` 4.3.5, `zvariant` 5.15.1, `zvariant_derive` 5.15.1 — pulled in by Tauri/GTK on Linux, no fixed upgrade, not exploitable by app input; accepted/documented). `pnpm audit --prod --json`: **0 advisories** across 57 production packages. SBOM: `docs/release/sbom.cdx.json` (CycloneDX 1.5, 599 components).
+- **2026-12-20 fixes:** removed manual `cmd.exe /D /S /C` wrappers around `.cmd`/`.bat` editor/VS Code launches (filename command injection; now direct `Command::new` with Rust's CVE-2024-24576 batch escaping); Windows `open_with_app` now requires app ids enumerated by `open_with_apps` (no raw command templates); removed unused keyring IPC commands (`secret_store`/`secret_lookup`/`secret_delete`) from the webview surface; validated `plugin_id` in `set_plugin_enabled`; bounded plugin stdout/stderr reads to 64 KiB before loading; rejected control characters in `desktop.ini` icon paths; added automatic maintenance (app-owned caches/logs/temp/undo/WAL/pruning + idle memory/session-history caps). Full report: [`security-audit-2026-12-20.md`](security-audit-2026-12-20.md).
 
 ## Trust boundaries and assets
 
@@ -11,11 +12,11 @@
 |---|---|---|
 | User files, tags, comments, session, settings | Local disk, Rust core (`kestrel-core`/`fs-local`/`ops`/`search`/`preview`/`archive`/`transfer`) | All access via typed Tauri commands; validated `LocationRef`/paths; atomic writes + backups; no file contents in logs |
 | Webview renderer | Untrusted UI process | Strict CSP, `freezePrototype`, minimal capability set, no `withGlobalTauri`, no generic fs/shell/http/dialog plugin; React escapes output; single sanitized HTML sink |
-| IPC surface | Webview → Rust | 100+ typed commands return `Result<T, KestrelError>` envelope; input validation in Rust (never trust UI); no shell string construction from paths |
+| IPC surface | Webview → Rust | 100+ typed commands return `Result<T, KestrelError>` envelope; input validation in Rust (never trust UI); no shell string construction from paths; no keyring read/write/delete commands exposed; Windows Open With app ids restricted to enumerated candidates; plugin output bounded |
 | Update channel | Internet (GitHub Releases) | HTTPS only; repository slug validation; host/URL allowlist (`api.github.com`, `github.com/<owner>/<repo>`); 512 MiB cap; exact size + SHA-256 digest verification; `.part` cleanup; explicit install launch restricted to app `updates/` folder and installer extensions |
 | Nearby Transfer | LAN peers | Off by default; UDP broadcast discovery (`KESTRELNT` v1); rustls 0.23.46 mutual TLS with ephemeral self-signed certs; 6-digit SHA-256 fingerprint pairing code + receiver nonce proof; 8 MiB frame cap; manifest path guards (traversal/ADS/control/reserved names); `.part` atomic rename and `PartialGuard` cleanup |
 | Archives & previews | Untrusted file contents | Pure-Rust bounded parsers; zip-slip normalization; bomb guards; symlink policy skip/escape block; HTML/Markdown/SVG sanitizer strips scripts/handlers/styles/remote images and restricts links; PDF.js runs locally bundled |
-| Custom actions / terminal | User-configured executables | User-created only; explicit invocation; confirmation by default; argument-array execution with `{path}`/`{paths}`/`{name}`/`{dir}` placeholders (no shell interpolation); shell mode requires opt-in and shows warning; spawn errors typed |
+| Custom actions / terminal / plugins | User-configured executables | User-created only; explicit invocation; confirmation by default; argument-array execution with `{path}`/`{paths}`/`{name}`/`{dir}` placeholders (no shell interpolation); shell mode requires opt-in and shows warning; spawn errors typed; plugins validate manifest ids/entries (canonicalized inside plugin folder), bound output to 64 KiB, timeout 15 s default; plugins run as the OS user without sandboxing (declared permissions are displayed/passed via env, not enforced) — install only trusted plugins |
 | Secrets & credentials | OS/user | No app secrets/telemetry; network credentials handled by OS Credential Manager (Windows) / Secret Service (`secret-tool`, Linux); archive passwords stay in memory only and are never logged/persisted; no private keys/tokens in repo (scanned) |
 
 ## Threat analysis (abuse cases → controls)
@@ -39,7 +40,9 @@
 - `crates/kestrel-preview/src/sanitize.rs` + TS `lib/preview/sanitize.test.ts`: sanitizer payload matrix.
 - `crates/kestrel-archive/src/tests.rs`, `crates/kestrel-ops/tests/archive_engine_tests.rs`: zip-slip, bombs, symlink policy, cancellation cleanup.
 - `crates/kestrel-transfer`: pairing code determinism, wrong code, malformed manifest paths, protocol mismatch, loopback TLS tests.
-- `scripts/security-audit.mjs` (`pnpm verify:security`): capability allowlist, CSP directives, plugin/dependency allowlists, single sanitized HTML sink, no eval/new Function, no embedded keys/tokens, updater digest/host checks, Cargo.lock plugin audit.
+- `scripts/security-audit.mjs` (`pnpm verify:security`, 26 checks): capability allowlist, CSP directives, plugin/dependency allowlists, single sanitized HTML sink, no eval/new Function, no embedded keys/tokens (Rust + frontend), updater digest/host checks, Cargo.lock plugin audit, keyring IPC removal, no manual `cmd.exe` wrappers, Windows Open With allowlist.
+- `apps/desktop/src-tauri/src/security_tests.rs`: CSP/capabilities/devtools/network-confinement guards plus keyring-IPC/no-`cmd.exe`-wrapper/Open-With guards; `crates/kestrel-platform-win` unit test rejects arbitrary Open With command templates; `crates/kestrel-power` tests cover plugin id traversal and bounded output.
+- `docs/security/security-audit-2026-12-20.md` records the strict pre-deployment audit, findings/fixes, company deployment checklist and residual risks; automatic maintenance safety boundaries are documented in `apps/desktop/src-tauri/src/maintenance.rs` and the report.
 - `docs/legal/privacy.md` states the privacy policy; `docs/release/rollback.md` covers signing requirements and rollback.
 
 ## Residual risks / manual items

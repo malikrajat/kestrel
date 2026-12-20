@@ -430,8 +430,8 @@ async function main() {
     // 8. Linux-only capabilities report unsupported errors cleanly on Windows.
     await expectInvokeError(
       page,
-      "secret_store",
-      { key: "smoke", value: "x" },
+      "mount_volume",
+      { id: "/dev/does-not-exist" },
       "PROVIDER_UNSUPPORTED",
     );
     const mounts = await invoke(page, "list_mounts");

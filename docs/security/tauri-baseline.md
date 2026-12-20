@@ -54,3 +54,6 @@ base-uri 'self'; form-action 'none'
   tests, `cargo audit` + `pnpm audit`, SBOM, static `pnpm verify:security` gate); see
   [`docs/security/threat-model.md`](threat-model.md). Menu primitives are non-modal by default so opening menus never
   `aria-hidden`s focusable app content. `rustls` was upgraded to 0.23.46 to resolve four RustSec advisories.
+- The 2026-12-20 strict audit (`docs/security/security-audit-2026-12-20.md`) expanded `pnpm verify:security` to 26
+  checks (keyring IPC removal, no manual `cmd.exe` batch wrappers, Windows Open With allowlist, frontend secret
+  scan) and added automatic maintenance; review that report before company deployment.

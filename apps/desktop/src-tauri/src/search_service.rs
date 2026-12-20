@@ -340,6 +340,12 @@ impl SearchService {
         }
     }
 
+    /// Periodic storage maintenance for the search index (WAL truncation and
+    /// SQLite query-planner statistics).
+    pub fn run_maintenance(&self) {
+        self.index.checkpoint();
+    }
+
     /// Stops background indexing workers/watchers and signals the periodic
     /// reconcile thread to exit on application shutdown.
     pub fn shutdown(&self) {

@@ -11,6 +11,7 @@ mod developer;
 mod folder_tree;
 mod links_bridge;
 mod logging;
+mod maintenance;
 mod media_cache;
 mod migration;
 mod nearby_service;
@@ -262,9 +263,6 @@ pub fn run() {
             commands::mount_volume,
             commands::unmount_volume,
             commands::eject_volume,
-            commands::secret_store,
-            commands::secret_lookup,
-            commands::secret_delete,
             // Phase 10: drives, network, cloud and devices
             commands::get_computer_overview,
             commands::list_drives,
@@ -361,6 +359,7 @@ pub fn run() {
             tracing::info!("Kestrel shell ready");
             wire_operation_events(app.handle());
             schedule_trash_auto_purge(app.handle());
+            schedule_automatic_maintenance(app.handle());
             commands::restore_saved_windows(app.handle());
             if let Err(error) = platform_bridge::ensure_hotkey_daemon() {
                 tracing::warn!(%error, "global open shortcut helper Win+Shift+E could not be started");
@@ -643,6 +642,51 @@ fn wire_operation_events(app: &tauri::AppHandle) {
     });
     let engine = app.state::<AppState>().operations.clone();
     engine.set_event_sink(Some(sink));
+}
+
+/// Runs Kestrel's automatic storage/cache garbage collection shortly after
+/// launch and then every 30 minutes while the app is open. Only app-owned
+/// caches, logs, stale temp/undo files, WAL files and idle memory caches are
+/// touched (see `maintenance.rs`).
+fn schedule_automatic_maintenance(app: &tauri::AppHandle) {
+    if std::env::var_os("KESTREL_DISABLE_AUTO_MAINTENANCE").is_some() {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(
+            maintenance::MAINTENANCE_STARTUP_DELAY_SECS,
+        ))
+        .await;
+        loop {
+            let task_handle = handle.clone();
+            let result = tauri::async_runtime::spawn_blocking(move || {
+                let state = task_handle.state::<AppState>();
+                crate::maintenance::run_maintenance(&state)
+            })
+            .await;
+            match result {
+                Ok(report) if report.reclaimed_anything() => {
+                    tracing::info!(
+                        files_removed = report.files_removed,
+                        bytes_reclaimed = report.bytes_reclaimed,
+                        metadata_rows_removed = report.metadata_rows_removed,
+                        memory_caches_cleared = report.memory_caches_cleared,
+                        duration_ms = report.duration_ms,
+                        "automatic cleanup finished"
+                    );
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "automatic cleanup task failed");
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(
+                maintenance::MAINTENANCE_INTERVAL_SECS,
+            ))
+            .await;
+        }
+    });
 }
 
 /// Runs Trash auto-purge on launch and periodically while the app is open.

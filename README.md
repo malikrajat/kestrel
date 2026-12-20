@@ -2,7 +2,7 @@
 
 **Windows power. Finder flow. Kestrel speed.**
 
-Kestrel is a swift, lightweight file manager for **Windows 11 and newer** and **Linux**, pairing Windows File Explorer's file-management power with macOS Finder's navigation and browsing flow. Finder behaviour is re-implemented natively — no Apple frameworks, no macOS target.
+Kestrel is a swift, lightweight file manager for **Windows 11 and newer** and **Linux**, pairing Windows File Explorer's file-management power with macOS Finder's navigation and browsing flow. Finder behaviour is re-implemented natively — no Apple frameworks, and macOS is not available yet (see [Help bring Kestrel to macOS](#help-bring-kestrel-to-macos)).
 
 **Website:** [kestrel.rajatmalik.dev](https://kestrel.rajatmalik.dev) · **Source:** [github.com/malikrajat/kestrel](https://github.com/malikrajat/kestrel)
 
@@ -30,6 +30,7 @@ Kestrel is a swift, lightweight file manager for **Windows 11 and newer** and **
 - **Settings & onboarding:** complete preference pages, first-run onboarding, F1 help/shortcut cheat sheet/parity notes, diagnostics export, settings export/import, toolbar/sidebar customization.
 - **Accessibility & polish:** WCAG A/AA automated checks (0 axe violations), keyboard-first flows, focus traps/restoration, high-contrast/forced-colors tokens, reduced motion, live-region announcements, local UI error capture/logs.
 - **Updates:** startup GitHub Release notifications with verified download/install (explicit install launch), About & Updates panel; Store/MSIX installs redirect to the Microsoft Store. No telemetry, no accounts.
+- **Automatic maintenance:** a built-in cleanup pass runs shortly after launch and every 30 minutes (plus a lightweight sweep on exit) to prune expired logs/diagnostics/update downloads, stale cache temp files and undo backups, cap disk thumbnail/preview caches, truncate SQLite WAL files, prune old metadata-cache rows and release idle icon/thumbnail/preview/shell-menu memory caches. It only touches Kestrel's own app-data folders and never modifies your files or Trash.
 
 ## Platform support
 
@@ -40,7 +41,18 @@ Kestrel is a swift, lightweight file manager for **Windows 11 and newer** and **
 | Ubuntu 24.04+ / Fedora current | 1 | Wayland first, X11 supported; AppImage + deb + rpm |
 | Debian stable / Arch / openSUSE Tumbleweed | 2 | Community-tested, AppImage recommended |
 | Linux Arm64 | 3 | Source builds only |
-| Windows 10, macOS, mobile | — | Not supported |
+| macOS / MacBook | — | Not available today — see [Help bring Kestrel to macOS](#help-bring-kestrel-to-macos) |
+| Windows 10, iOS, Android | — | Not supported |
+
+### Help bring Kestrel to macOS
+
+Kestrel currently ships for **Windows 11+ and Linux** only. Finder was a big inspiration for Kestrel, and I would genuinely love to make a native macOS release available to the community as well — but Kestrel is built and maintained by an independent developer, and I do not currently have a MacBook or Apple hardware to build, sign and test a macOS release properly. I do not want to ship something I cannot verify on real hardware, so macOS stays unavailable for now rather than offering an untested download.
+
+If Kestrel has been useful to you and you would like to see it reach macOS (and help keep the project sustainable), you can support the work through **GitHub Sponsors**:
+
+**[https://github.com/sponsors/malikrajat](https://github.com/sponsors/malikrajat)**
+
+Sponsorship helps cover the hardware, build/signing setup and time needed for a proper macOS port, while also supporting ongoing maintenance, performance work and security updates for the Windows and Linux releases. Thank you for helping make Kestrel better for everyone — and for supporting an open-source, community-driven project.
 
 ## Install
 
@@ -59,11 +71,13 @@ Kestrel is a swift, lightweight file manager for **Windows 11 and newer** and **
 - [Phase 13 verification](docs/qa/phase13-verification.md) - accessibility, performance, data-safety, security, matrix and verification evidence.
 - [Phase 14 verification](docs/qa/phase14-verification.md) - post-1.0 power features evidence (dual pane, command palette, batch rename, power tools, plugins, providers, UX extras; 14.09 partial).
 - [Plugin API v1](docs/plugins.md) - manifest reference, runtimes, permission model, samples and security notes.
+- [Security audit report (2026-12-20)](docs/security/security-audit-2026-12-20.md) — strict pre-deployment review for company installs, fixes and residual risks.
 - [Privacy policy](docs/legal/privacy.md) · [Third-party notices](docs/legal/third-party.md) · [Security policy](SECURITY.md) · [Changelog](CHANGELOG.md) · [v1.0.0 release notes](docs/release/notes-v1.0.0.md).
 
 ## Known limitations (v1.0)
 
-- Authenticode/GPG signing certificates and Microsoft Store identity are owner/external prerequisites; unsigned builds are produced locally. Clean-VM install/upgrade/uninstall and the physical two-machine Nearby Transfer hardware matrix remain manual release QA.
+- Authenticode/GPG signing certificates and Microsoft Store identity are owner/external prerequisites; unsigned builds are produced locally. Clean-VM install/upgrade/uninstall and the physical two-machine Nearby Transfer hardware matrix remain manual release QA. See the [security audit report](docs/security/security-audit-2026-12-20.md) for deployment guidance and residual risks before rolling out in a company.
+- macOS is not available yet; see [Help bring Kestrel to macOS](#help-bring-kestrel-to-macos).
 - Interactive Narrator/NVDA and Orca/AT-SPI screen-reader passes and physical Fedora/GNOME/KDE desktop checks are manual QA (automated axe-core, keyboard, forced-colors, reduced-motion and 200% layout checks pass). WebKitGTK exposes a less complete AT-SPI bridge than Chromium/UIA.
 - RAR reading requires an installed 7-Zip (external adapter); RAR creation is not supported. Extract PDF pages and advanced image/audio/video editing are deferred to Phase 14.04.
 - MTP/portable device browsing is deferred (system file manager fallback works); OneDrive/iCloud/cloud verb enrichment depends on installed clients; live SMB/cloud/USB/ISO-gated native dialogs are manual matrix items.

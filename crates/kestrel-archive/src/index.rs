@@ -15,7 +15,7 @@ use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const MAX_ARCHIVE_ENTRIES: usize = 200_000;
 pub const MAX_ENTRY_UNCOMPRESSED: u64 = 64 * 1024 * 1024 * 1024;
@@ -241,6 +241,78 @@ impl ArchiveService {
 
     pub fn temp_root(&self) -> &Path {
         &self.temp_root
+    }
+
+    /// Drops cached archive indexes/materialization paths from memory while
+    /// keeping remembered passwords for this session.
+    pub fn trim_memory(&self) {
+        self.cache.lock().clear();
+        self.nested.lock().retain(|_, entry| entry.path.exists());
+    }
+
+    /// Removes temp files/folders under the session root older than
+    /// `max_age`. Returns the number of removed filesystem entries (files are
+    /// counted individually; removed folder contents are counted as one).
+    pub fn prune_stale_temp(&self, max_age: Duration) -> u64 {
+        fn remove_entry(path: &Path) -> u64 {
+            let Ok(meta) = std::fs::symlink_metadata(path) else {
+                return 0;
+            };
+            if meta.is_dir() {
+                if std::fs::remove_dir_all(path).is_ok() {
+                    1
+                } else {
+                    0
+                }
+            } else if std::fs::remove_file(path).is_ok() {
+                1
+            } else {
+                0
+            }
+        }
+        fn newest_mtime(path: &Path, meta: &std::fs::Metadata) -> SystemTime {
+            if !meta.is_dir() {
+                return meta.modified().unwrap_or(UNIX_EPOCH);
+            }
+            let mut newest: Option<SystemTime> = None;
+            if let Ok(entries) = std::fs::read_dir(path) {
+                for entry in entries.flatten() {
+                    let child = entry.path();
+                    if let Ok(child_meta) = std::fs::symlink_metadata(&child) {
+                        let child_mtime = newest_mtime(&child, &child_meta);
+                        newest = Some(match newest {
+                            Some(current) if current >= child_mtime => current,
+                            _ => child_mtime,
+                        });
+                    }
+                }
+            }
+            // An empty folder uses its own mtime; a non-empty folder is as old
+            // as its newest descendant (Windows updates a directory's mtime
+            // when children are created, so the directory's own mtime is not
+            // a reliable freshness signal).
+            newest.unwrap_or_else(|| meta.modified().unwrap_or(UNIX_EPOCH))
+        }
+        let Ok(entries) = std::fs::read_dir(&self.temp_root) else {
+            return 0;
+        };
+        let now = SystemTime::now();
+        let mut removed = 0u64;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            let modified = newest_mtime(&path, &meta);
+            let old = now
+                .duration_since(modified)
+                .map(|age| age >= max_age)
+                .unwrap_or(false);
+            if old {
+                removed += remove_entry(&path);
+            }
+        }
+        removed
     }
 
     /// Stores an archive password in memory for the current session only.

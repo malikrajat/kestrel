@@ -11,6 +11,7 @@ use crate::undo_store::write_atomic;
 use kestrel_core::KestrelError;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -433,6 +434,9 @@ pub fn set_plugin_enabled(
     plugin_id: &str,
     enabled: bool,
 ) -> Result<PluginInfo, KestrelError> {
+    if !is_valid_id(plugin_id) {
+        return Err(KestrelError::invalid_input("Invalid plugin id."));
+    }
     let dir = plugins_dir.join(plugin_id);
     let manifest_path = dir.join("plugin.json");
     let text = fs::read_to_string(&manifest_path)
@@ -555,6 +559,16 @@ fn expand_args(args: &[String], path: &str, plugin_dir: &str) -> Vec<String> {
         .collect()
 }
 
+/// Reads at most [`MAX_OUTPUT_BYTES`] from a process output file without
+/// loading an attacker-sized file into memory first.
+fn read_limited_file(path: &Path) -> String {
+    let mut bytes = Vec::new();
+    if let Ok(file) = fs::File::open(path) {
+        let _ = file.take(MAX_OUTPUT_BYTES as u64).read_to_end(&mut bytes);
+    }
+    String::from_utf8_lossy(&bytes).to_string()
+}
+
 fn run_with_timeout(
     program: &Path,
     args: &[String],
@@ -654,15 +668,8 @@ fn run_with_timeout(
             }
         }
     };
-    let read_limited = |path: &Path| -> String {
-        let mut bytes = fs::read(path).unwrap_or_default();
-        if bytes.len() > MAX_OUTPUT_BYTES {
-            bytes.truncate(MAX_OUTPUT_BYTES);
-        }
-        String::from_utf8_lossy(&bytes).to_string()
-    };
-    let stdout = read_limited(stdout_file.path());
-    let stderr = read_limited(stderr_file.path());
+    let stdout = read_limited_file(stdout_file.path());
+    let stderr = read_limited_file(stderr_file.path());
     let exit_code = status.and_then(|value| value.code());
     (
         exit_code,
@@ -1079,6 +1086,24 @@ mod tests {
             .unwrap();
             assert!(preview.output.contains("kestrelnote"));
         }
+    }
+
+    #[test]
+    fn set_plugin_enabled_rejects_path_traversal_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let plugins_dir = dir.path().join("plugins");
+        fs::create_dir_all(&plugins_dir).unwrap();
+        let error = set_plugin_enabled(&plugins_dir, "../outside", false).unwrap_err();
+        assert!(error.message.contains("Invalid plugin id"));
+    }
+
+    #[test]
+    fn plugin_output_reader_is_bounded_before_loading() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("stdout.txt");
+        fs::write(&file, "a".repeat(MAX_OUTPUT_BYTES + 50_000)).unwrap();
+        let text = read_limited_file(&file);
+        assert_eq!(text.len(), MAX_OUTPUT_BYTES);
     }
 
     #[test]

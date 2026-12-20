@@ -306,6 +306,34 @@ struct EngineState {
     active_job_id: Option<JobId>,
 }
 
+/// Bounds retained Job Center history in memory (terminal jobs only; active
+/// jobs are never dropped). Mirrors the automatic runtime cleanup policy.
+const MAX_RETAINED_JOBS: usize = 200;
+const MAX_HISTORY_ENTRIES: usize = 50;
+
+fn prune_terminal_jobs(state: &mut EngineState) {
+    if state.jobs.len() <= MAX_RETAINED_JOBS {
+        return;
+    }
+    let mut excess = state.jobs.len() - MAX_RETAINED_JOBS;
+    state.jobs.retain(|job| {
+        if excess > 0 && job.status.is_terminal() {
+            excess -= 1;
+            false
+        } else {
+            true
+        }
+    });
+}
+
+fn push_history_entry(stack: &mut Vec<HistoryEntry>, entry: HistoryEntry) {
+    stack.push(entry);
+    if stack.len() > MAX_HISTORY_ENTRIES {
+        let overflow = stack.len() - MAX_HISTORY_ENTRIES;
+        stack.drain(0..overflow);
+    }
+}
+
 struct EngineInner {
     state: Mutex<EngineState>,
     cv: Condvar,
@@ -636,6 +664,7 @@ impl OperationEngine {
         {
             let mut state = self.inner.state.lock();
             state.jobs.push(job.clone());
+            prune_terminal_jobs(&mut state);
             state.specs.insert(job_id.clone(), spec);
             state
                 .controls
@@ -1942,6 +1971,7 @@ impl OperationEngine {
         {
             let mut state = self.inner.state.lock();
             state.jobs.push(job_snapshot.clone());
+            prune_terminal_jobs(&mut state);
             state.specs.insert(job_id_new.clone(), spec);
             state
                 .controls
@@ -2316,22 +2346,28 @@ fn finish_job(inner: &Arc<EngineInner>, job_id: &str, outcome: RunOutcome) {
                 match ctx.from_stack {
                     HistoryStack::Undo => {
                         if inverse.is_empty() {
-                            undo_stack.push(ctx.original.clone());
+                            push_history_entry(undo_stack, ctx.original.clone());
                         } else {
-                            redo_stack.push(HistoryEntry {
-                                descriptor: ctx.descriptor.clone(),
-                                action: inverse.clone(),
-                            });
+                            push_history_entry(
+                                redo_stack,
+                                HistoryEntry {
+                                    descriptor: ctx.descriptor.clone(),
+                                    action: inverse.clone(),
+                                },
+                            );
                         }
                     }
                     HistoryStack::Redo => {
                         if inverse.is_empty() {
-                            redo_stack.push(ctx.original.clone());
+                            push_history_entry(redo_stack, ctx.original.clone());
                         } else {
-                            undo_stack.push(HistoryEntry {
-                                descriptor: ctx.descriptor.clone(),
-                                action: inverse.clone(),
-                            });
+                            push_history_entry(
+                                undo_stack,
+                                HistoryEntry {
+                                    descriptor: ctx.descriptor.clone(),
+                                    action: inverse.clone(),
+                                },
+                            );
                         }
                     }
                 }
@@ -2348,10 +2384,13 @@ fn finish_job(inner: &Arc<EngineInner>, job_id: &str, outcome: RunOutcome) {
                         .and_then(|dest| Path::new(dest).file_name())
                         .map(|name| name.to_string_lossy().to_string()),
                 };
-                undo_stack.push(HistoryEntry {
-                    descriptor,
-                    action: inverse,
-                });
+                push_history_entry(
+                    undo_stack,
+                    HistoryEntry {
+                        descriptor,
+                        action: inverse,
+                    },
+                );
             }
         }
         progress.remove(job_id);

@@ -208,6 +208,12 @@ impl OperationJournalStore {
         let _ = conn.execute("DELETE FROM operation_jobs", []);
         let _ = conn.execute("DELETE FROM operation_temp_files", []);
     }
+
+    /// Reclaims free pages and truncates the WAL after maintenance.
+    pub fn checkpoint(&self) {
+        let conn = self.conn.lock();
+        let _ = conn.execute_batch("PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);");
+    }
 }
 
 impl OperationJournal for OperationJournalStore {

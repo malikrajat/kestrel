@@ -420,21 +420,11 @@ async fn run_builtin_action(
             let code_path_string = code_path.to_string_lossy().to_string();
             let spawn_paths = paths.clone();
             tokio::task::spawn_blocking(move || -> Result<(), KestrelError> {
-                let mut command = if cfg!(windows)
-                    && matches!(
-                        code_path
-                            .extension()
-                            .and_then(|ext| ext.to_str())
-                            .map(|ext| ext.to_ascii_lowercase())
-                            .as_deref(),
-                        Some("cmd") | Some("bat")
-                    ) {
-                    let mut command = Command::new("cmd.exe");
-                    command.args(["/D", "/S", "/C"]).arg(&code_path_string);
-                    command
-                } else {
-                    Command::new(&code_path_string)
-                };
+                // Invoke the shim directly so Rust's Windows batch-file
+                // escaping protects file names passed as arguments. A manual
+                // `cmd.exe /C` wrapper would allow command injection through
+                // crafted file names.
+                let mut command = Command::new(&code_path);
                 command.args(&spawn_paths);
                 command
                     .spawn()

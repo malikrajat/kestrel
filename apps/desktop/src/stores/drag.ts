@@ -127,6 +127,7 @@ let contextSuppressorInstalled = false;
 let hoverSequence = 0;
 let osDragStarting = false;
 
+const MAX_VOLUME_CACHE_ENTRIES = 512;
 const volumeCache = new Map<string, string>();
 
 async function volumeKeyFor(path: string): Promise<string> {
@@ -134,6 +135,7 @@ async function volumeKeyFor(path: string): Promise<string> {
   if (cached !== undefined) return cached;
   try {
     const key = await api.getVolumeKey(path);
+    if (volumeCache.size >= MAX_VOLUME_CACHE_ENTRIES) volumeCache.clear();
     volumeCache.set(path, key);
     return key;
   } catch {

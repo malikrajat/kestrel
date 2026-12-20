@@ -242,6 +242,67 @@ impl UndoStore {
         self.load_index().records
     }
 
+    /// Removes undo records older than `max_age_ms` (and their backup files).
+    /// Also deletes orphaned backup files not referenced by the index.
+    /// Returns the number of expired records removed.
+    pub fn prune_expired(&self, max_age_ms: i64) -> usize {
+        let index = self.load_index();
+        let cutoff = now_ms().saturating_sub(max_age_ms.max(0));
+        let before = index.records.len();
+        let mut kept = Vec::with_capacity(index.records.len());
+        for record in index.records {
+            if record.created_ms >= cutoff {
+                kept.push(record);
+                continue;
+            }
+            if let Some(backup) = &record.backup {
+                let _ = fs::remove_file(backup);
+            }
+            for pair in &record.backups {
+                let _ = fs::remove_file(&pair.to);
+            }
+        }
+        let removed = before.saturating_sub(kept.len());
+        if removed > 0 {
+            let _ = self.save_index(&kept);
+        }
+        // Clean orphaned backup files left by a crash between writing a copy
+        // and updating the index (only files older than one hour).
+        let referenced: std::collections::HashSet<String> = kept
+            .iter()
+            .flat_map(|record| {
+                record
+                    .backup
+                    .iter()
+                    .cloned()
+                    .chain(record.backups.iter().map(|pair| pair.to.clone()))
+            })
+            .collect();
+        if let Ok(entries) = fs::read_dir(&self.dir) {
+            let now = now_ms();
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                let is_backup = path.extension().and_then(|e| e.to_str()) == Some("bak")
+                    || name == "index.json.tmp";
+                if !is_backup || referenced.contains(&path.to_string_lossy().to_string()) {
+                    continue;
+                }
+                let old = entry
+                    .metadata()
+                    .ok()
+                    .and_then(|meta| meta.modified().ok())
+                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                    .map(|age| now.saturating_sub(age.as_millis() as i64) > 3_600_000)
+                    .unwrap_or(false);
+                if old {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+        }
+        removed
+    }
+
     pub fn undo(&self, id: &str) -> Result<UndoResult, KestrelError> {
         let mut index = self.load_index();
         let Some(position) = index.records.iter().position(|record| record.id == id) else {
@@ -398,6 +459,40 @@ mod tests {
         assert_eq!(result.restored, 1);
         assert_eq!(fs::read(&target).unwrap(), b"original");
         assert!(store.undo(&id).is_err());
+    }
+
+    #[test]
+    fn prune_expired_removes_old_records_and_backups_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = UndoStore::new(dir.path().join("undo"));
+        let old_target = dir.path().join("old.txt");
+        let fresh_target = dir.path().join("fresh.txt");
+        fs::write(&old_target, b"old").unwrap();
+        fs::write(&fresh_target, b"fresh").unwrap();
+        let old_id = store
+            .replace_file(&old_target, b"changed-old", "Old")
+            .unwrap()
+            .unwrap();
+        let fresh_id = store
+            .replace_file(&fresh_target, b"changed-fresh", "Fresh")
+            .unwrap()
+            .unwrap();
+        {
+            let mut index = store.load_index();
+            for record in &mut index.records {
+                if record.id == old_id {
+                    record.created_ms = 1;
+                }
+            }
+            store.save_index(&index.records).unwrap();
+        }
+        let removed = store.prune_expired(1_000);
+        assert_eq!(removed, 1);
+        let ids: Vec<String> = store.list().into_iter().map(|record| record.id).collect();
+        assert!(!ids.contains(&old_id));
+        assert!(ids.contains(&fresh_id));
+        assert!(!store.dir().join(format!("{old_id}.bak")).exists());
+        assert!(store.dir().join(format!("{fresh_id}.bak")).exists());
     }
 
     #[test]

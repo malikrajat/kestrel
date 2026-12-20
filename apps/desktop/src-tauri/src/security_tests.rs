@@ -84,6 +84,37 @@ fn webview_capabilities_expose_only_core_window_apis() {
 }
 
 #[test]
+fn desktop_shell_does_not_expose_keyring_ipc_or_manual_cmd_wrappers() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let lib_rs = std::fs::read_to_string(manifest_dir.join("src/lib.rs")).unwrap();
+    for command in [
+        "commands::secret_store",
+        "commands::secret_lookup",
+        "commands::secret_delete",
+    ] {
+        assert!(
+            !lib_rs.contains(command),
+            "keyring command `{command}` must not be registered for the webview"
+        );
+    }
+    for rel in ["src/developer.rs", "src/phase12.rs"] {
+        let text = std::fs::read_to_string(manifest_dir.join(rel)).unwrap();
+        assert!(
+            !text.contains(r#"args(["/D", "/S", "/C"]"#),
+            "{rel} must not wrap process launches in cmd.exe /D /S /C"
+        );
+    }
+    let phase6_win = manifest_dir.join("../../../crates/kestrel-platform-win/src/phase6_win.rs");
+    if phase6_win.is_file() {
+        let text = std::fs::read_to_string(phase6_win).unwrap();
+        assert!(
+            !text.contains("launch_command_template(app_id"),
+            "Windows open_with_app must validate app ids against open_with_apps"
+        );
+    }
+}
+
+#[test]
 fn desktop_manifest_does_not_enable_tauri_devtools() {
     assert!(
         !MANIFEST.contains("devtools"),

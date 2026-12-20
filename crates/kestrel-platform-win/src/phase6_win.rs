@@ -289,18 +289,33 @@ fn launch_command_template(template: &str, path: &Path) -> Result<(), KestrelErr
 }
 
 /// Launches a specific Open With candidate returned by [`open_with_apps`].
+///
+/// `app_id` must exactly match one of the candidates currently enumerated for
+/// this file (or the `"default"` / `"openas"` sentinels). Never treat the IPC
+/// value as an arbitrary command template: that would turn a renderer bug into
+/// an arbitrary-program launch primitive.
 pub fn open_with_app(path: &Path, app_id: &str) -> Result<(), KestrelError> {
     if !path.exists() {
         return Err(KestrelError::not_found("The item could not be found.")
             .with_location(path.display().to_string()));
     }
-    if app_id == "default" || app_id.is_empty() {
+    let requested = app_id.trim();
+    if requested == "default" || requested.is_empty() {
         return open_with_default_app(path);
     }
-    if app_id == "openas" {
+    if requested == "openas" {
         return open_with_chooser(path);
     }
-    if let Some(exe) = app_id.strip_prefix("exe:") {
+    let Some(selected) = open_with_apps(path)
+        .into_iter()
+        .find(|app| app.id.eq_ignore_ascii_case(requested))
+    else {
+        return Err(KestrelError::invalid_input(
+            "The selected app is not registered for this file type.",
+        )
+        .with_location(path.display().to_string()));
+    };
+    if let Some(exe) = selected.id.strip_prefix("exe:") {
         let wide_exe = wide_str(exe);
         let wide_params = wide_str(&format!("\"{}\"", path.to_string_lossy()));
         // SAFETY: all UTF-16 buffers are NUL-terminated for the duration of the call.
@@ -323,7 +338,7 @@ pub fn open_with_app(path: &Path, app_id: &str) -> Result<(), KestrelError> {
         ))
         .with_location(path.display().to_string()));
     }
-    if let Some(prog_id) = app_id.strip_prefix("prog:") {
+    if let Some(prog_id) = selected.id.strip_prefix("prog:") {
         let command_key = format!("{prog_id}\\shell\\open\\command");
         let Some(command) = reg_query_string(HKEY_CLASSES_ROOT, &command_key, None) else {
             return Err(KestrelError::internal(
@@ -333,7 +348,10 @@ pub fn open_with_app(path: &Path, app_id: &str) -> Result<(), KestrelError> {
         };
         return launch_command_template(&command, path);
     }
-    launch_command_template(app_id, path)
+    Err(KestrelError::invalid_input(
+        "The selected app cannot be launched for this file type.",
+    )
+    .with_location(path.display().to_string()))
 }
 
 /// Opens the Windows "Open with" chooser dialog for the path.
@@ -635,5 +653,15 @@ mod phase6_tests {
         assert_eq!(apps.first().map(|app| app.id.as_str()), Some("default"));
         assert!(apps.first().unwrap().is_default);
         let _templates = list_new_templates();
+    }
+
+    #[test]
+    fn open_with_app_rejects_unregistered_command_templates() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("note.txt");
+        std::fs::write(&path, b"note").unwrap();
+        let error =
+            open_with_app(&path, "cmd.exe /C echo injected").expect_err("must reject arbitrary id");
+        assert_eq!(error.code, kestrel_core::ErrorCode::InvalidInput);
     }
 }

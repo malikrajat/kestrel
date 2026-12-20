@@ -926,6 +926,13 @@ impl SearchIndex {
         let _ = tx.commit();
     }
 
+    /// Reclaims SQLite free pages and truncates the WAL. Best-effort: a busy
+    /// database simply skips the checkpoint until the next maintenance pass.
+    pub fn checkpoint(&self) {
+        let conn = self.conn.lock();
+        let _ = conn.execute_batch("PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+
     pub fn db_size_bytes(&self) -> u64 {
         #[cfg(not(windows))]
         {

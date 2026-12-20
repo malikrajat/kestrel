@@ -760,7 +760,6 @@ export function resetMockState(): void {
   mockDefaultFileManagerActive = false;
   mockShellExtensionInstalled = false;
   mockDesktopEntryInstalled = false;
-  mockSecretStore = new Map();
   mockPlatformOverride = null;
   resetMockContent();
   resetMockOperations();
@@ -844,7 +843,6 @@ const mockVerbs: ShellVerb[] = [
 let mockDefaultFileManagerActive = false;
 let mockShellExtensionInstalled = false;
 let mockDesktopEntryInstalled = false;
-let mockSecretStore = new Map<string, string>();
 let mockPlatformOverride: "windows" | "linux" | null = null;
 
 export function mockSetPlatformOverride(platform: "windows" | "linux" | null): void {
@@ -1217,7 +1215,7 @@ export async function mockInvoke(
       const repositoryUrl = githubRepo ? `https://github.com/${githubRepo}` : null;
       const info: AppInfo = {
         name: "Kestrel",
-        version: "1.4.0",
+        version: "1.5.0",
         bundleId: "app.kestrel.desktop",
         os: isWindowsUa() ? "windows" : "linux",
         arch: "x86_64",
@@ -1844,14 +1842,6 @@ export async function mockInvoke(
     case "unmount_volume":
     case "eject_volume":
       return null;
-    case "secret_store":
-      mockSecretStore.set(String(args?.key ?? ""), String(args?.value ?? ""));
-      return null;
-    case "secret_lookup":
-      return mockSecretStore.get(String(args?.key ?? "")) ?? null;
-    case "secret_delete":
-      mockSecretStore.delete(String(args?.key ?? ""));
-      return null;
     // ---- Phase 10 — drives, This PC, network, cloud and devices ---------
     case "get_computer_overview":
       return mockGetComputerOverview();
@@ -2180,7 +2170,7 @@ export async function mockInvoke(
       if (!repository) {
         return {
           status: "not_configured",
-          currentVersion: "1.4.0",
+          currentVersion: "1.5.0",
           channel: settings.updates.channel,
           repository: "",
           checkedAtMs: Date.now(),
@@ -2189,7 +2179,7 @@ export async function mockInvoke(
       }
       return {
         status: "up_to_date",
-        currentVersion: "1.4.0",
+        currentVersion: "1.5.0",
         channel: settings.updates.channel,
         repository,
         checkedAtMs: Date.now(),

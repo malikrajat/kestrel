@@ -876,15 +876,6 @@ export const api = {
   ejectVolume(id: string): Promise<null> {
     return invokeCommand("eject_volume", { id });
   },
-  secretStore(key: string, value: string): Promise<null> {
-    return invokeCommand("secret_store", { key, value });
-  },
-  secretLookup(key: string): Promise<string | null> {
-    return invokeCommand("secret_lookup", { key });
-  },
-  secretDelete(key: string): Promise<null> {
-    return invokeCommand("secret_delete", { key });
-  },
   // ---- Phase 10 — drives, This PC, network, cloud and devices ------------
   getComputerOverview(): Promise<ComputerOverview> {
     return invokeCommand("get_computer_overview", undefined);

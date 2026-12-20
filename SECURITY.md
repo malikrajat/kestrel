@@ -1,8 +1,18 @@
 # Security policy
 
 - Report vulnerabilities privately to the repository owner (Rajat) rather than opening a public issue.
-- Supported versions: v1.0.x and the latest pre-1.0 build on `main`.
-- Scope highlights: Tauri capability/CSP bypass, path traversal or command-argument injection (terminal, custom actions, archive extraction, Open With), unsafe preview sanitization, updater URL/digest/record bypass, credential leakage in logs.
+- Supported versions: v1.5.x and the latest build on `main`.
+- Scope highlights: Tauri capability/CSP bypass, path traversal or command-argument injection (terminal, custom actions, archive extraction, Open With, editor/VS Code shims), unsafe preview sanitization, updater URL/digest/record bypass, credential leakage in logs, plugin output/id handling.
+- **Strict audit (2026-12-20):** see [`docs/security/security-audit-2026-12-20.md`](docs/security/security-audit-2026-12-20.md) for the pre-deployment/company review, remediated findings, dependency scan evidence, deployment checklist and residual risks. `pnpm verify:security` runs 26 static checks; `cargo audit` (2026-12-20) reports 0 vulnerabilities (3 allowed unmaintained transitive GTK/zbus warnings); `pnpm audit --prod` reports 0 advisories.
+
+## 2026-12-20 hardening and automatic maintenance
+
+- Windows editor/VS Code batch shims are invoked directly through Rust's safe `Command` batch escaping (no manual `cmd.exe /C` wrapper), blocking command injection through crafted file names.
+- Windows `open_with_app` only accepts app ids currently enumerated by `open_with_apps()`; raw command templates from the webview are rejected.
+- Unused keyring IPC commands (`secret_store`, `secret_lookup`, `secret_delete`) were removed from the webview surface; credentials stay internal to the platform layer.
+- Plugin enable/disable validates plugin ids; plugin stdout/stderr capture is bounded to 64 KiB while reading; `desktop.ini` icon paths reject control characters.
+- Built-in **automatic maintenance/garbage collection** (`apps/desktop/src-tauri/src/maintenance.rs`) runs 20 s after launch, every 30 minutes and at exit. It only touches Kestrel's own app-data folders: prunes rotated logs (14 days / 10 files), diagnostics zips (14 days / 5 files), old update downloads/stale `.part` files, cache `.tmp` files, expired undo backups, archive temp files, stale config temp/corrupt copies, old metadata-cache rows and SQLite WAL files, and releases idle in-memory caches and oversized operation/transfer job history. It never modifies user files, Trash, tags, comments or settings and makes no network request. Set `KESTREL_DISABLE_AUTO_MAINTENANCE=1` to disable the periodic timer for troubleshooting.
+- Frontend memory guards additionally clear reloadable preview caches every 10 minutes while visible when Quick Look is closed (plus the existing hidden/minimized/pagehide cleanup), and the drag volume cache is capped.
 
 ## Offline-by-default model (owner-directed hardening, 2026-12-19)
 

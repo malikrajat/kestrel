@@ -226,6 +226,12 @@ impl ViewMemoryStore {
         Ok(changed > 0)
     }
 
+    /// Reclaims free pages and truncates the WAL after maintenance.
+    pub fn checkpoint(&self) {
+        let conn = self.conn.lock();
+        let _ = conn.execute_batch("PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+
     /// Removes rows whose local folder no longer exists (safe cleanup).
     pub fn prune_missing(&self) -> Result<u32, KestrelError> {
         let conn = self.conn.lock();

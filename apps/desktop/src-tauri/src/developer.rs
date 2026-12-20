@@ -318,25 +318,14 @@ pub fn list_editors() -> Vec<EditorInfo> {
         .collect()
 }
 
-fn is_script(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|extension| extension.to_str())
-            .map(|extension| extension.to_ascii_lowercase())
-            .as_deref(),
-        Some("cmd") | Some("bat")
-    )
-}
-
 fn spawn_editor(editor_path: &Path, paths: &[String]) -> Result<(), KestrelError> {
     let command_string = editor_path.to_string_lossy().to_string();
-    let mut command = if cfg!(windows) && is_script(editor_path) {
-        let mut cmd = Command::new("cmd.exe");
-        cmd.args(["/D", "/S", "/C"]).arg(&command_string);
-        cmd
-    } else {
-        Command::new(&command_string)
-    };
+    // Invoke the detected editor directly. On Windows, Rust's standard library
+    // applies its safe batch-file escaping for `.cmd`/`.bat` arguments
+    // (CVE-2024-24576 mitigation). Wrapping the script in `cmd.exe /C`
+    // ourselves would re-enable shell metacharacter injection through file
+    // names, so never do that here.
+    let mut command = Command::new(editor_path);
     command
         .args(paths)
         .stdin(Stdio::null())
@@ -466,5 +455,33 @@ mod tests {
         assert!(open_in_editor(vec![], "vscode".to_string()).is_err());
         assert!(open_in_editor(vec![".".to_string()], "unknown-editor".to_string()).is_err());
         assert!(open_in_editor(vec![".".to_string()], String::new()).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn spawn_editor_passes_metacharacter_file_names_literally() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("capture.cmd");
+        let marker = dir.path().join("captured.txt");
+        std::fs::write(
+            &script,
+            format!("@echo off\r\n>\"{}\" echo %1\r\n", marker.display()),
+        )
+        .unwrap();
+        let target = dir.path().join("a&b %PATH% (x).txt");
+        std::fs::write(&target, b"payload").unwrap();
+        spawn_editor(&script, &[target.to_string_lossy().to_string()]).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&marker) {
+                assert!(text.contains("a&b %PATH% (x).txt"), "got: {text}");
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "capture script did not run"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
     }
 }

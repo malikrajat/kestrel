@@ -153,11 +153,19 @@ Smart Folders, aliases, Stacks) without any Apple frameworks or cloud dependency
 ## Updates, diagnostics and privacy
 
 - Settings → About & Updates checks the configured GitHub repository (default `malikrajat/kestrel`,
-  editable/clearable) at startup unless disabled, supports Stable/Beta channels, and can auto-download
-  a verified installer (size + SHA-256 digest) for explicit **Install & restart**. Store installs open
-  the Microsoft Store instead of self-updating.
+  editable/clearable) at startup unless disabled, supports Stable/Beta channels, and downloads a
+  verified installer (size + SHA-256 digest) only after you click **Download update** / **Update now**
+  for explicit **Install & restart**. Store installs open the Microsoft Store instead of self-updating.
 - **Export diagnostics** (Help/About) creates a local zip with logs, versions and settings (no file
   contents; enable path redaction if desired). UI errors are written locally to `ui-errors.log`. Nothing
   is uploaded automatically and there is no telemetry.
+- **Automatic cleanup:** Kestrel runs a lightweight maintenance sweep shortly after launch, every 30
+  minutes and on exit. It prunes old rotated logs (14 days, newest 10 kept), diagnostics exports
+  (14 days, newest 5), old update downloads/partial files, cache temp files, expired undo backups,
+  archive temp files and stale config temp files; enforces the thumbnail/preview cache size limit;
+  trims old metadata-cache rows; truncates SQLite WAL files; and releases idle in-memory caches. Only
+  Kestrel's own app-data folders are touched — your files and Trash are untouched (Trash auto-purge is
+  a separate setting). You can still clear preview/thumbnail caches manually in Settings → Preview.
+  Set `KESTREL_DISABLE_AUTO_MAINTENANCE=1` only for troubleshooting.
 - Press **F1** for the shortcut cheat sheet, quick guide, known limitations/parity notes, licenses and
   diagnostics actions.

@@ -1480,6 +1480,35 @@ impl ContentStore {
         serde_json::from_str(&json).ok()
     }
 
+    /// Prunes stale metadata rows (older than `cutoff_ms`) and caps the table
+    /// to the newest `max_rows` entries. Returns the number of removed rows.
+    pub fn prune_metadata_cache(&self, cutoff_ms: i64, max_rows: i64) -> usize {
+        let conn = self.conn.lock();
+        let mut removed = conn
+            .execute(
+                "DELETE FROM metadata_cache WHERE extracted_at < ?1",
+                params![cutoff_ms],
+            )
+            .unwrap_or(0);
+        removed += conn
+            .execute(
+                "DELETE FROM metadata_cache WHERE path_key IN (
+                     SELECT path_key FROM metadata_cache
+                     ORDER BY extracted_at DESC, path_key ASC
+                     LIMIT -1 OFFSET ?1
+                 )",
+                params![max_rows.max(0)],
+            )
+            .unwrap_or(0);
+        removed
+    }
+
+    /// Reclaims free pages and truncates the WAL after bulk maintenance.
+    pub fn checkpoint(&self) {
+        let conn = self.conn.lock();
+        let _ = conn.execute_batch("PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+
     pub fn store_metadata(
         &self,
         path: &str,
@@ -2020,6 +2049,37 @@ mod tests {
         assert_eq!(hit.dimensions.as_deref(), Some("10 Ã— 20"));
         assert!(store.cached_metadata(path, Some(2000), Some(512)).is_none());
         assert!(store.cached_metadata(path, Some(1000), Some(513)).is_none());
+    }
+
+    #[test]
+    fn metadata_cache_prunes_expired_and_over_cap_rows() {
+        let (_dir, store) = temp_store();
+        let meta = ExtractedMetadata {
+            mime: Some("text/plain".to_string()),
+            ..ExtractedMetadata::default()
+        };
+        for index in 0..4 {
+            store.store_metadata(&format!("/tmp/file-{index}.txt"), Some(1), Some(1), &meta);
+        }
+        {
+            let conn = store.conn.lock();
+            conn.execute(
+                "UPDATE metadata_cache SET extracted_at = 1 WHERE path_key LIKE '%file-0%' OR path_key LIKE '%file-1%'",
+                [],
+            )
+            .unwrap();
+        }
+        // Cutoff 2 removes the two old rows; cap 1 then keeps only the newest
+        // remaining row.
+        let removed = store.prune_metadata_cache(2, 1);
+        assert_eq!(removed, 3);
+        let remaining: i64 = store
+            .conn
+            .lock()
+            .query_row("SELECT COUNT(*) FROM metadata_cache", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(remaining, 1);
+        store.checkpoint();
     }
 
     #[test]

@@ -1319,11 +1319,11 @@ mod tests {
         assert_eq!(err.code, ErrorCode::NetworkUnavailable);
 
         let body = release_json(
-            "v1.5.0",
+            "v1.6.0",
             false,
             &[(
-                "Kestrel_1.5.0_x64.msix",
-                "https://github.com/malikrajat/kestrel/releases/download/v1.5.0/Kestrel_1.5.0_x64.msix",
+                "Kestrel_1.6.0_x64.msix",
+                "https://github.com/malikrajat/kestrel/releases/download/v1.6.0/Kestrel_1.6.0_x64.msix",
                 100,
                 None,
             )],
@@ -1488,10 +1488,10 @@ mod tests {
     fn verified_download_record_blocks_swapped_or_unrecorded_files() {
         let root = tempfile::tempdir().unwrap();
         let updates = root.path().join("updates");
-        let version_dir = updates.join("1.4.0");
+        let version_dir = updates.join("1.5.0");
         fs::create_dir_all(&version_dir).unwrap();
         let payload = b"verified-installer-bytes";
-        let installer = version_dir.join("Kestrel_1.4.0_x64-setup.exe");
+        let installer = version_dir.join("Kestrel_1.5.0_x64-setup.exe");
         fs::write(&installer, payload).unwrap();
         let digest = sha256_hex(payload);
         let service = UpdateService::new();
@@ -1505,7 +1505,7 @@ mod tests {
         let resolved = service
             .resolve_verified_download(&updates, &installer)
             .unwrap();
-        assert!(resolved.ends_with("Kestrel_1.4.0_x64-setup.exe"));
+        assert!(resolved.ends_with("Kestrel_1.5.0_x64-setup.exe"));
 
         // Tampering with the file after download is detected and clears the record.
         fs::write(&installer, b"verified-installer-byteZ").unwrap();
@@ -1519,7 +1519,7 @@ mod tests {
             .is_err());
 
         // A different file dropped into the updates folder is rejected even with a record.
-        let other = version_dir.join("Kestrel_1.4.0_x64.msi");
+        let other = version_dir.join("Kestrel_1.5.0_x64.msi");
         fs::write(&other, payload).unwrap();
         service.record_download(&other, payload.len() as u64, &digest);
         assert!(service

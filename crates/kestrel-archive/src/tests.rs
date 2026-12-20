@@ -602,3 +602,29 @@ fn parse_archive_path_inner(path: &str) -> String {
         .map(|p| p.inner)
         .unwrap_or_default()
 }
+
+#[test]
+fn stale_archive_temp_entries_are_pruned_while_fresh_ones_survive() {
+    let (_tmp, service) = test_service();
+    let old_dir = service.temp_root().join("entry-old");
+    let fresh_dir = service.temp_root().join("entry-fresh");
+    fs::create_dir_all(&old_dir).unwrap();
+    fs::create_dir_all(&fresh_dir).unwrap();
+    let old_file = old_dir.join("old.bin");
+    let fresh_file = fresh_dir.join("fresh.bin");
+    fs::write(&old_file, b"old").unwrap();
+    fs::write(&fresh_file, b"fresh").unwrap();
+    let old_time = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&old_file)
+        .unwrap()
+        .set_modified(old_time)
+        .unwrap();
+    let removed = service.prune_stale_temp(std::time::Duration::from_secs(24 * 3600));
+    assert_eq!(removed, 1);
+    assert!(!old_dir.exists());
+    assert!(fresh_dir.exists());
+    assert!(fresh_file.exists());
+    service.trim_memory();
+}

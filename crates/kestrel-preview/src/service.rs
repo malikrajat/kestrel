@@ -329,6 +329,11 @@ impl PreviewService {
         }
     }
 
+    /// Drops only the in-memory preview cache (disk cache is untouched).
+    pub fn clear_memory(&self) {
+        self.memory.lock().clear();
+    }
+
     pub fn clear_cache(&self) -> PreviewCacheClearResult {
         self.memory.lock().clear();
         let mut removed_bytes = 0u64;

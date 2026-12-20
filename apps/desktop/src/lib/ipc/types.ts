@@ -2420,9 +2420,6 @@ export interface CommandMap {
   mount_volume: { args: { id: string }; result: null };
   unmount_volume: { args: { id: string }; result: null };
   eject_volume: { args: { id: string }; result: null };
-  secret_store: { args: { key: string; value: string }; result: null };
-  secret_lookup: { args: { key: string }; result: string | null };
-  secret_delete: { args: { key: string }; result: null };
   // ---- Phase 10 — drives, This PC, network, cloud and devices -----------
   get_computer_overview: { args: undefined; result: ComputerOverview };
   list_drives: { args: undefined; result: DriveInfo[] };
