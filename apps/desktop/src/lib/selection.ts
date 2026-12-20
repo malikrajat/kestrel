@@ -12,6 +12,16 @@ export function invertSelection(orderedIds: string[], currentSelection: string[]
   return orderedIds.filter((id) => !selected.has(id));
 }
 
+/** Unions two selection sets and returns them in the view's visual order. */
+export function unionOrderedSelection(
+  orderedIds: string[],
+  currentSelection: string[],
+  addition: string[],
+): string[] {
+  const chosen = new Set([...currentSelection, ...addition]);
+  return orderedIds.filter((id) => chosen.has(id));
+}
+
 /** Contiguous range selection between anchor and target in visual order. */
 export function rangeSelection(
   orderedIds: string[],

@@ -292,7 +292,7 @@ describe("Phase 2 browser workspace", () => {
     expect(await screen.findByRole("menuitem", { name: /Refresh/ })).toBeInTheDocument();
     expect(screen.getByTestId("context-new-submenu")).toBeInTheDocument();
     expect(screen.getByTestId("context-background-get-info")).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "Select All" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Select All/ })).toBeInTheDocument();
     expect(screen.queryByText(/New Folder \(Phase 6\)/)).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
   });

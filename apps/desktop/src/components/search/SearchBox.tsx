@@ -432,7 +432,7 @@ export function SearchBox() {
           tooltip={t("search.help")}
           data-testid="search-help-button"
           active={helpOpen}
-          className="hidden xl:inline-flex"
+          className="hidden 2xl:inline-flex"
           onClick={() => setHelpOpen((open) => !open)}
         >
           <span className="text-[length:var(--text-xs)] font-semibold">?</span>
@@ -445,7 +445,7 @@ export function SearchBox() {
           }`}
           title={t("search.match.label")}
           onClick={toggleMatchMode}
-          className="hidden h-7 min-w-7 shrink-0 cursor-pointer rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] xl:block"
+          className="hidden h-7 min-w-7 shrink-0 cursor-pointer rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] 2xl:block"
         >
           {matchMode === "all" ? t("search.match.all") : t("search.match.any")}
         </button>

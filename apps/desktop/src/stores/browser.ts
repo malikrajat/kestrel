@@ -49,6 +49,7 @@ import {
   moveSelectionTo,
   rangeSelection as rangeSelectionIds,
   toggleSelection as toggleSelectionIds,
+  unionOrderedSelection,
 } from "@/lib/selection";
 import { sortEntries } from "@/lib/sorting";
 import { browserEntryVisible } from "@/lib/viewFormat";
@@ -256,7 +257,7 @@ interface BrowserState {
 
   selectOnly: (tabId: string, id: string) => void;
   toggleSelect: (tabId: string, id: string) => void;
-  selectRange: (tabId: string, id: string) => void;
+  selectRange: (tabId: string, id: string, additive?: boolean) => void;
   selectAll: (tabId: string) => void;
   clearSelection: (tabId: string) => void;
   invertSelection: (tabId: string) => void;
@@ -2400,18 +2401,17 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
       });
     },
 
-    selectRange: (tabId, id) => {
+    selectRange: (tabId, id, additive = false) => {
       const state = get();
       const tab = state.tabs.find((item) => item.id === tabId);
       if (!tab) return;
       const visible = visibleEntriesForTab(tab, state.platform);
-      const result = rangeSelectionIds(
-        visible.map((entry) => entry.id),
-        tab.anchorId ?? tab.activeId,
-        id,
-      );
+      const ids = visible.map((entry) => entry.id);
+      const result = rangeSelectionIds(ids, tab.anchorId ?? tab.activeId, id);
       patchTab(set, get, tabId, () => ({
-        selection: result.selection,
+        selection: additive
+          ? unionOrderedSelection(ids, tab.selection, result.selection)
+          : result.selection,
         anchorId: result.anchorId,
         activeId: id,
       }));

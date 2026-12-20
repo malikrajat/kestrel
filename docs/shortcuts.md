@@ -12,7 +12,7 @@ re-bindable at the keymap level and are shown in-app via **F1 → Shortcuts**.
 | Forward | Alt+Right | Ctrl+] |
 | Up one folder | Alt+Up | Ctrl+Up |
 | Edit path / Go to Folder | Ctrl+L / Alt+D | Ctrl+Shift+G |
-| Focus Search | Ctrl+F / Ctrl+E | Ctrl+F |
+| Focus Search | Ctrl+F / Ctrl+E / F3 | Ctrl+F / F3 |
 | Cycle focus regions | F6 / Shift+F6 | F6 / Shift+F6 |
 | Toggle sidebar | Ctrl+B | Ctrl+B |
 | Toggle Preview pane | Alt+P | Alt+P |
@@ -47,7 +47,9 @@ re-bindable at the keymap level and are shown in-app via **F1 → Shortcuts**.
 |---|---|
 | Select all / invert | Ctrl+A / Ctrl+Shift+I |
 | Range select | Shift+Arrow / Shift+Click |
-| Clear selection | Escape |
+| Add range to selection | Ctrl+Shift+Click |
+| Toggle focused item | Ctrl+Click / Ctrl+Space |
+| Clear selection | Escape / click empty background |
 | Copy / Cut / Paste | Ctrl+C / Ctrl+X / Ctrl+V |
 | Paste as move | Ctrl+Alt+V |
 | Paste shortcut/alias | Ctrl+Shift+V |
@@ -58,6 +60,8 @@ re-bindable at the keymap level and are shown in-app via **F1 → Shortcuts**.
 
 | Action | Windows / PC preset | macOS-style preset |
 |---|---|---|
+| New folder | Ctrl+Shift+N | Ctrl+Shift+N |
+| New text document / New menu | New toolbar menu | New toolbar menu |
 | Rename | F2 | Enter (F2 also) |
 | Move to Trash | Delete | Ctrl+Delete |
 | Permanent delete | Shift+Delete | Ctrl+Alt+Delete |

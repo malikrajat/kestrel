@@ -3,6 +3,7 @@
 // Vitest, Storybook-like previews). It deliberately mirrors Rust validation
 // rules for the settings that tests exercise.
 
+import { DEFAULT_TOOLBAR_ITEMS, migrateLegacyToolbarItems, TOOLBAR_ITEM_IDS } from "../toolbar";
 import {
   mockCreateTag,
   mockDeleteTag,
@@ -388,22 +389,7 @@ export function createDefaultSettings(): Settings {
       previewPaneOpen: false,
       detailsPaneOpen: false,
       activeView: "details",
-      toolbarItems: [
-        "new",
-        "copyPath",
-        "viewMenu",
-        "sortMenu",
-        "viewSwitcher",
-        "quickLook",
-        "sidebar",
-        "preview",
-        "details",
-        "settings",
-        "splitPane",
-        "commandPalette",
-        "batchRename",
-        "powerTools",
-      ],
+      toolbarItems: [...DEFAULT_TOOLBAR_ITEMS],
     },
     extras: {
       iconTheme: "system",
@@ -536,7 +522,9 @@ function readStoredSettings(): Settings {
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<Settings>;
         const defaults = createDefaultSettings();
-        return mergeSettings(defaults, parsed);
+        const merged = mergeSettings(defaults, parsed);
+        merged.shell.toolbarItems = migrateLegacyToolbarItems(merged.shell.toolbarItems);
+        return merged;
       }
     }
   } catch {
@@ -623,22 +611,7 @@ export function validateSettings(settings: Settings): string | null {
   ) {
     errors.push("sidebar.sectionOrder contains unknown or duplicate sections");
   }
-  const toolbarIds = [
-    "new",
-    "copyPath",
-    "viewMenu",
-    "sortMenu",
-    "viewSwitcher",
-    "quickLook",
-    "sidebar",
-    "preview",
-    "details",
-    "settings",
-    "splitPane",
-    "commandPalette",
-    "batchRename",
-    "powerTools",
-  ];
+  const toolbarIds: readonly string[] = TOOLBAR_ITEM_IDS;
   const toolbarItems = settings.shell.toolbarItems ?? [];
   if (
     new Set(toolbarItems).size !== toolbarItems.length ||
@@ -2042,6 +2015,7 @@ export async function mockInvoke(
       if (problem) {
         throw envelope("INVALID_INPUT", "Settings import failed.", problem);
       }
+      parsed.shell.toolbarItems = migrateLegacyToolbarItems(parsed.shell.toolbarItems);
       writeStoredSettings(parsed);
       mockConfigureNearby(parsed.nearbyTransfer);
       return structuredClone(parsed);

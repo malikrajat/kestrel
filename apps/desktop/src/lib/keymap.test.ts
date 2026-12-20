@@ -36,6 +36,13 @@ describe("keymap presets (Section 5.3)", () => {
       "pasteMove",
     );
     expect(resolveKeymapAction("windows", { key: "Delete" })).toBe("delete");
+    expect(resolveKeymapAction("windows", { key: "n", ctrlKey: true, shiftKey: true })).toBe(
+      "newFolder",
+    );
+    expect(resolveKeymapAction("macos-style", { key: "n", ctrlKey: true, shiftKey: true })).toBe(
+      "newFolder",
+    );
+    expect(resolveKeymapAction("windows", { key: "n", ctrlKey: true })).toBeNull();
     expect(resolveKeymapAction("macos-style", { key: "Delete", ctrlKey: true })).toBe("delete");
     expect(resolveKeymapAction("windows", { key: "Delete", shiftKey: true })).toBe(
       "permanentDelete",

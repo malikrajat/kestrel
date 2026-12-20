@@ -17,6 +17,7 @@ import {
 } from "react";
 import { EntryCheckbox, EntryVisual } from "@/components/browser/EntryVisual";
 import {
+  clearSelectionOnEmptyPointerDown,
   currentDropTargetProps,
   dragSourcePointerDown,
   EntryMenuContent,
@@ -123,6 +124,7 @@ function ColumnHeader({
   if (!segment) {
     return (
       <div
+        data-column-header="true"
         className="flex h-7 shrink-0 items-center border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-tertiary)]"
         style={{ width }}
       >
@@ -133,6 +135,7 @@ function ColumnHeader({
 
   return (
     <div
+      data-column-header="true"
       className="relative flex h-7 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-2 pr-2 text-[length:var(--text-xs)] font-semibold text-[var(--text-secondary)]"
       style={{ width }}
       title={path}
@@ -348,7 +351,7 @@ function ColumnEntryList({
             {virtualizer.getVirtualItems().map((virtualRow) => {
               const entry = visible[virtualRow.index];
               if (!entry) return null;
-              const selected = selectedId === entry.id || activeId === entry.id;
+              const selected = selectedId === entry.id || tab.selection.includes(entry.id);
               const active = isCurrent && tab.activeId === entry.id;
               return (
                 <div
@@ -363,19 +366,26 @@ function ColumnEntryList({
                     if (event.button === 0) scrollRef.current?.focus({ preventScroll: true });
                   }}
                   onClick={(event) => {
+                    const store = useBrowserStore.getState();
+                    if (event.shiftKey) {
+                      // Extend the selection from the anchor without opening the folder.
+                      store.selectRange(tab.id, entry.id, event.ctrlKey || event.metaKey);
+                      return;
+                    }
+                    if (event.ctrlKey || event.metaKey) {
+                      // Toggle multi-selection without navigating away from the column.
+                      store.toggleSelect(tab.id, entry.id);
+                      return;
+                    }
+                    selectOnly(tab.id, entry.id);
                     if (entry.kind === "folder") {
                       void navigate(
                         tab.id,
                         { provider: "local", path: entry.id, display: entry.id },
                         { recordRecent: true },
                       );
-                    } else if (event.ctrlKey || event.metaKey) {
-                      useBrowserStore.getState().toggleSelect(tab.id, entry.id);
-                    } else if (event.shiftKey) {
-                      useBrowserStore.getState().selectRange(tab.id, entry.id);
-                    } else {
-                      selectOnly(tab.id, entry.id);
-                      if (singleClickOpen) void openEntry(tab.id, entry);
+                    } else if (singleClickOpen) {
+                      void openEntry(tab.id, entry);
                     }
                   }}
                   onAuxClick={(event) => handleEntryAuxClick(event, entry, event.shiftKey)}
@@ -975,7 +985,10 @@ export function ColumnsView({ tab }: { tab: TabState }) {
           onKeyDown={handleKeyDown}
           onContextMenu={handleContextMenu}
           onScroll={onScroll}
-          onPointerDown={(event) => dragSourcePointerDown(event, tab, resolveEntry)}
+          onPointerDown={(event) => {
+            dragSourcePointerDown(event, tab, resolveEntry);
+            clearSelectionOnEmptyPointerDown(event, tab.id);
+          }}
           {...currentDropTargetProps(tab)}
           data-drop-target-path={currentPath}
           onDragOver={(event) => {

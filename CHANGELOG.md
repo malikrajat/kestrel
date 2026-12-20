@@ -4,6 +4,27 @@ All notable changes to Kestrel (formerly Explorer 2) are documented in this
 file. The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Explorer command-bar file actions: **Cut, Copy, Paste, Rename and Delete**
+  buttons beside New, with tooltips showing their shortcuts, selection-driven
+  enable states, Toolbar customization entries, overflow-menu items and command
+  palette commands. Added **Ctrl+Shift+N** (new folder) and **F3** (focus
+  search).
+- Ctrl+Shift+Click adds the clicked range to the existing selection in every
+  file view, and clicking empty folder background clears the selection.
+
+### Fixed
+
+- Columns view now highlights the full multi-selection (not only the active
+  row), supports Ctrl+Click/Shift+Click/Ctrl+Shift+Click without navigating
+  folders, and Ctrl+A selects and highlights every item in the current column.
+- Command-bar labels and less-used search controls collapse at narrower window
+  widths so the search input stays usable; legacy default toolbar settings
+  migrate once to include the new Explorer actions.
+
 ## [1.6.0] - 2026-12-20
 
 ### Added

@@ -23,6 +23,7 @@ export type KeymapAction =
   | "showOriginal"
   | "selectAll"
   | "invertSelection"
+  | "newFolder"
   | "undo"
   | "redo"
   | "delete"
@@ -72,6 +73,7 @@ export const KEYMAP_ACTION_LABELS: Record<KeymapAction, string> = {
   showOriginal: "phase14.keybindings.actions.showOriginal",
   selectAll: "phase14.keybindings.actions.selectAll",
   invertSelection: "phase14.keybindings.actions.invertSelection",
+  newFolder: "phase14.keybindings.actions.newFolder",
   undo: "phase14.keybindings.actions.undo",
   redo: "phase14.keybindings.actions.redo",
   delete: "phase14.keybindings.actions.delete",
@@ -118,6 +120,7 @@ export const KEYBINDABLE_ACTIONS: KeymapAction[] = [
   "showOriginal",
   "selectAll",
   "invertSelection",
+  "newFolder",
   "undo",
   "redo",
   "delete",
@@ -327,6 +330,7 @@ export function resolveKeymapAction(preset: KeyboardPreset, input: KeyInput): Ke
     if ((key === "z" && shift) || (key === "y" && !shift)) return "redo";
     if (key === "a") return "selectAll";
     if (shift && key === "i") return "invertSelection";
+    if (shift && key === "n") return "newFolder";
     if (key === "c" && shift) return "copyPath";
     if (key === "c" && !shift) return "copy";
     if (key === "x" && !shift) return "cut";
@@ -408,6 +412,8 @@ export function shortcutLabel(action: KeymapAction, preset: KeyboardPreset): str
       return "Ctrl+A";
     case "invertSelection":
       return "Ctrl+Shift+I";
+    case "newFolder":
+      return "Ctrl+Shift+N";
     case "undo":
       return "Ctrl+Z";
     case "redo":

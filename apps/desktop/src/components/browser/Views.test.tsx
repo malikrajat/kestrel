@@ -642,6 +642,72 @@ describe("Phase 3 views", () => {
     );
   });
 
+  it("supports Explorer multi-selection and Ctrl+A in Columns view", async () => {
+    const user = userEvent.setup();
+    await openDocuments();
+    await setView("columns");
+    const columns = await screen.findByTestId("columns-view");
+    const current = () => screen.getByTestId("columns-current");
+    const row = (name: string): HTMLElement => {
+      const element = within(current()).getByText(name).closest<HTMLElement>("[data-entry-id]");
+      if (!element) throw new Error(`Columns row not found: ${name}`);
+      return element;
+    };
+    const documentsPath = `${mockFsHome()}/Documents`;
+
+    // Ctrl+Click folders toggles selection without navigating away.
+    fireEvent.click(row("Projects"), { ctrlKey: true });
+    await waitFor(() => expect(activeTab().selection).toEqual([`${documentsPath}/Projects`]));
+    expect(activeTab().location.path).toBe(documentsPath);
+    expect(row("Projects")).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.click(row("Reports"), { ctrlKey: true });
+    await waitFor(() => expect(activeTab().selection).toHaveLength(2));
+    expect(row("Projects")).toHaveAttribute("aria-selected", "true");
+    expect(row("Reports")).toHaveAttribute("aria-selected", "true");
+    expect(activeTab().location.path).toBe(documentsPath);
+
+    // Ctrl+A from the focused column list selects and highlights every row.
+    fireEvent.keyDown(current(), { key: "a", ctrlKey: true });
+    await waitFor(() => expect(activeTab().selection).toHaveLength(11));
+    const allRows = Array.from(current().querySelectorAll<HTMLElement>("[data-entry-id]"));
+    expect(allRows).toHaveLength(11);
+    for (const item of allRows) expect(item).toHaveAttribute("aria-selected", "true");
+
+    // Ctrl+Click removes only that item from the multi-selection.
+    fireEvent.click(row("Projects"), { ctrlKey: true });
+    await waitFor(() => expect(activeTab().selection).toHaveLength(10));
+    expect(row("Projects")).toHaveAttribute("aria-selected", "false");
+    expect(row("Reports")).toHaveAttribute("aria-selected", "true");
+
+    // Clicking empty column background clears the selection.
+    fireEvent.pointerDown(columns, {
+      button: 0,
+      clientX: 4,
+      clientY: 4,
+      pointerId: 1,
+    });
+    await waitFor(() => expect(activeTab().selection).toEqual([]));
+
+    // Shift+Click selects a range without opening folders/files.
+    await user.click(row("notes.txt"));
+    fireEvent.click(row("song1.mp3"), { shiftKey: true });
+    await waitFor(() => expect(activeTab().selection).toContain(`${documentsPath}/song1.mp3`));
+    const rangeSelection = [...activeTab().selection];
+    expect(rangeSelection).toContain(`${documentsPath}/notes.txt`);
+    expect(rangeSelection.length).toBeGreaterThanOrEqual(3);
+    expect(activeTab().location.path).toBe(documentsPath);
+
+    // Ctrl+Shift+Click adds another range to the existing selection.
+    fireEvent.click(row("archive.zip"), { ctrlKey: true, shiftKey: true });
+    await waitFor(() =>
+      expect(activeTab().selection.length).toBeGreaterThan(rangeSelection.length),
+    );
+    expect(activeTab().selection).toContain(`${documentsPath}/archive.zip`);
+    expect(activeTab().selection).toContain(`${documentsPath}/song1.mp3`);
+    expect(activeTab().location.path).toBe(documentsPath);
+  });
+
   it("virtualizes deep 50-level Columns paths while showing the current column", async () => {
     await renderApp();
     const deepFolder = `${mockFsHome()}/Deep`;

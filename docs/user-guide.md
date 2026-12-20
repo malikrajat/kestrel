@@ -45,9 +45,16 @@ Smart Folders, aliases, Stacks) without any Apple frameworks or cloud dependency
 
 ## Selecting, copying and file operations
 
-- Click, Ctrl+click, Shift+click and drag-marquee select items; Ctrl+A / Ctrl+Shift+I invert; Escape clears.
+- **Explorer command bar:** the top bar provides New, Cut, Copy, Paste, Rename and Delete buttons
+  with tooltips showing their shortcuts and disabled states that follow the current selection. Existing
+  toolbar items (Copy path, views, panes, Quick Look, Settings, etc.) remain available and the whole bar
+  can be customized from More actions → Customize Toolbar (or Settings → Toolbar).
+- Click, Ctrl+click, Shift+click, Ctrl+Shift+click and drag-marquee select items; Ctrl+A / Ctrl+Shift+I
+  invert; Escape or clicking empty background clears. Columns view supports the same modifiers in the
+  current column (Ctrl+click toggles folders/files without navigating away).
 - Clipboard: Ctrl+C, Ctrl+X, Ctrl+V (copy), Ctrl+Alt+V (move), Ctrl+Shift+V (paste shortcut/alias),
   Ctrl+Shift+C (copy path). Cut items dim until pasted.
+- **New folder:** Ctrl+Shift+N creates a folder inline in the current local folder; F3 focuses search.
 - **Developer copy options:** right-click any selection → **Copy Path As** for the absolute path, path
   relative to the current folder, quoted path, Unix-style/quoted Unix path, `file://` URL, parent folder
   path, or Markdown link. Right-click a folder (or empty folder background) → **Copy Folder Structure**

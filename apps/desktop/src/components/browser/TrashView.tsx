@@ -6,6 +6,7 @@
 // Empty Trash with confirmation; corrupt entries are reported, not hidden.
 
 import { type KeyboardEvent, type MouseEvent, useState } from "react";
+import { clearSelectionOnEmptyPointerDown } from "@/components/browser/viewShared";
 import { AlertTriangleIcon, TrashIcon } from "@/components/icons";
 import {
   Button,
@@ -78,12 +79,12 @@ export function TrashView({ tab }: { tab: TabState }) {
   };
 
   const handleClick = (event: MouseEvent<HTMLElement>, entry: Entry) => {
-    if (event.ctrlKey || event.metaKey) {
-      toggleSelect(tab.id, entry.id);
+    if (event.shiftKey) {
+      selectRange(tab.id, entry.id, event.ctrlKey || event.metaKey);
       return;
     }
-    if (event.shiftKey) {
-      selectRange(tab.id, entry.id);
+    if (event.ctrlKey || event.metaKey) {
+      toggleSelect(tab.id, entry.id);
       return;
     }
     selectOnly(tab.id, entry.id);
@@ -134,6 +135,7 @@ export function TrashView({ tab }: { tab: TabState }) {
   return (
     <div
       data-testid="trash-view"
+      onPointerDown={(event) => clearSelectionOnEmptyPointerDown(event, tab.id)}
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg-content)]"
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">

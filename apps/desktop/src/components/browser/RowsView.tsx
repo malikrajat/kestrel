@@ -358,12 +358,12 @@ export function RowsView({ tab }: { tab: TabState }) {
 
   const handleRowClick = (event: MouseEvent<HTMLDivElement>, entry: Entry) => {
     const store = useBrowserStore.getState();
-    if (event.ctrlKey || event.metaKey) {
-      store.toggleSelect(tab.id, entry.id);
+    if (event.shiftKey) {
+      store.selectRange(tab.id, entry.id, event.ctrlKey || event.metaKey);
       return;
     }
-    if (event.shiftKey) {
-      store.selectRange(tab.id, entry.id);
+    if (event.ctrlKey || event.metaKey) {
+      store.toggleSelect(tab.id, entry.id);
       return;
     }
     store.selectOnly(tab.id, entry.id);

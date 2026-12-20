@@ -28,6 +28,9 @@ import {
   trashLocation,
   useBrowserStore,
 } from "@/stores/browser";
+import { copySelection, cutSelection, useClipboardStore } from "@/stores/clipboard";
+import { requestTrashForPaths } from "@/stores/drag";
+import { requestRenameForSelection, useRenameStore } from "@/stores/rename";
 import { useSearchStore } from "@/stores/search";
 import { useSettingsStore } from "@/stores/settings";
 import { useTagsStore } from "@/stores/tags";
@@ -133,6 +136,98 @@ export function CommandPalette() {
               useToastStore.getState().pushError(toErrorEnvelope(error));
             }
           })(),
+      },
+      {
+        id: "explorer.newFolder",
+        title: t("newMenu.folder"),
+        category: t("phase14.palette.categories.commands"),
+        shortcut: "Ctrl+Shift+N",
+        keywords: ["create folder", "new folder", "mkdir"],
+        run: () => {
+          if (activeTab?.location.provider === "local" && !useRenameStore.getState().session) {
+            void useRenameStore.getState().createNewItem(activeTab.id, "folder");
+          }
+        },
+      },
+      {
+        id: "explorer.cut",
+        title: t("browser.menu.cut"),
+        category: t("phase14.palette.categories.commands"),
+        shortcut: "Ctrl+X",
+        keywords: ["cut", "move", "clipboard"],
+        run: () => {
+          if (activeTab && selectionPaths.length > 0) void cutSelection(activeTab.id);
+        },
+      },
+      {
+        id: "explorer.copy",
+        title: t("browser.menu.copy"),
+        category: t("phase14.palette.categories.commands"),
+        shortcut: "Ctrl+C",
+        keywords: ["copy", "duplicate", "clipboard"],
+        run: () => {
+          if (activeTab && selectionPaths.length > 0) void copySelection(activeTab.id);
+        },
+      },
+      {
+        id: "explorer.paste",
+        title: t("browser.menu.paste"),
+        category: t("phase14.palette.categories.commands"),
+        shortcut: "Ctrl+V",
+        keywords: ["paste", "clipboard"],
+        run: () => {
+          if (activeTab) void useClipboardStore.getState().paste(activeTab.id);
+        },
+      },
+      {
+        id: "explorer.rename",
+        title: t("browser.menu.rename"),
+        category: t("phase14.palette.categories.commands"),
+        shortcut: "F2",
+        keywords: ["rename", "edit name"],
+        run: () => {
+          if (activeTab && selectionPaths.length === 1) requestRenameForSelection(activeTab.id);
+        },
+      },
+      {
+        id: "explorer.delete",
+        title: t("shell.delete"),
+        category: t("phase14.palette.categories.commands"),
+        shortcut: "Delete",
+        keywords: ["delete", "trash", "recycle bin", "remove"],
+        run: () => {
+          if (activeTab && selectionPaths.length > 0) requestTrashForPaths(selectionPaths);
+        },
+      },
+      {
+        id: "explorer.selectAll",
+        title: t("browser.menu.selectAll"),
+        category: t("phase14.palette.categories.commands"),
+        shortcut: "Ctrl+A",
+        keywords: ["select all", "selection"],
+        run: () => {
+          if (activeTab) useBrowserStore.getState().selectAll(activeTab.id);
+        },
+      },
+      {
+        id: "explorer.invertSelection",
+        title: t("browser.menu.invertSelection"),
+        category: t("phase14.palette.categories.commands"),
+        shortcut: "Ctrl+Shift+I",
+        keywords: ["invert selection", "selection"],
+        run: () => {
+          if (activeTab) useBrowserStore.getState().invertSelection(activeTab.id);
+        },
+      },
+      {
+        id: "explorer.refresh",
+        title: t("browser.menu.refresh"),
+        category: t("phase14.palette.categories.commands"),
+        shortcut: "F5",
+        keywords: ["refresh", "reload"],
+        run: () => {
+          if (activeTab) void useBrowserStore.getState().refresh(activeTab.id);
+        },
       },
       {
         id: "pane.split",

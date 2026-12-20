@@ -8,6 +8,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useEffect, useMemo, useRef } from "react";
 import { EntryCheckbox, EntryVisual } from "@/components/browser/EntryVisual";
 import {
+  clearSelectionOnEmptyPointerDown,
   currentDropTargetProps,
   dragSourcePointerDown,
   EntryMenuContent,
@@ -322,7 +323,10 @@ export function GalleryView({ tab }: { tab: TabState }) {
           aria-label={tab.title}
           onKeyDown={handleKeyDown}
           onContextMenu={handleContextMenu}
-          onPointerDown={(event) => dragSourcePointerDown(event, tab)}
+          onPointerDown={(event) => {
+            dragSourcePointerDown(event, tab);
+            clearSelectionOnEmptyPointerDown(event, tab.id);
+          }}
           {...currentDropTargetProps(tab)}
           className="relative flex min-h-0 flex-1 flex-col bg-[var(--bg-content)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]"
         >
@@ -460,10 +464,12 @@ export function GalleryView({ tab }: { tab: TabState }) {
                         {...entryDropTargetProps(entry)}
                         onAuxClick={(event) => handleEntryAuxClick(event, entry, event.shiftKey)}
                         onClick={(event) => {
-                          if (event.ctrlKey || event.metaKey) {
+                          if (event.shiftKey) {
+                            useBrowserStore
+                              .getState()
+                              .selectRange(tab.id, entry.id, event.ctrlKey || event.metaKey);
+                          } else if (event.ctrlKey || event.metaKey) {
                             useBrowserStore.getState().toggleSelect(tab.id, entry.id);
-                          } else if (event.shiftKey) {
-                            useBrowserStore.getState().selectRange(tab.id, entry.id);
                           } else {
                             useBrowserStore.getState().selectOnly(tab.id, entry.id);
                             if (singleClickOpen) {

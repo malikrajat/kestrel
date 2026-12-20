@@ -12,6 +12,11 @@ pub const BUILTIN_SHA256: &str = "builtin:sha256";
 /// All command-bar items that may be toggled/reordered (item 12.07).
 pub const TOOLBAR_ITEM_IDS: &[&str] = &[
     "new",
+    "cut",
+    "copy",
+    "paste",
+    "rename",
+    "delete",
     "copyPath",
     "viewMenu",
     "sortMenu",
@@ -37,6 +42,37 @@ pub const SIDEBAR_SECTION_IDS: &[&str] = &[
     "trash",
     "bookmarks",
 ];
+
+/// Toolbar layout shipped before the explorer file actions were added.
+pub const LEGACY_TOOLBAR_ITEM_IDS: &[&str] = &[
+    "new",
+    "copyPath",
+    "viewMenu",
+    "sortMenu",
+    "viewSwitcher",
+    "quickLook",
+    "sidebar",
+    "preview",
+    "details",
+    "settings",
+    "splitPane",
+    "commandPalette",
+    "batchRename",
+    "powerTools",
+];
+
+pub fn migrate_legacy_toolbar_items(items: &[String]) -> Vec<String> {
+    if items.len() == LEGACY_TOOLBAR_ITEM_IDS.len()
+        && items
+            .iter()
+            .zip(LEGACY_TOOLBAR_ITEM_IDS.iter())
+            .all(|(item, legacy)| item == legacy)
+    {
+        default_toolbar_items()
+    } else {
+        items.to_vec()
+    }
+}
 
 pub fn default_toolbar_items() -> Vec<String> {
     TOOLBAR_ITEM_IDS

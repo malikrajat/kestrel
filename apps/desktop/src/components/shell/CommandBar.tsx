@@ -23,6 +23,7 @@ import {
   MoreHorizontalIcon,
   NetworkIcon,
   PanelRightIcon,
+  PasteIcon,
   PencilIcon,
   PlayIcon,
   PlusIcon,
@@ -34,6 +35,7 @@ import {
   SidebarIcon,
   SlidersIcon,
   StopIcon,
+  TrashIcon,
 } from "@/components/icons";
 import { SearchBox } from "@/components/search/SearchBox";
 import {
@@ -53,6 +55,7 @@ import { t } from "@/i18n";
 import { getActionState } from "@/lib/actions";
 import { parentPath } from "@/lib/dragRules";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
+import { configuredShortcutLabel } from "@/lib/keymap";
 import { smartFolderLocation } from "@/lib/search/searchTab";
 import { cloudShareActions, sendViaNearby, shareWithOs } from "@/lib/share";
 import { resolveToolbarItems, type ToolbarItemId } from "@/lib/toolbar";
@@ -71,11 +74,12 @@ import {
   useBrowserStore,
 } from "@/stores/browser";
 import { copySelection, cutSelection, useClipboardStore } from "@/stores/clipboard";
+import { requestTrashForPaths } from "@/stores/drag";
 import { useLinksStore } from "@/stores/links";
 import { cloudRootForPath, useNetworkStore } from "@/stores/network";
 import { historyDescriptorLabel, useOperationsStore } from "@/stores/operations";
 import { usePreviewStore } from "@/stores/preview";
-import { useRenameStore } from "@/stores/rename";
+import { requestRenameForSelection, useRenameStore } from "@/stores/rename";
 import { useSearchStore } from "@/stores/search";
 import { useSettingsStore } from "@/stores/settings";
 import { useToastStore } from "@/stores/toast";
@@ -103,6 +107,7 @@ function ToolbarIconButton({
   disabled,
   active,
   showLabel,
+  responsiveLabel,
   onClick,
   icon,
   testId,
@@ -112,11 +117,12 @@ function ToolbarIconButton({
   disabled?: boolean;
   active?: boolean;
   showLabel?: boolean;
+  responsiveLabel?: boolean;
   onClick: () => void;
   icon: ReactNode;
   testId?: string;
 }) {
-  if (!showLabel) {
+  if (!showLabel && !responsiveLabel) {
     return (
       <IconButton
         label={label}
@@ -139,14 +145,16 @@ function ToolbarIconButton({
       data-testid={testId}
       aria-pressed={active}
       onClick={onClick}
-      className={`inline-flex h-[var(--control-height)] cursor-pointer items-center gap-1 rounded-[var(--radius-md)] px-2 text-[length:var(--text-sm)] transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+      className={`inline-flex h-[var(--control-height)] cursor-pointer items-center gap-1 rounded-[var(--radius-md)] text-[length:var(--text-sm)] transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+        showLabel ? "px-2" : "px-1.5"
+      } ${
         active
           ? "bg-[var(--accent-soft)] text-[var(--accent)]"
           : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
       }`}
     >
       {icon}
-      <span>{label}</span>
+      <span className={showLabel ? undefined : "hidden min-[1800px]:inline"}>{label}</span>
     </button>
   );
 }
@@ -242,11 +250,14 @@ export function CommandBar() {
   const canBack = Boolean(activeTab && activeTab.historyIndex > 0);
   const canForward = Boolean(activeTab && activeTab.historyIndex < activeTab.history.length - 1);
   const canNavigate = Boolean(activeTab);
+  const provider = activeTab?.location.provider ?? "home";
   const actionCtx = {
     hasSelection: Boolean(activeTab && activeTab.selection.length > 0),
     selectionCount: activeTab?.selection.length ?? 0,
-    provider: activeTab?.location.provider ?? "home",
-    readOnly: (activeTab?.location.provider ?? "home") !== "local",
+    provider,
+    // Search results, Smart Folders and the Gallery map to real local files
+    // and support the same edit/clipboard actions as a normal folder.
+    readOnly: !["local", "search", "smart-folder", "gallery"].includes(provider),
     clipboardHasFiles,
     locationPath: activeTab?.location.path ?? "",
     historyIndex: activeTab?.historyIndex ?? 0,
@@ -255,8 +266,73 @@ export function CommandBar() {
   const cutState = getActionState("cut", actionCtx);
   const copyState = getActionState("copy", actionCtx);
   const pasteState = getActionState("paste", actionCtx);
+  const renameState = getActionState("rename", actionCtx);
+  const deleteState = getActionState("moveToTrash", actionCtx);
   const newFolderState = getActionState("newFolder", actionCtx);
   const newFolderWithItemsState = getActionState("newFolderWithItems", actionCtx);
+  const keyboardPreset = settings.general.keyboardPreset;
+  const keybindings = settings.extras.keybindings;
+  const explorerShortcut = (action: "cut" | "copy" | "paste" | "rename" | "delete" | "newFolder") =>
+    configuredShortcutLabel(action, keyboardPreset, keybindings);
+  const shortcutTooltip = (
+    label: string,
+    action: "cut" | "copy" | "paste" | "rename" | "delete" | "newFolder",
+  ) => {
+    const shortcut = explorerShortcut(action);
+    return shortcut && shortcut !== label ? `${label} (${shortcut})` : label;
+  };
+  const fileToolbarActions = [
+    {
+      id: "cut" as const,
+      label: t("shell.cut"),
+      tooltip: shortcutTooltip(t("shell.cut"), "cut"),
+      disabled: !activeTab || !cutState.enabled,
+      icon: <ScissorsIcon size={15} />,
+      onClick: () => {
+        if (activeTab) void cutSelection(activeTab.id);
+      },
+    },
+    {
+      id: "copy" as const,
+      label: t("shell.copy"),
+      tooltip: shortcutTooltip(t("shell.copy"), "copy"),
+      disabled: !activeTab || !copyState.enabled,
+      icon: <CopyIcon size={14} />,
+      onClick: () => {
+        if (activeTab) void copySelection(activeTab.id);
+      },
+    },
+    {
+      id: "paste" as const,
+      label: t("shell.paste"),
+      tooltip: shortcutTooltip(t("shell.paste"), "paste"),
+      disabled: !activeTab || !pasteState.enabled,
+      icon: <PasteIcon size={15} />,
+      onClick: () => {
+        if (activeTab) void useClipboardStore.getState().paste(activeTab.id);
+      },
+    },
+    {
+      id: "rename" as const,
+      label: t("browser.menu.rename"),
+      tooltip: shortcutTooltip(t("browser.menu.rename"), "rename"),
+      disabled: !activeTab || !renameState.enabled,
+      icon: <PencilIcon size={14} />,
+      onClick: () => {
+        if (activeTab) requestRenameForSelection(activeTab.id);
+      },
+    },
+    {
+      id: "delete" as const,
+      label: t("shell.delete"),
+      tooltip: shortcutTooltip(t("shell.delete"), "delete"),
+      disabled: !activeTab || !deleteState.enabled,
+      icon: <TrashIcon size={15} />,
+      onClick: () => {
+        if (activeTab) requestTrashForPaths(activeTab.selection);
+      },
+    },
+  ];
 
   const toggleSidebar = () =>
     void mutate((current) => ({
@@ -664,7 +740,11 @@ export function CommandBar() {
                     >
                       <PlusIcon size={13} />
                       {allowLabels ? (
-                        <span className={toolbarLabels === "auto" ? "hidden xl:inline" : undefined}>
+                        <span
+                          className={
+                            toolbarLabels === "auto" ? "hidden min-[1800px]:inline" : undefined
+                          }
+                        >
                           {t("shell.newItem")}
                         </span>
                       ) : null}
@@ -688,6 +768,7 @@ export function CommandBar() {
                     <MenuSeparator />
                     <MenuItem
                       icon={<FolderIcon size={14} />}
+                      shortcut={configuredShortcutLabel("newFolder", keyboardPreset, keybindings)}
                       data-testid="new-menu-folder"
                       disabled={!newFolderState.enabled || !activeTabId}
                       title={
@@ -778,6 +859,23 @@ export function CommandBar() {
               </div>
             ) : null}
 
+            {fileToolbarActions.map((action) =>
+              itemVisible(action.id) ? (
+                <div key={action.id} style={orderStyle(action.id)} className="hidden xl:block">
+                  <ToolbarIconButton
+                    testId={`toolbar-command-${action.id}`}
+                    label={action.label}
+                    tooltip={action.tooltip}
+                    disabled={action.disabled}
+                    showLabel={showLabelsForIcon}
+                    responsiveLabel={toolbarLabels === "auto"}
+                    onClick={action.onClick}
+                    icon={action.icon}
+                  />
+                </div>
+              ) : null,
+            )}
+
             {itemVisible("copyPath") ? (
               <div style={orderStyle("copyPath")} className="hidden xl:block">
                 <ToolbarIconButton
@@ -858,7 +956,22 @@ export function CommandBar() {
                         allowLabels ? "" : "md:px-1.5"
                       }`}
                     >
-                      {allowLabels ? t("shell.viewMenu") : <SlidersIcon size={15} />}
+                      {allowLabels ? (
+                        <>
+                          {toolbarLabels === "auto" ? (
+                            <SlidersIcon size={15} className="min-[1800px]:hidden" />
+                          ) : null}
+                          <span
+                            className={
+                              toolbarLabels === "auto" ? "hidden min-[1800px]:inline" : undefined
+                            }
+                          >
+                            {t("shell.viewMenu")}
+                          </span>
+                        </>
+                      ) : (
+                        <SlidersIcon size={15} />
+                      )}
                     </button>
                   </MenuTrigger>
                   <MenuContent className="max-h-[min(560px,calc(100vh-96px))] min-w-[250px] overflow-y-auto">
@@ -957,8 +1070,17 @@ export function CommandBar() {
                     >
                       {allowLabels ? (
                         <>
-                          {t("shell.sortBy")}
-                          {activeTab ? (activeTab.sortDir === "asc" ? " ↑" : " ↓") : ""}
+                          {toolbarLabels === "auto" ? (
+                            <SlidersIcon size={15} className="min-[1800px]:hidden" />
+                          ) : null}
+                          <span
+                            className={
+                              toolbarLabels === "auto" ? "hidden min-[1800px]:inline" : undefined
+                            }
+                          >
+                            {t("shell.sortBy")}
+                            {activeTab ? (activeTab.sortDir === "asc" ? " ↑" : " ↓") : ""}
+                          </span>
                         </>
                       ) : (
                         <SlidersIcon size={15} />
@@ -1014,7 +1136,7 @@ export function CommandBar() {
         </>
       ) : null}
 
-      <div className={isShell ? "flex min-w-0 flex-1 xl:max-w-[560px]" : "flex min-w-0 flex-1"}>
+      <div className={isShell ? "flex min-w-0 flex-[1.5] xl:max-w-[560px]" : "flex min-w-0 flex-1"}>
         <SearchBox />
       </div>
 
@@ -1186,7 +1308,7 @@ export function CommandBar() {
               <MenuSeparator />
               <MenuItem
                 icon={<ScissorsIcon size={14} />}
-                shortcut="Ctrl+X"
+                shortcut={explorerShortcut("cut")}
                 disabled={!activeTab || !cutState.enabled}
                 title={!cutState.enabled && cutState.reason ? t(cutState.reason) : undefined}
                 onSelect={() => activeTab && void cutSelection(activeTab.id)}
@@ -1195,15 +1317,15 @@ export function CommandBar() {
               </MenuItem>
               <MenuItem
                 icon={<CopyIcon size={14} />}
-                shortcut="Ctrl+C"
+                shortcut={explorerShortcut("copy")}
                 disabled={!activeTab || !copyState.enabled}
                 onSelect={() => activeTab && void copySelection(activeTab.id)}
               >
                 {t("browser.menu.copy")}
               </MenuItem>
               <MenuItem
-                icon={<CopyIcon size={14} />}
-                shortcut="Ctrl+V"
+                icon={<PasteIcon size={14} />}
+                shortcut={explorerShortcut("paste")}
                 disabled={!activeTab || !pasteState.enabled}
                 title={!pasteState.enabled && pasteState.reason ? t(pasteState.reason) : undefined}
                 onSelect={() => activeTab && void useClipboardStore.getState().paste(activeTab.id)}
@@ -1222,6 +1344,31 @@ export function CommandBar() {
               >
                 {t("browser.menu.pasteShortcut")}
               </MenuItem>
+              <MenuItem
+                icon={<PencilIcon size={14} />}
+                shortcut={explorerShortcut("rename")}
+                data-testid="command-rename"
+                disabled={!activeTab || !renameState.enabled}
+                title={
+                  !renameState.enabled && renameState.reason ? t(renameState.reason) : undefined
+                }
+                onSelect={() => activeTab && requestRenameForSelection(activeTab.id)}
+              >
+                {t("browser.menu.rename")}
+              </MenuItem>
+              <MenuItem
+                icon={<TrashIcon size={14} />}
+                shortcut={explorerShortcut("delete")}
+                data-testid="command-delete"
+                disabled={!activeTab || !deleteState.enabled}
+                title={
+                  !deleteState.enabled && deleteState.reason ? t(deleteState.reason) : undefined
+                }
+                onSelect={() => activeTab && requestTrashForPaths(activeTab.selection)}
+              >
+                {t("shell.delete")}
+              </MenuItem>
+              <MenuSeparator />
               <MenuItem
                 icon={<LinkIcon size={14} />}
                 data-testid="command-make-alias"

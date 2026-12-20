@@ -256,6 +256,8 @@ describe("browser store", () => {
     store.selectOnly(tabId, ids[1] ?? "");
     store.selectRange(tabId, ids[3] ?? "");
     expect(activeTab().selection).toEqual([ids[1], ids[2], ids[3]]);
+    store.selectRange(tabId, ids[5] ?? "", true);
+    expect(activeTab().selection).toEqual([ids[1], ids[2], ids[3], ids[4], ids[5]]);
     store.selectAll(tabId);
     expect(activeTab().selection).toHaveLength(ids.length);
     store.clearSelection(tabId);

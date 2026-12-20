@@ -59,7 +59,11 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { actionKey: "help.shortcuts.forward", win: "Alt+Right", mac: "Ctrl+]" },
       { actionKey: "help.shortcuts.up", win: "Alt+Up", mac: "Ctrl+Up" },
       { actionKey: "help.shortcuts.editPath", win: "Ctrl+L / Alt+D", mac: "Ctrl+Shift+G" },
-      { actionKey: "help.shortcuts.search", win: "Ctrl+F / Ctrl+E", mac: "Ctrl+F" },
+      {
+        actionKey: "help.shortcuts.search",
+        win: "Ctrl+F / Ctrl+E / F3",
+        mac: "Ctrl+F / F3",
+      },
       { actionKey: "help.shortcuts.refresh", win: "F5 / Ctrl+R", mac: "F5 / Ctrl+R" },
       { actionKey: "help.shortcuts.focusRegions", win: "F6 / Shift+F6", mac: "F6 / Shift+F6" },
       {
@@ -123,6 +127,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     id: "files",
     headingKey: "help.shortcuts.files",
     rows: [
+      { actionKey: "help.shortcuts.newFolder", win: "Ctrl+Shift+N", mac: "Ctrl+Shift+N" },
       { actionKey: "help.shortcuts.copy", win: "Ctrl+C", mac: "Ctrl+C" },
       { actionKey: "help.shortcuts.cut", win: "Ctrl+X", mac: "Ctrl+X" },
       { actionKey: "help.shortcuts.paste", win: "Ctrl+V", mac: "Ctrl+V" },

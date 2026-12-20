@@ -444,6 +444,17 @@ export function AppShell() {
           target.isContentEditable);
       if (typing) return;
       if (event.defaultPrevented) return;
+      if (
+        event.key === "F3" &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.shiftKey
+      ) {
+        event.preventDefault();
+        useUiStore.getState().focusSearch();
+        return;
+      }
 
       const key = event.key.toLowerCase();
       const ctrl = event.ctrlKey && !event.altKey && !event.metaKey;
@@ -649,6 +660,13 @@ export function AppShell() {
         if (keyAction === "properties") {
           event.preventDefault();
           requestGetInfoForSelection(activeTab.id);
+          return;
+        }
+        if (keyAction === "newFolder") {
+          event.preventDefault();
+          if (activeTab.location.provider === "local" && !useRenameStore.getState().session) {
+            void useRenameStore.getState().createNewItem(activeTab.id, "folder");
+          }
           return;
         }
         if (keyAction === "undo") {

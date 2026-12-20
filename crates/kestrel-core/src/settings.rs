@@ -5,8 +5,8 @@
 
 use crate::location::LocationRef;
 use crate::phase12::{
-    default_sidebar_sections, default_toolbar_items, validate_sidebar_sections,
-    validate_toolbar_items, CustomActionDefinition,
+    default_sidebar_sections, default_toolbar_items, migrate_legacy_toolbar_items,
+    validate_sidebar_sections, validate_toolbar_items, CustomActionDefinition,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -1144,7 +1144,13 @@ pub fn migrate_value(mut value: serde_json::Value) -> Result<Settings, String> {
         }
     }
 
-    serde_json::from_value::<Settings>(value).map_err(|e| format!("invalid settings: {e}"))
+    let mut settings =
+        serde_json::from_value::<Settings>(value).map_err(|e| format!("invalid settings: {e}"))?;
+    // Existing v1 files shipped without the explorer file actions in their
+    // default toolbar list; upgrade only the untouched default list so custom
+    // user layouts are preserved.
+    settings.shell.toolbar_items = migrate_legacy_toolbar_items(&settings.shell.toolbar_items);
+    Ok(settings)
 }
 
 /// Small helper for computing a section map (kept for future settings search).
@@ -1299,6 +1305,30 @@ mod tests {
         let parsed: Settings = serde_json::from_value(value).unwrap();
         assert!(parsed.updates.auto_check);
         assert!(parsed.updates.update_checks_enabled);
+    }
+
+    #[test]
+    fn migrates_legacy_default_toolbar_items_to_explorer_actions() {
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        value["shell"]["toolbarItems"] = serde_json::json!(crate::phase12::LEGACY_TOOLBAR_ITEM_IDS
+            .iter()
+            .map(|id| (*id).to_string())
+            .collect::<Vec<_>>());
+        let parsed = migrate_value(value).unwrap();
+        for expected in ["cut", "copy", "paste", "rename", "delete"] {
+            assert!(parsed
+                .shell
+                .toolbar_items
+                .iter()
+                .any(|item| item == expected));
+        }
+
+        // A customized legacy layout is preserved as-is (users can add the new
+        // actions from Settings → Toolbar).
+        let mut custom = serde_json::to_value(Settings::default()).unwrap();
+        custom["shell"]["toolbarItems"] = serde_json::json!(["settings", "new"]);
+        let preserved = migrate_value(custom).unwrap();
+        assert_eq!(preserved.shell.toolbar_items, vec!["settings", "new"]);
     }
 
     #[test]

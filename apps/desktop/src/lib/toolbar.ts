@@ -3,6 +3,11 @@
 
 export const TOOLBAR_ITEM_IDS = [
   "new",
+  "cut",
+  "copy",
+  "paste",
+  "rename",
+  "delete",
   "copyPath",
   "viewMenu",
   "sortMenu",
@@ -20,10 +25,41 @@ export const TOOLBAR_ITEM_IDS = [
 
 export type ToolbarItemId = (typeof TOOLBAR_ITEM_IDS)[number];
 
+/** Toolbar layout shipped before the cut/copy/paste/rename/delete explorer
+ * actions were added; used to migrate existing default settings once. */
+export const LEGACY_TOOLBAR_ITEMS: readonly string[] = [
+  "new",
+  "copyPath",
+  "viewMenu",
+  "sortMenu",
+  "viewSwitcher",
+  "quickLook",
+  "sidebar",
+  "preview",
+  "details",
+  "settings",
+  "splitPane",
+  "commandPalette",
+  "batchRename",
+  "powerTools",
+];
+
 export const DEFAULT_TOOLBAR_ITEMS: ToolbarItemId[] = [...TOOLBAR_ITEM_IDS];
+
+export function migrateLegacyToolbarItems(items: readonly string[]): string[] {
+  const isLegacyDefault =
+    items.length === LEGACY_TOOLBAR_ITEMS.length &&
+    items.every((item, index) => item === LEGACY_TOOLBAR_ITEMS[index]);
+  return isLegacyDefault ? [...DEFAULT_TOOLBAR_ITEMS] : [...items];
+}
 
 export const TOOLBAR_ITEM_LABELS: Record<ToolbarItemId, string> = {
   new: "settings.toolbar.items.new",
+  cut: "settings.toolbar.items.cut",
+  copy: "settings.toolbar.items.copy",
+  paste: "settings.toolbar.items.paste",
+  rename: "settings.toolbar.items.rename",
+  delete: "settings.toolbar.items.delete",
   copyPath: "settings.toolbar.items.copyPath",
   viewMenu: "settings.toolbar.items.viewMenu",
   sortMenu: "settings.toolbar.items.sortMenu",

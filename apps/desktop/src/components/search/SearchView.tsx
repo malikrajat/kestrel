@@ -9,6 +9,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EntryVisual } from "@/components/browser/EntryVisual";
 import {
+  clearSelectionOnEmptyPointerDown,
   EntryMenuContent,
   handleSemanticViewKey,
   openKeyboardContextMenu,
@@ -399,6 +400,7 @@ export function SearchView({ tab }: { tab: TabState }) {
     <div
       ref={containerRef}
       data-testid="search-view"
+      onPointerDown={(event) => clearSelectionOnEmptyPointerDown(event, tab.id)}
       className="flex h-full min-h-0 flex-1 flex-col bg-[var(--bg-content)]"
     >
       <div
@@ -849,7 +851,8 @@ export function SearchView({ tab }: { tab: TabState }) {
                         event.preventDefault();
                         scrollRef.current?.focus({ preventScroll: true });
                         const store = useBrowserStore.getState();
-                        if (event.shiftKey) store.selectRange(tab.id, entry.id);
+                        if (event.shiftKey)
+                          store.selectRange(tab.id, entry.id, event.ctrlKey || event.metaKey);
                         else if (event.ctrlKey || event.metaKey)
                           store.toggleSelect(tab.id, entry.id);
                         else store.selectOnly(tab.id, entry.id);

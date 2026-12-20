@@ -10,6 +10,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { EntryCheckbox, EntryVisual } from "@/components/browser/EntryVisual";
 import {
+  clearSelectionOnEmptyPointerDown,
   dragSourcePointerDown,
   EntryMenuContent,
   openKeyboardContextMenu,
@@ -300,6 +301,7 @@ export function GalleryHub({ tab }: { tab: TabState }) {
     <div
       ref={containerRef}
       data-testid="gallery-hub"
+      onPointerDown={(event) => clearSelectionOnEmptyPointerDown(event, tab.id)}
       className="flex h-full min-h-0 flex-1 flex-col bg-[var(--bg-content)]"
     >
       <div className="flex shrink-0 flex-col gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
@@ -656,7 +658,8 @@ export function GalleryHub({ tab }: { tab: TabState }) {
                               if (event.button !== 0) return;
                               event.preventDefault();
                               scrollRef.current?.focus({ preventScroll: true });
-                              if (event.shiftKey) selectRange(tab.id, entry.id);
+                              if (event.shiftKey)
+                                selectRange(tab.id, entry.id, event.ctrlKey || event.metaKey);
                               else if (event.ctrlKey || event.metaKey)
                                 toggleSelect(tab.id, entry.id);
                               else selectOnly(tab.id, entry.id);

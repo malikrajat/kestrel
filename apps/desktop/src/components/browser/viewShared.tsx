@@ -782,6 +782,7 @@ export function EntryMenuContent({
     <>
       <ContextMenuItem
         icon={<FolderIcon size={14} />}
+        shortcut={shortcutLabel("newFolder", preset)}
         data-testid="menu-new-folder"
         disabled={newItemDisabled}
         onSelect={() => void useRenameStore.getState().createNewItem(tab.id, "folder")}
@@ -1386,7 +1387,7 @@ export function EntryMenuContent({
           </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem
-            icon={<PlusIcon size={14} />}
+            icon={<PencilIcon size={14} />}
             shortcut={shortcutLabel("rename", preset)}
             data-testid="context-rename"
             {...disabledProps("rename")}
@@ -1650,6 +1651,7 @@ export function EntryMenuContent({
           <ContextMenuItem
             icon={<TrashIcon size={14} />}
             shortcut={shortcutLabel("delete", preset)}
+            data-testid="context-delete"
             {...disabledProps("moveToTrash")}
             onSelect={() => requestTrashForPaths(actionEntries.map((entry) => entry.id))}
           >
@@ -1838,6 +1840,7 @@ export function EntryMenuContent({
           <ContextMenuSeparator />
           <ContextMenuItem
             icon={<CheckIcon size={14} />}
+            shortcut={shortcutLabel("selectAll", preset)}
             onSelect={() => useBrowserStore.getState().selectAll(tab.id)}
           >
             {t("browser.menu.selectAll")}
@@ -1917,12 +1920,14 @@ export function handleEntryClick(
   singleClickOpen: boolean,
 ): void {
   const store = useBrowserStore.getState();
-  if (event.ctrlKey || event.metaKey) {
-    store.toggleSelect(tabId, entry.id);
+  if (event.shiftKey) {
+    // Shift+Click extends from the anchor; Ctrl+Shift+Click adds that range to
+    // the existing selection like Windows Explorer.
+    store.selectRange(tabId, entry.id, event.ctrlKey || event.metaKey);
     return;
   }
-  if (event.shiftKey) {
-    store.selectRange(tabId, entry.id);
+  if (event.ctrlKey || event.metaKey) {
+    store.toggleSelect(tabId, entry.id);
     return;
   }
   store.selectOnly(tabId, entry.id);
@@ -2171,11 +2176,16 @@ export function useMarqueeSelection(tabId: string, containerRef: RefObject<HTMLE
       }
       const tab = useBrowserStore.getState().tabs.find((item) => item.id === tabId);
       if (!tab) return;
+      const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+      // Clicking empty folder background clears the selection (Explorer behavior).
+      if (!additive && tab.selection.length > 0) {
+        useBrowserStore.getState().clearSelection(tabId);
+      }
       startRef.current = {
         x: event.clientX,
         y: event.clientY,
-        baseSelection: event.ctrlKey || event.metaKey || event.shiftKey ? [...tab.selection] : [],
-        additive: event.ctrlKey || event.metaKey || event.shiftKey,
+        baseSelection: additive ? [...tab.selection] : [],
+        additive,
       };
       setRect(normalizeRect(event.clientX, event.clientY, event.clientX, event.clientY));
       const handleMove = (moveEvent: PointerEvent) => {
@@ -2228,6 +2238,29 @@ export function useMarqueeSelection(tabId: string, containerRef: RefObject<HTMLE
     ) : null;
 
   return { marqueeOverlay: overlay, onMarqueePointerDown: onPointerDown };
+}
+
+/**
+ * Clears the tab selection when the user clicks empty view background (not an
+ * item, button, header or separator). Modifier clicks keep the selection so
+ * additive selection flows are not interrupted.
+ */
+export function clearSelectionOnEmptyPointerDown(
+  event: ReactPointerEvent<HTMLElement>,
+  tabId: string,
+): void {
+  if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const target = event.target as HTMLElement | null;
+  if (
+    target?.closest(
+      "[data-entry-id], [data-column-header], button, input, textarea, select, a, [role='checkbox'], [role='menuitem'], [role='separator'], [role='menu']",
+    )
+  ) {
+    return;
+  }
+  const store = useBrowserStore.getState();
+  const tab = store.tabs.find((item) => item.id === tabId);
+  if (tab && tab.selection.length > 0) store.clearSelection(tabId);
 }
 
 /** Shared pointerdown handler registering a view container as a drag source. */

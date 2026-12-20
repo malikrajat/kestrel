@@ -322,6 +322,14 @@ export const ScissorsIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const PasteIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3" y="3.2" width="8.2" height="10.3" rx="1.2" />
+    <path d="M5.6 3.2V2.3c0-.4.3-.7.7-.7h2.2c.4 0 .7.3.7.7v.9" />
+    <path d="M5.4 7.2h4.4M5.4 9.6h4.4" />
+  </Icon>
+);
+
 export const StarIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="m8 2 1.8 3.7 4.1.6-3 2.9.7 4.1L8 11.4 4.4 13.3l.7-4.1-3-2.9 4.1-.6L8 2Z" />

@@ -635,12 +635,12 @@ export function DetailsView({
   };
 
   const handleRowClick = (event: React.MouseEvent<HTMLDivElement>, entry: Entry) => {
-    if (event.ctrlKey || event.metaKey) {
-      toggleSelect(tab.id, entry.id);
+    if (event.shiftKey) {
+      selectRange(tab.id, entry.id, event.ctrlKey || event.metaKey);
       return;
     }
-    if (event.shiftKey) {
-      selectRange(tab.id, entry.id);
+    if (event.ctrlKey || event.metaKey) {
+      toggleSelect(tab.id, entry.id);
       return;
     }
     selectOnly(tab.id, entry.id);

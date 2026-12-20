@@ -7,6 +7,7 @@ import {
   rangeSelection,
   reconcileSelection,
   toggleSelection,
+  unionOrderedSelection,
 } from "@/lib/selection";
 
 describe("unified selection helpers", () => {
@@ -18,6 +19,10 @@ describe("unified selection helpers", () => {
       changed: true,
     });
     expect(reconcileSelection(["a"], ["a"]).changed).toBe(false);
+  });
+
+  it("unions selections in visual order for Ctrl+Shift+Click", () => {
+    expect(unionOrderedSelection(["a", "b", "c", "d"], ["b"], ["d", "a"])).toEqual(["a", "b", "d"]);
   });
 
   it("toggles individual items and computes contiguous ranges", () => {
