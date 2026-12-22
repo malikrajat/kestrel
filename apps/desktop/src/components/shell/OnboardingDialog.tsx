@@ -3,7 +3,16 @@
 // and What's new. Shown only when the backend created brand-new settings.
 
 import { useEffect, useState } from "react";
-import { Banner, Button, Dialog, DialogContent, RadioGroup, Select } from "@/components/ui";
+import { KestrelLogo } from "@/components/icons";
+import {
+  Banner,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  RadioGroup,
+  Select,
+} from "@/components/ui";
 import { t } from "@/i18n";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import type { KeyboardPreset, ThemeSetting, ViewMode } from "@/lib/ipc/types";
@@ -91,6 +100,8 @@ export function OnboardingDialog() {
         description={t("onboarding.description")}
         size="lg"
         className="max-h-[min(720px,92vh)]"
+        tone="info"
+        icon={<KestrelLogo size={24} />}
         data-testid="onboarding-dialog"
       >
         <div className="scroll-area flex flex-1 flex-col gap-4 overflow-auto px-5 py-4">
@@ -198,10 +209,10 @@ export function OnboardingDialog() {
             </ul>
           </details>
         </div>
-        <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3">
+        <DialogFooter>
           <Button
             size="sm"
-            variant="ghost"
+            variant="secondary"
             data-testid="onboarding-skip"
             disabled={busy}
             onClick={() => void complete(false)}
@@ -217,7 +228,7 @@ export function OnboardingDialog() {
           >
             {t("onboarding.finish")}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

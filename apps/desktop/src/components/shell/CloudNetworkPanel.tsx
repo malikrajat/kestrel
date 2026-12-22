@@ -146,7 +146,7 @@ export function CloudNetworkPanel() {
                   {custom ? (
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="subtle"
                       data-testid="settings-cloud-remove-custom"
                       aria-label={t("settings.cloud.removeCustom", { label: root.label })}
                       onClick={() => void removeCustomCloudRoot(root.id)}
@@ -270,7 +270,7 @@ export function CloudNetworkPanel() {
           {recentServers.length > 0 ? (
             <Button
               size="sm"
-              variant="ghost"
+              variant="subtle"
               data-testid="settings-cloud-recent-clear"
               disabled={busy === "servers-clear"}
               onClick={() => void clearServers()}
@@ -308,7 +308,7 @@ export function CloudNetworkPanel() {
                 </span>
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="subtle"
                   aria-label={t("network.removeRecent", { name: server.label || server.uri })}
                   data-testid="settings-cloud-recent-remove"
                   disabled={busy === `server:${server.uri}`}

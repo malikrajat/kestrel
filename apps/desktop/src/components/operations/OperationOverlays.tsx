@@ -2,8 +2,14 @@
 // confirmation and crash-recovery summary.
 
 import { useState } from "react";
-import { AlertTriangleIcon } from "@/components/icons";
-import { Button, Checkbox, Dialog, DialogContent } from "@/components/ui";
+import {
+  AlertTriangleIcon,
+  CopyIcon,
+  RestoreIcon,
+  ShieldCheckIcon,
+  TrashIcon,
+} from "@/components/icons";
+import { Button, Checkbox, Dialog, DialogContent, DialogFooter } from "@/components/ui";
 import { formatBytes, formatDate, t } from "@/i18n";
 import type { ConflictAction, ErrorAction, OperationJob } from "@/lib/ipc/types";
 import { jobTitle, useOperationsStore } from "@/stores/operations";
@@ -18,7 +24,7 @@ function PathCompareRow({
   destination: string;
 }) {
   return (
-    <div className="grid grid-cols-[88px_1fr_1fr] gap-2 border-b border-[var(--border-subtle)] px-4 py-1.5 last:border-b-0">
+    <div className="grid grid-cols-[96px_1fr_1fr] items-center gap-3 border-b border-[var(--border-subtle)] px-3.5 py-2 last:border-b-0">
       <span className="text-[length:var(--text-xs)] font-medium uppercase tracking-wide text-[var(--text-tertiary)]">
         {label}
       </span>
@@ -59,17 +65,19 @@ function ConflictDialog({ job }: { job: OperationJob }) {
         description={t("operations.conflict.description")}
         size="md"
         showClose={false}
+        tone="warning"
+        icon={<CopyIcon size={18} />}
         data-testid="conflict-dialog"
         onEscapeKeyDown={(event) => event.preventDefault()}
         onInteractOutside={(event) => event.preventDefault()}
       >
-        <div className="scroll-area min-h-0 flex-1 px-1 py-2">
-          <div className="grid grid-cols-[88px_1fr_1fr] gap-2 px-4 pb-1 text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-tertiary)]">
+        <div className="scroll-area min-h-0 flex-1 px-5 py-4">
+          <div className="mb-1.5 grid grid-cols-[96px_1fr_1fr] gap-3 px-3.5 text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-tertiary)]">
             <span />
             <span>{t("operations.conflict.existing")}</span>
             <span>{t("operations.conflict.incoming")}</span>
           </div>
-          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+          <div className="overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
             <PathCompareRow
               label={t("operations.conflict.name")}
               source={conflict.destinationPath.split(/[\\/]/).pop() ?? conflict.destinationPath}
@@ -112,7 +120,7 @@ function ConflictDialog({ job }: { job: OperationJob }) {
               }
             />
           </div>
-          <div className="mt-3 px-3">
+          <div className="mt-3 px-1">
             <Checkbox
               label={t("operations.conflict.applyToAll")}
               checked={applyToAll}
@@ -121,10 +129,11 @@ function ConflictDialog({ job }: { job: OperationJob }) {
             />
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-3">
+        <DialogFooter>
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
+            className="mr-auto"
             onClick={() => void cancelNow(job.id)}
             data-testid="conflict-cancel-operation"
           >
@@ -164,7 +173,7 @@ function ConflictDialog({ job }: { job: OperationJob }) {
           >
             {t("operations.conflict.replace")}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -186,61 +195,77 @@ function ErrorDialog({ job }: { job: OperationJob }) {
         description={t("operations.error.description")}
         size="md"
         showClose={false}
+        tone="danger"
+        icon={<AlertTriangleIcon size={18} />}
         data-testid="error-dialog"
         onEscapeKeyDown={(event) => event.preventDefault()}
         onInteractOutside={(event) => event.preventDefault()}
       >
         <div className="scroll-area min-h-0 flex-1 px-5 py-4">
-          <div className="flex items-start gap-3">
-            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--danger-soft)] text-[var(--danger)]">
-              <AlertTriangleIcon size={16} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="break-words text-[length:var(--text-md)] font-medium text-[var(--text-primary)]">
-                {prompt.error.message}
-              </p>
-              <p className="mt-0.5 break-all text-[length:var(--text-xs)] text-[var(--text-secondary)]">
-                {prompt.path}
-              </p>
-              <p className="mt-1 text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
+          <div className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+            <p className="break-words text-[length:var(--text-base)] font-semibold leading-5 text-[var(--text-primary)]">
+              {prompt.error.message}
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center rounded-full bg-[var(--danger-soft)] px-2.5 py-0.5 text-[length:var(--text-xs)] font-semibold text-[var(--danger-soft-text)]">
                 {t("operations.error.code", { code: prompt.error.code })}
-                {prompt.error.retryable ? ` · ${t("operations.error.retryable")}` : ""}
-              </p>
-              {prompt.error.detail ? (
-                <pre className="text-selectable mt-2 max-h-28 overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-[var(--font-mono)] text-[length:var(--text-xs)] text-[var(--text-secondary)]">
-                  {prompt.error.detail}
-                </pre>
+              </span>
+              {prompt.error.retryable ? (
+                <span className="inline-flex items-center rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)]">
+                  {t("operations.error.retryable")}
+                </span>
               ) : null}
             </div>
+            <p className="mt-3 break-all font-[var(--font-mono)] text-[length:var(--text-xs)] leading-5 text-[var(--text-secondary)]">
+              {prompt.path}
+            </p>
+            {prompt.error.detail ? (
+              <pre className="text-selectable mt-3 max-h-28 overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-[var(--font-mono)] text-[length:var(--text-xs)] text-[var(--text-secondary)]">
+                {prompt.error.detail}
+              </pre>
+            ) : null}
           </div>
           {elevateConfirm ? (
             <div
-              className="mt-4 rounded-[var(--radius-md)] border border-[var(--warning)] bg-[var(--warning-soft)] px-3 py-2.5 text-[length:var(--text-sm)] text-[var(--text-primary)]"
+              className="animate-pop-in mt-3 rounded-[var(--radius-lg)] border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-3.5 shadow-[var(--shadow-sm)]"
               data-testid="elevate-confirm"
             >
-              <p className="font-medium">{t("operations.error.elevateConfirmTitle")}</p>
-              <p className="mt-1 text-[length:var(--text-xs)] text-[var(--text-secondary)]">
-                {t("operations.error.elevateConfirmBody", { path: prompt.path })}
-              </p>
-              <div className="mt-2 flex justify-end gap-2">
-                <Button variant="secondary" size="sm" onClick={() => setElevateConfirm(false)}>
-                  {t("operations.error.back")}
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  data-testid="elevate-confirm-button"
-                  onClick={() => choose("retryElevated")}
+              <div className="flex items-start gap-3">
+                <span
+                  aria-hidden="true"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--warning)]/15 text-[var(--warning)]"
                 >
-                  {t("operations.error.continueElevated")}
-                </Button>
+                  <ShieldCheckIcon size={17} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[length:var(--text-md)] font-semibold leading-5 text-[var(--text-primary)]">
+                    {t("operations.error.elevateConfirmTitle")}
+                  </p>
+                  <p className="mt-1 text-[length:var(--text-sm)] leading-5 text-[var(--text-secondary)] [overflow-wrap:anywhere]">
+                    {t("operations.error.elevateConfirmBody", { path: prompt.path })}
+                  </p>
+                  <div className="mt-3 flex items-center justify-end gap-2">
+                    <Button variant="secondary" size="sm" onClick={() => setElevateConfirm(false)}>
+                      {t("operations.error.back")}
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      data-testid="elevate-confirm-button"
+                      onClick={() => choose("retryElevated")}
+                    >
+                      <ShieldCheckIcon size={14} />
+                      {t("operations.error.continueElevated")}
+                    </Button>
+                  </div>
+                </div>
               </div>
             </div>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-3">
+        <DialogFooter>
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
             className="mr-auto"
             onClick={() => choose("cancel")}
@@ -271,6 +296,7 @@ function ErrorDialog({ job }: { job: OperationJob }) {
               onClick={() => setElevateConfirm(true)}
               data-testid="error-retry-elevated"
             >
+              <ShieldCheckIcon size={14} />
               {t("operations.error.retryElevated")}
             </Button>
           ) : null}
@@ -282,7 +308,7 @@ function ErrorDialog({ job }: { job: OperationJob }) {
           >
             {t("operations.error.retry")}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -306,9 +332,11 @@ function CancelConfirmDialog() {
         size="sm"
         title={t("operations.cancelConfirm.title")}
         description={t("operations.cancelConfirm.body", { action: jobTitle(job) })}
+        tone="warning"
+        icon={<AlertTriangleIcon size={18} />}
         data-testid="cancel-operation-dialog"
       >
-        <div className="flex justify-end gap-2 px-5 py-4">
+        <DialogFooter>
           <Button variant="secondary" size="sm" onClick={dismiss}>
             {t("operations.cancelConfirm.keepGoing")}
           </Button>
@@ -320,7 +348,7 @@ function CancelConfirmDialog() {
           >
             {t("operations.cancelConfirm.confirm")}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -342,9 +370,11 @@ function PermanentDeleteDialog() {
         size="sm"
         title={t("operations.permanentDelete.title")}
         description={t("operations.permanentDelete.body", { count: pending.sources.length })}
+        tone="danger"
+        icon={<TrashIcon size={18} />}
         data-testid="permanent-delete-dialog"
       >
-        <div className="flex justify-end gap-2 px-5 py-4">
+        <DialogFooter>
           <Button variant="secondary" size="sm" onClick={cancel}>
             {t("common.cancel")}
           </Button>
@@ -356,7 +386,7 @@ function PermanentDeleteDialog() {
           >
             {t("operations.permanentDelete.confirm")}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -374,6 +404,8 @@ function RecoveryDialog() {
         title={t("operations.recovery.title")}
         description={t("operations.recovery.description")}
         showClose={false}
+        tone="warning"
+        icon={<RestoreIcon size={18} />}
         data-testid="recovery-dialog"
       >
         <div className="scroll-area min-h-0 flex-1 px-5 py-4">
@@ -385,10 +417,10 @@ function RecoveryDialog() {
             {recovery.incompleteJobs.slice(0, 8).map((job) => (
               <li
                 key={job.id}
-                className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[length:var(--text-sm)]"
+                className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-[length:var(--text-sm)]"
               >
                 <span className="truncate-1 text-[var(--text-primary)]">{jobTitle(job)}</span>
-                <span className="shrink-0 text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
+                <span className="shrink-0 rounded-full bg-[var(--warning-soft)] px-2 py-0.5 text-[length:var(--text-xs)] font-medium text-[var(--warning)]">
                   {t("operations.recovery.incomplete")}
                 </span>
               </li>
@@ -400,9 +432,9 @@ function RecoveryDialog() {
             </p>
           ) : null}
         </div>
-        <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-3">
+        <DialogFooter>
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
             onClick={() => {
               openJobCenter();
@@ -418,7 +450,7 @@ function RecoveryDialog() {
           >
             {t("operations.recovery.dismiss")}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

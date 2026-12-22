@@ -2,7 +2,8 @@
 // reorder up/down, label style and reset to defaults. Also embedded in
 // Settings → Toolbar and opened from the command bar overflow menu.
 
-import { Button, Select } from "@/components/ui";
+import { ChevronDownIcon, ChevronUpIcon } from "@/components/icons";
+import { Button, IconButton, Select } from "@/components/ui";
 import { t } from "@/i18n";
 import {
   DEFAULT_TOOLBAR_ITEMS,
@@ -47,43 +48,46 @@ export function ToolbarCustomizer() {
       <li
         key={id}
         data-testid={`toolbar-customize-row-${id}`}
-        className="flex items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-[length:var(--text-sm)]"
+        className="flex min-h-10 items-center gap-2.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-1 pl-3 pr-1.5 text-[length:var(--text-sm)]"
       >
         <input
           type="checkbox"
           data-testid={`toolbar-toggle-${id}`}
           aria-label={t("toolbar.toggleItem", { name: t(TOOLBAR_ITEM_LABELS[id]) })}
           checked={shown}
+          className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--accent)]"
           onChange={(event) => toggle(id, event.target.checked)}
         />
-        <span className="min-w-0 flex-1 truncate-1 text-[var(--text-primary)]">
+        <span className="min-w-0 flex-1 truncate-1 font-medium text-[var(--text-primary)]">
           {t(TOOLBAR_ITEM_LABELS[id])}
         </span>
         {shown ? (
           <>
-            <Button
+            <IconButton
+              label={t("toolbar.moveUp", { name: t(TOOLBAR_ITEM_LABELS[id]) })}
+              variant="secondary"
               size="sm"
-              variant="ghost"
+              className="h-7 w-7"
               data-testid={`toolbar-up-${id}`}
-              aria-label={t("toolbar.moveUp", { name: t(TOOLBAR_ITEM_LABELS[id]) })}
               disabled={index <= 0}
               onClick={() => move(id, -1)}
             >
-              ↑
-            </Button>
-            <Button
+              <ChevronUpIcon size={15} />
+            </IconButton>
+            <IconButton
+              label={t("toolbar.moveDown", { name: t(TOOLBAR_ITEM_LABELS[id]) })}
+              variant="secondary"
               size="sm"
-              variant="ghost"
+              className="h-7 w-7"
               data-testid={`toolbar-down-${id}`}
-              aria-label={t("toolbar.moveDown", { name: t(TOOLBAR_ITEM_LABELS[id]) })}
               disabled={index < 0 || index >= visible.length - 1}
               onClick={() => move(id, 1)}
             >
-              ↓
-            </Button>
+              <ChevronDownIcon size={15} />
+            </IconButton>
           </>
         ) : (
-          <span className="text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
+          <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[length:var(--text-xs)] font-medium text-[var(--text-tertiary)]">
             {t("toolbar.hidden")}
           </span>
         )}

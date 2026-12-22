@@ -18,6 +18,7 @@ import {
   ContextMenuTrigger,
   Dialog,
   DialogContent,
+  DialogFooter,
   EmptyState,
 } from "@/components/ui";
 import { formatBytes, formatDate, formatNumber, t } from "@/i18n";
@@ -327,9 +328,11 @@ export function TrashView({ tab }: { tab: TabState }) {
                     name: selectedEntries.length === 1 ? (selectedEntries[0]?.name ?? "") : "",
                   })
             }
+            tone="danger"
+            icon={<TrashIcon size={18} />}
             data-testid="trash-permanent-confirm"
           >
-            <div className="flex justify-end gap-2 px-5 py-4">
+            <DialogFooter>
               <Button variant="secondary" size="sm" onClick={() => setConfirm(null)}>
                 {t("common.cancel")}
               </Button>
@@ -344,7 +347,7 @@ export function TrashView({ tab }: { tab: TabState }) {
               >
                 {confirm === "empty" ? t("trash.empty") : t("trash.deleteImmediately")}
               </Button>
-            </div>
+            </DialogFooter>
           </DialogContent>
         ) : null}
       </Dialog>

@@ -478,7 +478,7 @@ function ImageAdvancedPanel({
         </Button>
         <Button
           size="sm"
-          variant="ghost"
+          variant="subtle"
           data-testid="image-clear-markup"
           onClick={() => {
             redrawBase();

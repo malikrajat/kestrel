@@ -8,8 +8,9 @@ import { ImageIcon, PanelRightIcon } from "@/components/icons";
 import { Spinner } from "@/components/ui";
 import { formatBytes, t } from "@/i18n";
 import type { Entry } from "@/lib/ipc/types";
+import { entryDetailRows } from "@/lib/preview/entryMetadata";
 import { previewTargetForEntry, usePreviewDocument } from "@/lib/preview/usePreview";
-import { resolveTabSelectionEntries, useBrowserStore } from "@/stores/browser";
+import { pathBaseName, resolveTabSelectionEntries, useBrowserStore } from "@/stores/browser";
 import { PreviewRenderer } from "./PreviewRenderer";
 
 function totalSize(entries: Entry[]): number {
@@ -26,7 +27,36 @@ export function PreviewPane() {
   );
   const provider = activeTab?.location.provider ?? "home";
   const selectable = provider === "local" || provider === "tag";
-  const single = selectedEntries.length === 1 ? selectedEntries[0] : null;
+  const activePath = activeTab?.location.path ?? "";
+  const activeDisplay = activeTab?.location.display ?? "";
+  const activeViewMode = activeTab?.viewMode ?? "details";
+  const activeTitle = activeTab?.title ?? "";
+  const fallbackFolder = useMemo<Entry | null>(() => {
+    if (
+      selectedEntries.length > 0 ||
+      provider !== "local" ||
+      activeViewMode !== "columns" ||
+      !activePath
+    ) {
+      return null;
+    }
+    return {
+      id: activePath,
+      location: { provider: "local", path: activePath, display: activeDisplay },
+      name: activeTitle || pathBaseName(activePath) || activePath,
+      kind: "folder",
+      hidden: false,
+      readOnly: false,
+      isSystem: false,
+      isSymlink: false,
+    };
+  }, [selectedEntries.length, provider, activeViewMode, activePath, activeDisplay, activeTitle]);
+  const single =
+    selectedEntries.length === 1
+      ? selectedEntries[0]
+      : selectedEntries.length === 0
+        ? fallbackFolder
+        : null;
   const multiple = selectedEntries.length > 1;
   const canPreview = Boolean(single && selectable && !single.missing);
   const target = canPreview && single ? previewTargetForEntry(single) : null;
@@ -34,6 +64,7 @@ export function PreviewPane() {
     debounceMs: 120,
     enabled: canPreview,
   });
+  const extraRows = useMemo(() => (single ? entryDetailRows(single) : []), [single]);
 
   if (!activeTab || (!single && !multiple)) {
     return (
@@ -132,6 +163,7 @@ export function PreviewPane() {
     <PreviewRenderer
       doc={preview.document}
       variant="pane"
+      extraRows={extraRows}
       onOpen={() => void useBrowserStore.getState().openEntry(activeTab.id, single)}
       className="h-full w-full"
     />

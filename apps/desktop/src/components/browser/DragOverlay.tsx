@@ -1,8 +1,8 @@
 // Drag preview, right-button drag menu and Trash confirmation dialog
 // (Phase 4, items 4.07/4.10/4.13/4.15).
 
-import { FileIcon, FolderIcon, ScissorsIcon } from "@/components/icons";
-import { Button, Dialog, DialogContent } from "@/components/ui";
+import { FileIcon, FolderIcon, ScissorsIcon, TrashIcon } from "@/components/icons";
+import { Button, Dialog, DialogContent, DialogFooter } from "@/components/ui";
 import { t } from "@/i18n";
 import {
   cancelPendingTrash,
@@ -141,9 +141,11 @@ export function DragOverlay() {
             size="sm"
             title={t("browser.trash.confirmTitle")}
             description={t("browser.trash.confirmBody", { count: pendingTrash.sources.length })}
+            tone="danger"
+            icon={<TrashIcon size={18} />}
             data-testid="trash-confirm"
           >
-            <div className="flex justify-end gap-2 px-5 py-4">
+            <DialogFooter>
               <Button variant="secondary" size="sm" onClick={cancelPendingTrash}>
                 {t("browser.trash.cancel")}
               </Button>
@@ -155,7 +157,7 @@ export function DragOverlay() {
               >
                 {t("browser.trash.confirm")}
               </Button>
-            </div>
+            </DialogFooter>
           </DialogContent>
         ) : null}
       </Dialog>

@@ -172,6 +172,13 @@ import {
   resetMockPhase14State,
 } from "./mock_phase14";
 import {
+  configurePhase15Platform,
+  mockListVolumeDevices,
+  mockScanVolumeDevicesElevated,
+  mockScanVolumeImage,
+  resetMockPhase15State,
+} from "./mock_phase15";
+import {
   mockCancelPreview,
   mockClearPreviewCache,
   mockGetPreview,
@@ -473,6 +480,11 @@ export {
   mockSetLibraries,
   mockSetPortableDevices,
 } from "./mock_phase14";
+export {
+  mockGetElevatedVolumeScanCount,
+  mockGetVolumeImageScanLog,
+  mockSetVolumeDevices,
+} from "./mock_phase15";
 export { mockSetSearchDelay } from "./mock_search";
 
 export { mockCancelEntryStream, mockStreamEntries };
@@ -743,6 +755,7 @@ export function resetMockState(): void {
   resetMockPhase11State();
   resetMockPhase12State();
   resetMockPhase14State();
+  resetMockPhase15State();
   try {
     if (typeof localStorage !== "undefined") {
       localStorage.removeItem(STORAGE_KEY);
@@ -829,6 +842,7 @@ function mockIsWindows(): boolean {
 configureMockFsPlatform(mockIsWindows);
 configurePhase10Platform(mockIsWindows);
 configurePhase14Platform(mockIsWindows);
+configurePhase15Platform(mockIsWindows);
 
 const MOCK_SHELL_INVOKES_KEY = "kestrel.mock.shellInvokes";
 const MOCK_TERMINAL_KEY = "kestrel.mock.terminalCalls";
@@ -1188,7 +1202,7 @@ export async function mockInvoke(
       const repositoryUrl = githubRepo ? `https://github.com/${githubRepo}` : null;
       const info: AppInfo = {
         name: "Kestrel",
-        version: "1.6.0",
+        version: "1.7.0",
         bundleId: "app.kestrel.desktop",
         os: isWindowsUa() ? "windows" : "linux",
         arch: "x86_64",
@@ -2117,6 +2131,13 @@ export async function mockInvoke(
         String(args?.query ?? ""),
         args?.limit as number | null | undefined,
       );
+    // ---- Phase 15.1 — universal volume discovery (read-only) ----------------
+    case "list_volume_devices":
+      return mockListVolumeDevices();
+    case "scan_volume_devices_elevated":
+      return mockScanVolumeDevicesElevated();
+    case "scan_volume_image":
+      return mockScanVolumeImage(String(args?.path ?? ""));
     // ---- Release-readiness: About, links, logs and updates ------------------
     case "open_external_url": {
       const url = String(args?.url ?? "");
@@ -2144,7 +2165,7 @@ export async function mockInvoke(
       if (!repository) {
         return {
           status: "not_configured",
-          currentVersion: "1.6.0",
+          currentVersion: "1.7.0",
           channel: settings.updates.channel,
           repository: "",
           checkedAtMs: Date.now(),
@@ -2153,7 +2174,7 @@ export async function mockInvoke(
       }
       return {
         status: "up_to_date",
-        currentVersion: "1.6.0",
+        currentVersion: "1.7.0",
         channel: settings.updates.channel,
         repository,
         checkedAtMs: Date.now(),

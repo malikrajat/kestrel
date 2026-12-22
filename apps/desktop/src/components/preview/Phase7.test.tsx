@@ -608,4 +608,36 @@ describe("Phase 7 previews, Quick Look, panes and Quick Actions", () => {
     expect(screen.getByTestId("preview-cache-total")).toHaveTextContent(/B/);
     expect(useToastStore.getState().toasts).toHaveLength(0);
   });
+
+  it("adds richer entry metadata rows to unsupported preview fallback cards", () => {
+    render(
+      <PreviewRenderer
+        doc={baseDoc({
+          status: "unsupported",
+          kind: "unknown",
+          name: "uv.lock",
+          path: "D:\\project\\python\\tic-tac\\uv.lock",
+          size: 127,
+          modifiedMs: 1759201260000,
+          metadata: {
+            kindLabel: "LOCK File",
+            details: [
+              { label: "Kind", value: "LOCK File" },
+              { label: "Size", value: "127 B" },
+            ],
+          },
+        })}
+        extraRows={[
+          { label: "Created", value: "Sep 30, 2025, 7:01 AM" },
+          { label: "Location", value: "D:\\project\\python\\tic-tac\\uv.lock" },
+          { label: "Tags", value: "Green, Blue" },
+        ]}
+      />,
+    );
+    const card = screen.getByTestId("preview-metadata-card");
+    expect(card).toHaveTextContent("LOCK File");
+    expect(card).toHaveTextContent("Sep 30, 2025, 7:01 AM");
+    expect(card).toHaveTextContent("D:\\project\\python\\tic-tac\\uv.lock");
+    expect(card).toHaveTextContent("Green, Blue");
+  });
 });

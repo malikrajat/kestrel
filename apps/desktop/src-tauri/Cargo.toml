@@ -35,6 +35,7 @@ kestrel-power.workspace = true
 kestrel-preview.workspace = true
 kestrel-search.workspace = true
 kestrel-transfer.workspace = true
+kestrel-volume.workspace = true
 notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true

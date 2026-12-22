@@ -1,5 +1,5 @@
 import { CheckIcon, DownloadIcon, ExternalLinkIcon, StoreIcon } from "@/components/icons";
-import { Button, Dialog, DialogContent, Spinner } from "@/components/ui";
+import { Button, Dialog, DialogContent, DialogFooter, Spinner } from "@/components/ui";
 import { formatBytes, t } from "@/i18n";
 import { useSettingsStore } from "@/stores/settings";
 import { useUpdatesStore } from "@/stores/updates";
@@ -44,6 +44,8 @@ export function UpdateAvailableDialog() {
         title={t("updates.popupTitle", { version: update.version })}
         description={t("updates.popupDescription", { current: result.currentVersion })}
         size="md"
+        tone="info"
+        icon={<DownloadIcon size={18} />}
         data-testid="update-dialog"
       >
         <div className="flex flex-col gap-3 overflow-y-auto px-5 py-4 text-[length:var(--text-sm)]">
@@ -119,21 +121,22 @@ export function UpdateAvailableDialog() {
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-[var(--border-subtle)] px-5 py-3">
+        <DialogFooter>
           <Button
             size="sm"
-            variant="ghost"
+            variant="subtle"
+            className="mr-auto"
             onClick={() => void openReleaseNotes()}
             disabled={!update.releaseUrl}
           >
-            <ExternalLinkIcon size={12} /> {t("updates.actionReleaseNotes")}
+            <ExternalLinkIcon size={13} /> {t("updates.actionReleaseNotes")}
           </Button>
           <Button size="sm" variant="secondary" onClick={dismissPopup} disabled={busy}>
             {t("updates.popupLater")}
           </Button>
           {packaged ? (
             <Button size="sm" variant="primary" onClick={() => void updateAndInstall()}>
-              <StoreIcon size={13} /> {t("updates.actionOpenStore")}
+              <StoreIcon size={14} /> {t("updates.actionOpenStore")}
             </Button>
           ) : (
             <Button
@@ -143,11 +146,11 @@ export function UpdateAvailableDialog() {
               disabled={!update.asset || busy}
               onClick={() => void updateAndInstall()}
             >
-              {busy ? <Spinner size={12} /> : <DownloadIcon size={13} />}
+              {busy ? <Spinner size={13} /> : <DownloadIcon size={14} />}
               {busy ? t("updates.popupUpdating") : t("updates.actionUpdateNow")}
             </Button>
           )}
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

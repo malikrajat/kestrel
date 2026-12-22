@@ -6,7 +6,7 @@ import { api } from "@/lib/ipc/client";
 import { resetMockState } from "@/lib/ipc/mock";
 import { mockFsHome, mockGetViewMemory, mockSaveViewMemory } from "@/lib/ipc/mock_fs";
 import type { Settings, ViewMode } from "@/lib/ipc/types";
-import { resetBrowserRuntimeState, useBrowserStore } from "@/stores/browser";
+import { localLocation, resetBrowserRuntimeState, useBrowserStore } from "@/stores/browser";
 import { resetResourceState } from "@/stores/resources";
 import { useSettingsStore } from "@/stores/settings";
 import { useToastStore } from "@/stores/toast";
@@ -1048,5 +1048,137 @@ describe("Phase 3 views", () => {
     await waitFor(() => expect(activeTab().location.path).toBe(`${mockFsHome()}/Downloads`));
     expect(activeTab().viewMode).toBe("icons");
     expect(activeTab().iconSize).toBe("large");
+  });
+
+  it("shows folder details and preview after one click in Columns view with counts and quiet tag edits", async () => {
+    const user = userEvent.setup();
+    await openDocuments();
+    await setView("columns");
+    await screen.findByTestId("columns-view");
+    fireEvent.keyDown(window, { key: "p", code: "KeyP", altKey: true });
+    fireEvent.keyDown(window, { key: "P", code: "KeyP", altKey: true, shiftKey: true });
+    await screen.findByTestId("preview-pane");
+    await screen.findByTestId("details-pane");
+    expect(screen.getByTestId("columns-preview")).toHaveTextContent("Item Info");
+
+    const folderRow = within(screen.getByTestId("columns-current"))
+      .getByText("Projects")
+      .closest<HTMLElement>("[data-entry-id]");
+    expect(folderRow).not.toBeNull();
+    await user.click(folderRow as HTMLElement);
+
+    // A single click on a folder is enough for both right panes to follow it.
+    await waitFor(() => expect(screen.getByTestId("details-name")).toHaveTextContent("Projects"));
+    await waitFor(() => expect(screen.getByTestId("preview-folder")).toHaveTextContent("Projects"));
+    // A stale background tab must not surface folder-load error toasts on tag edits.
+    useBrowserStore.setState((state) => {
+      const baseTab = state.tabs.find((item) => item.id === state.activeTabId);
+      if (!baseTab) return state;
+      return {
+        tabs: [
+          ...state.tabs,
+          {
+            ...baseTab,
+            id: "tab-stale-missing",
+            title: "Missing",
+            location: localLocation(`${mockFsHome()}/MissingFolder`),
+            entries: [],
+            selection: [],
+            activeId: null,
+            anchorId: null,
+            loading: false,
+            streaming: false,
+          },
+        ],
+      };
+    });
+    const tagCheckbox = await screen.findByTestId("tag-assign-red");
+    await user.click(tagCheckbox);
+    await waitFor(() =>
+      expect(screen.getByTestId("tag-assign-red")).toHaveAttribute("data-state", "checked"),
+    );
+    expect(useToastStore.getState().toasts).toHaveLength(0);
+
+    // Column headers show item counts and selected/total for the current column.
+    const counts = screen.getAllByTestId(/^column-count-/).map((node) => node.textContent);
+    expect(counts).toContain("1/11");
+    expect(counts).toContain("4");
+  });
+
+  it("exposes sort direction, grouping and per-column actions from menus", async () => {
+    const user = userEvent.setup();
+    await openDocuments();
+
+    await user.click(screen.getByTestId("toolbar-sort-menu"));
+    expect(await screen.findByTestId("sort-direction-asc")).toBeInTheDocument();
+    expect(screen.getByTestId("sort-direction-desc")).toBeInTheDocument();
+    expect(screen.getByTestId("sort-more")).toBeInTheDocument();
+    expect(screen.getByTestId("sort-group-by")).toBeInTheDocument();
+    await user.click(screen.getByTestId("sort-direction-desc"));
+    await waitFor(() => expect(activeTab().sortDir).toBe("desc"));
+
+    await user.click(screen.getByTestId("toolbar-sort-menu"));
+    const groupTrigger = await screen.findByTestId("sort-group-by");
+    fireEvent.click(groupTrigger);
+    await waitFor(() => expect(groupTrigger).toHaveAttribute("aria-expanded", "true"));
+    await user.click(await screen.findByTestId("group-option-modified"));
+    await waitFor(() => expect(activeTab().groupBy).toBe("modified"));
+
+    await user.click(screen.getByTestId("column-menu-modified"));
+    await user.click(await screen.findByTestId("column-sort-desc-modified"));
+    await waitFor(() => expect(activeTab().sortKey).toBe("modified"));
+    expect(activeTab().sortDir).toBe("desc");
+
+    await user.click(screen.getByTestId("column-menu-kind"));
+    await user.click(await screen.findByTestId("column-select-all-kind"));
+    await waitFor(() => expect(activeTab().selection).toHaveLength(11));
+    await user.click(screen.getByTestId("column-menu-kind"));
+    await user.click(await screen.findByTestId("column-select-none-kind"));
+    await waitFor(() => expect(activeTab().selection).toHaveLength(0));
+  });
+
+  it("supports expanded shortcuts for select none, sorting, home, new tab and F5 refresh", async () => {
+    const user = userEvent.setup();
+    await openDocuments();
+    await selectNotes();
+    expect(activeTab().selection).toHaveLength(1);
+
+    fireEvent.keyDown(window, { key: "A", code: "KeyA", ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(activeTab().selection).toHaveLength(0));
+
+    fireEvent.keyDown(window, {
+      key: "ArrowDown",
+      code: "ArrowDown",
+      altKey: true,
+      shiftKey: true,
+    });
+    await waitFor(() => expect(activeTab().sortDir).toBe("desc"));
+    fireEvent.keyDown(window, {
+      key: "ArrowUp",
+      code: "ArrowUp",
+      altKey: true,
+      shiftKey: true,
+    });
+    await waitFor(() => expect(activeTab().sortDir).toBe("asc"));
+
+    const refreshSpy = vi.spyOn(api, "listDirectoryStream");
+    try {
+      fireEvent.keyDown(window, { key: "F5" });
+      await waitFor(() => expect(refreshSpy.mock.calls.length).toBeGreaterThan(0));
+    } finally {
+      refreshSpy.mockRestore();
+    }
+
+    fireEvent.keyDown(window, { key: "Home", code: "Home", altKey: true });
+    await screen.findByTestId("home-hub");
+
+    const sidebar = screen.getByTestId("sidebar");
+    await user.click(within(sidebar).getByRole("button", { name: "Documents" }));
+    await screen.findByText("Projects");
+    const row = screen.getByText("Projects").closest<HTMLElement>("[data-entry-id]");
+    await user.click(row as HTMLElement);
+    fireEvent.keyDown(window, { key: "Enter", code: "Enter", ctrlKey: true });
+    await waitFor(() => expect(useBrowserStore.getState().tabs.length).toBeGreaterThanOrEqual(2));
+    expect(activeTab().location.path).toBe(`${mockFsHome()}/Documents/Projects`);
   });
 });

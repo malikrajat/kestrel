@@ -61,7 +61,7 @@ export function BrokenLinkDialog() {
             onChange={(event) => setTarget(event.target.value)}
           />
           <div className="flex flex-wrap justify-end gap-2 pt-1">
-            <Button variant="ghost" size="sm" onClick={close} disabled={busy}>
+            <Button variant="secondary" size="sm" onClick={close} disabled={busy}>
               {t("common.cancel")}
             </Button>
             <Button
@@ -307,7 +307,7 @@ export function NewShortcutDialog() {
               </span>
               <Button
                 type="button"
-                variant="ghost"
+                variant="subtle"
                 size="sm"
                 data-testid="shortcut-browse-up"
                 disabled={!browseParent || loading}

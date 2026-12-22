@@ -7,11 +7,17 @@ import {
   GlobeIcon,
   ImageIcon,
   InfoIcon,
+  LinkIcon,
   MonitorIcon,
   SearchIcon,
   SettingsIcon,
+  ShareIcon,
+  ShieldCheckIcon,
+  SidebarIcon,
   SlidersIcon,
   StarIcon,
+  TagIcon,
+  TerminalIcon,
 } from "@/components/icons";
 import {
   Banner,
@@ -19,6 +25,7 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
+  DialogFooter,
   Input,
   RadioGroup,
   Select,
@@ -114,13 +121,13 @@ const SECTIONS: { id: SectionId; labelKey: string; icon: ReactNode; keywords: st
   {
     id: "sidebar",
     labelKey: "settings.sections.sidebar",
-    icon: <FolderIcon size={15} />,
+    icon: <SidebarIcon size={15} />,
     keywords: "favorites locations sections order status bar path bar",
   },
   {
     id: "tags",
     labelKey: "settings.sections.tags",
-    icon: <SearchIcon size={15} />,
+    icon: <TagIcon size={15} />,
     keywords: "labels colors comments metadata",
   },
   {
@@ -138,7 +145,7 @@ const SECTIONS: { id: SectionId; labelKey: string; icon: ReactNode; keywords: st
   {
     id: "integrations",
     labelKey: "settings.sections.integrations",
-    icon: <SlidersIcon size={15} />,
+    icon: <ShieldCheckIcon size={15} />,
     keywords: "shell context menu shortcuts taskbar notifications system",
   },
   {
@@ -150,13 +157,13 @@ const SECTIONS: { id: SectionId; labelKey: string; icon: ReactNode; keywords: st
   {
     id: "actions",
     labelKey: "settings.sections.actions",
-    icon: <SlidersIcon size={15} />,
+    icon: <TerminalIcon size={15} />,
     keywords: "custom commands scripts terminal",
   },
   {
     id: "nearby",
     labelKey: "settings.sections.nearby",
-    icon: <InfoIcon size={15} />,
+    icon: <ShareIcon size={15} />,
     keywords: "transfer lan airplane share device pairing",
   },
   {
@@ -180,7 +187,7 @@ const SECTIONS: { id: SectionId; labelKey: string; icon: ReactNode; keywords: st
   {
     id: "plugins",
     labelKey: "settings.sections.plugins",
-    icon: <SlidersIcon size={15} />,
+    icon: <LinkIcon size={15} />,
     keywords: "extensions providers actions",
   },
   {
@@ -192,7 +199,7 @@ const SECTIONS: { id: SectionId; labelKey: string; icon: ReactNode; keywords: st
   {
     id: "advanced",
     labelKey: "settings.sections.advanced",
-    icon: <SlidersIcon size={15} />,
+    icon: <DatabaseIcon size={15} />,
     keywords: "diagnostics logs backup export import reset updates",
   },
   {
@@ -391,12 +398,14 @@ export function SettingsDialog() {
         description={t("settings.description")}
         size="xl"
         className="h-[min(680px,88vh)]"
+        tone="info"
+        icon={<SettingsIcon size={18} />}
         data-testid="settings-dialog"
       >
         <div className="flex min-h-0 flex-1">
           <nav
             aria-label={t("settings.sectionsLabel")}
-            className="flex w-[200px] shrink-0 flex-col gap-0.5 overflow-auto border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2"
+            className="flex w-[208px] shrink-0 flex-col gap-0.5 overflow-auto border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5"
           >
             <div className="mb-1.5 px-0.5">
               <Input
@@ -423,13 +432,13 @@ export function SettingsDialog() {
                   type="button"
                   aria-current={selected ? "page" : undefined}
                   onClick={() => setActive(section.id)}
-                  className={`flex h-[var(--control-height)] w-full cursor-pointer items-center gap-2 rounded-[var(--radius-md)] px-2.5 text-left text-[length:var(--text-md)] transition-colors ${
+                  className={`flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-[var(--radius-md)] px-3 text-left text-[length:var(--text-md)] transition-colors ${
                     selected
-                      ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
+                      ? "bg-[var(--accent-soft)] font-semibold text-[var(--accent)]"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                   }`}
                 >
-                  {section.icon}
+                  <span className="flex shrink-0 items-center justify-center">{section.icon}</span>
                   <span className="truncate-1">{t(section.labelKey)}</span>
                 </button>
               );
@@ -442,7 +451,7 @@ export function SettingsDialog() {
           </nav>
 
           <div className="scroll-area min-w-0 flex-1 px-6 py-5">
-            <h3 className="mb-4 text-[length:var(--text-base)] font-semibold text-[var(--text-primary)]">
+            <h3 className="mb-5 text-[length:var(--text-xl)] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
               {t(sectionTitle)}
             </h3>
 
@@ -1345,7 +1354,7 @@ export function SettingsDialog() {
                           </span>
                           <Button
                             size="sm"
-                            variant="ghost"
+                            variant="subtle"
                             data-testid="settings-index-location-remove"
                             onClick={() => void removeIndexLocation(location.path)}
                           >
@@ -1507,7 +1516,11 @@ export function SettingsDialog() {
                       >
                         {t("settings.search.rebuild")}
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setConfirmRebuild(false)}>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setConfirmRebuild(false)}
+                      >
                         {t("common.cancel")}
                       </Button>
                     </div>
@@ -1527,7 +1540,11 @@ export function SettingsDialog() {
                       >
                         {t("settings.search.clear")}
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setConfirmClearIndex(false)}>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setConfirmClearIndex(false)}
+                      >
                         {t("common.cancel")}
                       </Button>
                     </div>
@@ -1543,7 +1560,7 @@ export function SettingsDialog() {
                       </Button>
                       <Button
                         size="sm"
-                        variant="ghost"
+                        variant="subtle"
                         data-testid="settings-index-clear"
                         onClick={() => setConfirmClearIndex(true)}
                       >
@@ -1570,7 +1587,7 @@ export function SettingsDialog() {
                   <div>
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="subtle"
                       data-testid="settings-clear-recents"
                       onClick={() => void useBrowserStore.getState().clearRecents()}
                     >
@@ -1590,7 +1607,7 @@ export function SettingsDialog() {
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="subtle"
                       data-testid="settings-clear-recent-searches"
                       onClick={() => {
                         void clearRecentSearches().then(() =>
@@ -1738,16 +1755,17 @@ export function SettingsDialog() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3">
+        <DialogFooter>
           {confirmResetAll ? (
             <div className="flex flex-1 items-center gap-2">
-              <AlertTriangleIcon size={15} className="text-[var(--warning)]" />
+              <AlertTriangleIcon size={15} className="shrink-0 text-[var(--warning)]" />
               <span className="text-[length:var(--text-sm)] text-[var(--text-secondary)]">
                 {t("settings.resetAllBody")}
               </span>
               <Button
                 variant="danger"
                 size="sm"
+                className="ml-auto"
                 onClick={() => {
                   setConfirmResetAll(false);
                   void resetSection();
@@ -1755,14 +1773,14 @@ export function SettingsDialog() {
               >
                 {t("settings.resetAllConfirmAction")}
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => setConfirmResetAll(false)}>
+              <Button variant="secondary" size="sm" onClick={() => setConfirmResetAll(false)}>
                 {t("common.cancel")}
               </Button>
             </div>
           ) : (
             <>
               <Button
-                variant="ghost"
+                variant="subtle"
                 size="sm"
                 disabled={!RESET_SECTION_MAP[active] || saving}
                 onClick={() => {
@@ -1772,7 +1790,7 @@ export function SettingsDialog() {
               >
                 {t("settings.footer.resetSection")}
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => setConfirmResetAll(true)}>
+              <Button variant="subtle" size="sm" onClick={() => setConfirmResetAll(true)}>
                 {t("settings.footer.resetAll")}
               </Button>
               <span className="flex-1" />
@@ -1789,7 +1807,7 @@ export function SettingsDialog() {
               </DialogClose>
             </>
           )}
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

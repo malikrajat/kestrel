@@ -56,7 +56,7 @@ import { getActionState } from "@/lib/actions";
 import { parentPath } from "@/lib/dragRules";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import { configuredShortcutLabel } from "@/lib/keymap";
-import { smartFolderLocation } from "@/lib/search/searchTab";
+import { galleryLocation, smartFolderLocation } from "@/lib/search/searchTab";
 import { cloudShareActions, sendViaNearby, shareWithOs } from "@/lib/share";
 import { resolveToolbarItems, type ToolbarItemId } from "@/lib/toolbar";
 import { GROUP_KEYS, SORT_KEYS, VIEW_DEFINITIONS, viewDefinition } from "@/lib/views";
@@ -344,12 +344,27 @@ export function CommandBar() {
       ...current,
       shell: { ...current.shell, previewPaneOpen: !current.shell.previewPaneOpen },
     }));
+  const viewShortcut = (id: string): string | undefined => {
+    if (keyboardPreset === "macos-style") {
+      return { icons: "Ctrl+1", details: "Ctrl+2", columns: "Ctrl+3", gallery: "Ctrl+4" }[id];
+    }
+    return {
+      icons: "Ctrl+Shift+1…4",
+      list: "Ctrl+Shift+5",
+      details: "Ctrl+Shift+6",
+      tiles: "Ctrl+Shift+7",
+      content: "Ctrl+Shift+8",
+      columns: "Ctrl+Shift+9",
+      gallery: "Ctrl+Shift+0",
+    }[id];
+  };
   const viewMenuItems = (
     <>
       <MenuLabel>{t("browser.viewMenu.switchView")}</MenuLabel>
       {VIEW_DEFINITIONS.map((view) => (
         <MenuItem
           key={view.id}
+          shortcut={viewShortcut(view.id)}
           icon={
             activeTab?.viewMode === view.id ? (
               <CheckIcon size={13} strokeWidth={2} />
@@ -364,7 +379,38 @@ export function CommandBar() {
       ))}
       <MenuSeparator />
       <MenuSub>
-        <MenuSubTrigger>{t("browser.group.label")}</MenuSubTrigger>
+        <MenuSubTrigger data-testid="view-sort-submenu">{t("browser.sort.label")}</MenuSubTrigger>
+        <MenuSubContent className="max-h-[320px] min-w-[210px] overflow-y-auto">
+          {SORT_KEYS.map((item) => (
+            <MenuItem
+              key={item.key}
+              data-testid={`view-sort-${item.key}`}
+              icon={
+                activeTab?.sortKey === item.key ? (
+                  <CheckIcon size={13} strokeWidth={2} />
+                ) : (
+                  <span className="inline-block h-3 w-3" />
+                )
+              }
+              onSelect={() => activeTab && setSort(activeTab.id, item.key)}
+            >
+              {t(SORT_LABELS[item.key])}
+            </MenuItem>
+          ))}
+        </MenuSubContent>
+      </MenuSub>
+      <MenuSub>
+        <MenuSubTrigger
+          data-testid="view-group-submenu"
+          disabled={!activeTab || !viewDefinition(activeTab.viewMode).supportsGrouping}
+          title={
+            activeTab && !viewDefinition(activeTab.viewMode).supportsGrouping
+              ? t("browser.group.unsupported")
+              : undefined
+          }
+        >
+          {t("browser.group.label")}
+        </MenuSubTrigger>
         <MenuSubContent>
           {GROUP_KEYS.map((item) => (
             <MenuItem
@@ -598,11 +644,26 @@ export function CommandBar() {
                 {t("browser.go.enclosingFolder")}
               </MenuItem>
               <MenuSeparator />
-              <MenuItem icon={<ClockIcon size={14} />} onSelect={() => goto(recentsLocation())}>
+              <MenuItem
+                icon={<ClockIcon size={14} />}
+                shortcut={configuredShortcutLabel("goRecents", keyboardPreset, keybindings)}
+                onSelect={() => goto(recentsLocation())}
+              >
                 {t("sidebar.recents")}
               </MenuItem>
-              <MenuItem icon={<HomeIcon size={14} />} onSelect={() => goto(homeLocation())}>
+              <MenuItem
+                icon={<HomeIcon size={14} />}
+                shortcut={configuredShortcutLabel("goHome", keyboardPreset, keybindings)}
+                onSelect={() => goto(homeLocation())}
+              >
                 {t("sidebar.home")}
+              </MenuItem>
+              <MenuItem
+                icon={<ImageIcon size={14} />}
+                shortcut={configuredShortcutLabel("goGallery", keyboardPreset, keybindings)}
+                onSelect={() => goto(galleryLocation())}
+              >
+                {t("sidebar.gallery")}
               </MenuItem>
               <MenuItem icon={<FolderIcon size={14} />} onSelect={() => openStandard("desktop")}>
                 {t("sidebar.desktop")}
@@ -784,7 +845,69 @@ export function CommandBar() {
                       {t("newMenu.folder")}
                     </MenuItem>
                     <MenuItem
+                      icon={<LinkIcon size={14} />}
+                      data-testid="new-menu-shortcut"
+                      disabled={!newFolderState.enabled || !activeTabId || !activeTab}
+                      title={
+                        !newFolderState.enabled && newFolderState.reason
+                          ? t(newFolderState.reason)
+                          : undefined
+                      }
+                      onSelect={() => {
+                        if (!activeTabId || !activeTab) return;
+                        useLinksStore
+                          .getState()
+                          .openNewShortcut(activeTab.location.path, activeTab.id);
+                      }}
+                    >
+                      {t("newMenu.shortcut")}
+                    </MenuItem>
+                    <MenuItem
+                      icon={<ImageIcon size={14} />}
+                      data-testid="new-menu-bitmap-image"
+                      disabled={!newFolderState.enabled || !activeTabId}
+                      title={
+                        !newFolderState.enabled && newFolderState.reason
+                          ? t(newFolderState.reason)
+                          : undefined
+                      }
+                      onSelect={() =>
+                        activeTabId &&
+                        void useRenameStore.getState().createNewItem(activeTabId, "bitmapImage")
+                      }
+                    >
+                      {t("newMenu.bitmapImage")}
+                    </MenuItem>
+                    <MenuItem
                       icon={<FileIcon size={14} />}
+                      data-testid="new-menu-word-document"
+                      disabled={!newFolderState.enabled || !activeTabId}
+                      onSelect={() =>
+                        activeTabId &&
+                        void useRenameStore.getState().createNewItem(activeTabId, "wordDocument")
+                      }
+                    >
+                      {t("newMenu.wordDocument")}
+                    </MenuItem>
+                    <MenuItem
+                      icon={<FileIcon size={14} />}
+                      data-testid="new-menu-powerpoint"
+                      disabled={!newFolderState.enabled || !activeTabId}
+                      onSelect={() =>
+                        activeTabId &&
+                        void useRenameStore.getState().createNewItem(activeTabId, "powerPoint")
+                      }
+                    >
+                      {t("newMenu.powerPoint")}
+                    </MenuItem>
+                    <MenuItem
+                      icon={<FileIcon size={14} />}
+                      shortcut={
+                        configuredShortcutLabel("newTextDocument", keyboardPreset, keybindings) ===
+                        "—"
+                          ? undefined
+                          : configuredShortcutLabel("newTextDocument", keyboardPreset, keybindings)
+                      }
                       data-testid="new-menu-text-document"
                       disabled={!newFolderState.enabled || !activeTabId}
                       title={
@@ -798,6 +921,28 @@ export function CommandBar() {
                       }
                     >
                       {t("newMenu.textDocument")}
+                    </MenuItem>
+                    <MenuItem
+                      icon={<FileIcon size={14} />}
+                      data-testid="new-menu-excel-worksheet"
+                      disabled={!newFolderState.enabled || !activeTabId}
+                      onSelect={() =>
+                        activeTabId &&
+                        void useRenameStore.getState().createNewItem(activeTabId, "excelWorksheet")
+                      }
+                    >
+                      {t("newMenu.excelWorksheet")}
+                    </MenuItem>
+                    <MenuItem
+                      icon={<CompressIcon size={14} />}
+                      data-testid="new-menu-zip-folder"
+                      disabled={!newFolderState.enabled || !activeTabId}
+                      onSelect={() =>
+                        activeTabId &&
+                        void useRenameStore.getState().createNewItem(activeTabId, "zipFolder")
+                      }
+                    >
+                      {t("newMenu.zipFolder")}
                     </MenuItem>
                     {templates.length > 0 ? (
                       <>
@@ -835,24 +980,6 @@ export function CommandBar() {
                       }
                     >
                       {t("browser.menuExtra.newFolderWithItems")}
-                    </MenuItem>
-                    <MenuItem
-                      icon={<LinkIcon size={14} />}
-                      data-testid="new-menu-shortcut"
-                      disabled={!newFolderState.enabled || !activeTabId || !activeTab}
-                      title={
-                        !newFolderState.enabled && newFolderState.reason
-                          ? t(newFolderState.reason)
-                          : undefined
-                      }
-                      onSelect={() => {
-                        if (!activeTabId || !activeTab) return;
-                        useLinksStore
-                          .getState()
-                          .openNewShortcut(activeTab.location.path, activeTab.id);
-                      }}
-                    >
-                      {t("newMenu.shortcut")}
                     </MenuItem>
                   </MenuContent>
                 </Menu>
@@ -980,6 +1107,11 @@ export function CommandBar() {
                     <MenuSeparator />
                     <MenuCheckboxItem
                       checked={!shell.sidebarCollapsed}
+                      shortcut={configuredShortcutLabel(
+                        "toggleSidebar",
+                        keyboardPreset,
+                        keybindings,
+                      )}
                       onCheckedChange={(checked) =>
                         void mutate((current) => ({
                           ...current,
@@ -988,6 +1120,38 @@ export function CommandBar() {
                       }
                     >
                       {t("sidebar.showSidebar")}
+                    </MenuCheckboxItem>
+                    <MenuCheckboxItem
+                      checked={shell.previewPaneOpen}
+                      shortcut={configuredShortcutLabel(
+                        "togglePreviewPane",
+                        keyboardPreset,
+                        keybindings,
+                      )}
+                      onCheckedChange={(checked) =>
+                        void mutate((current) => ({
+                          ...current,
+                          shell: { ...current.shell, previewPaneOpen: checked === true },
+                        }))
+                      }
+                    >
+                      {t("browser.viewMenu.previewPane")}
+                    </MenuCheckboxItem>
+                    <MenuCheckboxItem
+                      checked={shell.detailsPaneOpen}
+                      shortcut={configuredShortcutLabel(
+                        "toggleDetailsPane",
+                        keyboardPreset,
+                        keybindings,
+                      )}
+                      onCheckedChange={(checked) =>
+                        void mutate((current) => ({
+                          ...current,
+                          shell: { ...current.shell, detailsPaneOpen: checked === true },
+                        }))
+                      }
+                    >
+                      {t("browser.viewMenu.detailsPane")}
                     </MenuCheckboxItem>
                     <MenuCheckboxItem
                       checked={settings.sidebar.pathBarEnabled}
@@ -1087,16 +1251,29 @@ export function CommandBar() {
                       )}
                     </button>
                   </MenuTrigger>
-                  <MenuContent className="min-w-[220px]">
+                  <MenuContent className="min-w-[240px]" data-testid="sort-menu-content">
                     <MenuLabel>
                       {t("browser.sort.label")}:{" "}
                       {activeTab
-                        ? `${t(SORT_LABELS[activeTab.sortKey])} (${activeTab.sortDir === "asc" ? "A→Z" : "Z→A"})`
+                        ? `${t(SORT_LABELS[activeTab.sortKey])} (${
+                            activeTab.sortKey === "modified" ||
+                            activeTab.sortKey === "created" ||
+                            activeTab.sortKey === "added"
+                              ? activeTab.sortDir === "asc"
+                                ? t("browser.sort.oldestFirst")
+                                : t("browser.sort.newestFirst")
+                              : activeTab.sortDir === "asc"
+                                ? "A→Z"
+                                : "Z→A"
+                          })`
                         : "—"}
                     </MenuLabel>
-                    {SORT_KEYS.map((item) => (
+                    {SORT_KEYS.filter((item) =>
+                      ["name", "modified", "kind"].includes(item.key),
+                    ).map((item) => (
                       <MenuItem
                         key={item.key}
+                        data-testid={`sort-option-${item.key}`}
                         icon={
                           activeTab?.sortKey === item.key ? (
                             <CheckIcon size={13} strokeWidth={2} />
@@ -1109,6 +1286,106 @@ export function CommandBar() {
                         {t(SORT_LABELS[item.key])}
                       </MenuItem>
                     ))}
+                    <MenuSub>
+                      <MenuSubTrigger data-testid="sort-more">
+                        {t("browser.sort.more")}
+                      </MenuSubTrigger>
+                      <MenuSubContent className="min-w-[210px]">
+                        {SORT_KEYS.filter(
+                          (item) => !["name", "modified", "kind"].includes(item.key),
+                        ).map((item) => (
+                          <MenuItem
+                            key={item.key}
+                            data-testid={`sort-option-${item.key}`}
+                            icon={
+                              activeTab?.sortKey === item.key ? (
+                                <CheckIcon size={13} strokeWidth={2} />
+                              ) : (
+                                <span className="inline-block h-3 w-3" />
+                              )
+                            }
+                            onSelect={() => activeTab && setSort(activeTab.id, item.key)}
+                          >
+                            {t(SORT_LABELS[item.key])}
+                          </MenuItem>
+                        ))}
+                      </MenuSubContent>
+                    </MenuSub>
+                    <MenuSeparator />
+                    <MenuItem
+                      data-testid="sort-direction-asc"
+                      icon={
+                        activeTab?.sortDir === "asc" ? (
+                          <CheckIcon size={13} strokeWidth={2} />
+                        ) : (
+                          <span className="inline-block h-3 w-3" />
+                        )
+                      }
+                      shortcut={configuredShortcutLabel(
+                        "sortAscending",
+                        keyboardPreset,
+                        keybindings,
+                      )}
+                      onSelect={() =>
+                        activeTab && updateViewPrefs(activeTab.id, { sortDir: "asc" })
+                      }
+                    >
+                      {t("browser.sort.ascending")}
+                    </MenuItem>
+                    <MenuItem
+                      data-testid="sort-direction-desc"
+                      icon={
+                        activeTab?.sortDir === "desc" ? (
+                          <CheckIcon size={13} strokeWidth={2} />
+                        ) : (
+                          <span className="inline-block h-3 w-3" />
+                        )
+                      }
+                      shortcut={configuredShortcutLabel(
+                        "sortDescending",
+                        keyboardPreset,
+                        keybindings,
+                      )}
+                      onSelect={() =>
+                        activeTab && updateViewPrefs(activeTab.id, { sortDir: "desc" })
+                      }
+                    >
+                      {t("browser.sort.descending")}
+                    </MenuItem>
+                    <MenuSeparator />
+                    <MenuSub>
+                      <MenuSubTrigger
+                        data-testid="sort-group-by"
+                        disabled={
+                          !activeTab || !viewDefinition(activeTab.viewMode).supportsGrouping
+                        }
+                        title={
+                          activeTab && !viewDefinition(activeTab.viewMode).supportsGrouping
+                            ? t("browser.group.unsupported")
+                            : undefined
+                        }
+                      >
+                        {t("browser.group.label")}
+                      </MenuSubTrigger>
+                      <MenuSubContent className="min-w-[200px]">
+                        {GROUP_KEYS.map((item) => (
+                          <MenuItem
+                            key={item.key}
+                            data-testid={`group-option-${item.key}`}
+                            icon={
+                              activeTab?.groupBy === item.key ? (
+                                <CheckIcon size={13} strokeWidth={2} />
+                              ) : (
+                                <span className="inline-block h-3 w-3" />
+                              )
+                            }
+                            onSelect={() => activeTab && setGroupBy(activeTab.id, item.key)}
+                          >
+                            {t(item.labelKey)}
+                          </MenuItem>
+                        ))}
+                      </MenuSubContent>
+                    </MenuSub>
                   </MenuContent>
                 </Menu>
               </div>
@@ -1442,8 +1719,10 @@ export function CommandBar() {
                   if (open) void useActionsStore.getState().loadCatalog();
                 }}
               >
-                <MenuSubTrigger data-testid="command-actions-submenu">
-                  <SlidersIcon size={14} />
+                <MenuSubTrigger
+                  icon={<SlidersIcon size={14} />}
+                  data-testid="command-actions-submenu"
+                >
                   {t("actions.menu")}
                 </MenuSubTrigger>
                 <MenuSubContent className="min-w-[240px]">
@@ -1484,8 +1763,11 @@ export function CommandBar() {
                 </MenuSubContent>
               </MenuSub>
               <MenuSub>
-                <MenuSubTrigger data-testid="command-share" disabled={!selectionIsRealFiles}>
-                  <ShareIcon size={14} />
+                <MenuSubTrigger
+                  icon={<ShareIcon size={14} />}
+                  data-testid="command-share"
+                  disabled={!selectionIsRealFiles}
+                >
                   {t("browser.menuExtra.share")}
                 </MenuSubTrigger>
                 <MenuSubContent className="min-w-[240px]">

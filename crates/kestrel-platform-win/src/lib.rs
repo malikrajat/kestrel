@@ -322,6 +322,8 @@ mod phase11;
 #[cfg(windows)]
 pub mod phase14;
 #[cfg(windows)]
+pub mod phase15;
+#[cfg(windows)]
 mod phase9;
 #[cfg(windows)]
 mod shell_menu;

@@ -267,7 +267,7 @@ export function NetworkConnectDialog() {
 
           <div className="flex items-center justify-end gap-2 pt-1">
             <DialogClose asChild>
-              <Button size="sm" variant="ghost" disabled={busy}>
+              <Button size="sm" variant="secondary" disabled={busy}>
                 {t("common.cancel")}
               </Button>
             </DialogClose>

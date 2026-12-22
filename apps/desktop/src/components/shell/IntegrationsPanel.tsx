@@ -263,7 +263,7 @@ export function IntegrationsPanel() {
           </h4>
           <Button
             size="sm"
-            variant="ghost"
+            variant="subtle"
             data-testid="settings-editors-refresh"
             onClick={() => void refreshEditors()}
           >
@@ -559,7 +559,7 @@ export function IntegrationsPanel() {
             </h4>
             <Button
               size="sm"
-              variant="ghost"
+              variant="subtle"
               data-testid="settings-mounts-refresh"
               onClick={() => void loadStatuses()}
             >
@@ -598,7 +598,7 @@ export function IntegrationsPanel() {
                     </span>
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="subtle"
                       data-testid="settings-mount-unmount"
                       disabled={busy === `mount:${mount.id}`}
                       onClick={() => void unmount(mount, false)}
@@ -607,7 +607,7 @@ export function IntegrationsPanel() {
                     </Button>
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="subtle"
                       data-testid="settings-mount-eject"
                       disabled={busy === `mount:${mount.id}`}
                       onClick={() => void unmount(mount, true)}

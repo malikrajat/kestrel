@@ -776,7 +776,7 @@ export function GetInfoDialog() {
                             </Button>
                             <Button
                               size="sm"
-                              variant="ghost"
+                              variant="secondary"
                               onClick={() => setExtensionPrompt(null)}
                             >
                               {t("rename.keepEditing")}
@@ -875,7 +875,7 @@ export function GetInfoDialog() {
                         {t("getInfo.saveComments")}
                       </Button>
                       <Button
-                        variant="ghost"
+                        variant="subtle"
                         size="sm"
                         data-testid="info-comments-clear"
                         disabled={commentsBusy}
@@ -1015,7 +1015,7 @@ export function GetInfoDialog() {
                             {t("getInfo.openNativeProperties")}
                           </Button>
                           <Button
-                            variant="ghost"
+                            variant="subtle"
                             size="sm"
                             data-testid="native-details"
                             onClick={() => void openNative("Details")}
@@ -1023,7 +1023,7 @@ export function GetInfoDialog() {
                             {t("getInfo.openDetails")}
                           </Button>
                           <Button
-                            variant="ghost"
+                            variant="subtle"
                             size="sm"
                             data-testid="native-advanced-attributes"
                             onClick={() => void openNative("Advanced Attributes")}
@@ -1031,7 +1031,7 @@ export function GetInfoDialog() {
                             {t("getInfo.openAdvancedAttributes")}
                           </Button>
                           <Button
-                            variant="ghost"
+                            variant="subtle"
                             size="sm"
                             data-testid="native-security"
                             onClick={() => void openNative("Security")}
@@ -1215,7 +1215,7 @@ export function GetInfoDialog() {
                           {t("getInfo.applyCustomization")}
                         </Button>
                         <Button
-                          variant="ghost"
+                          variant="subtle"
                           size="sm"
                           data-testid="folder-customize-reset"
                           disabled={customBusy}
@@ -1255,7 +1255,7 @@ export function GetInfoDialog() {
                               {t("getInfo.desktopIniApply")}
                             </Button>
                             <Button
-                              variant="ghost"
+                              variant="subtle"
                               size="sm"
                               data-testid="desktop-ini-remove"
                               disabled={customBusy}
@@ -1305,7 +1305,7 @@ export function GetInfoDialog() {
           </div>
           <div className="flex gap-2">
             <Button
-              variant="ghost"
+              variant="subtle"
               size="sm"
               disabled={loading}
               onClick={() => void loadInfo(currentPaths)}

@@ -585,7 +585,7 @@ export function DrivePropertiesDialog() {
                               </Button>
                               <Button
                                 size="sm"
-                                variant="ghost"
+                                variant="secondary"
                                 onClick={() => setConfirmTool(null)}
                               >
                                 {t("common.cancel")}

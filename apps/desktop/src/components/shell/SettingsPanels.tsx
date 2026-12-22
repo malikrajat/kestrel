@@ -2,7 +2,8 @@
 // Actions manager and Nearby Transfer preferences.
 
 import { useEffect, useState } from "react";
-import { Banner, Button, Input, Select, Switch } from "@/components/ui";
+import { ChevronDownIcon, ChevronUpIcon } from "@/components/icons";
+import { Banner, Button, IconButton, Input, Select, Switch } from "@/components/ui";
 import { DEFAULT_TAG_COLOR, TAG_COLORS } from "@/config/colors";
 import { t } from "@/i18n";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
@@ -96,31 +97,33 @@ export function SettingsSidebarPanel() {
             <li
               key={id}
               data-testid={`sidebar-order-row-${id}`}
-              className="flex items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-[length:var(--text-sm)]"
+              className="flex min-h-10 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-1 pl-3 pr-1.5 text-[length:var(--text-sm)]"
             >
-              <span className="min-w-0 flex-1 truncate-1 text-[var(--text-primary)]">
+              <span className="min-w-0 flex-1 truncate-1 font-medium text-[var(--text-primary)]">
                 {t(SIDEBAR_SECTION_LABELS[id])}
               </span>
-              <Button
+              <IconButton
+                label={t("toolbar.moveUp", { name: t(SIDEBAR_SECTION_LABELS[id]) })}
+                variant="secondary"
                 size="sm"
-                variant="ghost"
+                className="h-7 w-7"
                 data-testid={`sidebar-up-${id}`}
-                aria-label={t("toolbar.moveUp", { name: t(SIDEBAR_SECTION_LABELS[id]) })}
                 disabled={index === 0}
                 onClick={() => moveSection(id, -1)}
               >
-                ↑
-              </Button>
-              <Button
+                <ChevronUpIcon size={15} />
+              </IconButton>
+              <IconButton
+                label={t("toolbar.moveDown", { name: t(SIDEBAR_SECTION_LABELS[id]) })}
+                variant="secondary"
                 size="sm"
-                variant="ghost"
+                className="h-7 w-7"
                 data-testid={`sidebar-down-${id}`}
-                aria-label={t("toolbar.moveDown", { name: t(SIDEBAR_SECTION_LABELS[id]) })}
                 disabled={index === order.length - 1}
                 onClick={() => moveSection(id, 1)}
               >
-                ↓
-              </Button>
+                <ChevronDownIcon size={15} />
+              </IconButton>
             </li>
           ))}
         </ol>
@@ -150,7 +153,7 @@ function TagRow({ tag }: { tag: TagRecord }) {
   return (
     <div
       data-testid={`settings-tag-row-${tag.id}`}
-      className="flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5"
+      className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
     >
       <input
         type="color"
@@ -161,10 +164,9 @@ function TagRow({ tag }: { tag: TagRecord }) {
           setBusy(true);
           void updateTag(tag.id, null, event.target.value).then(() => setBusy(false));
         }}
-        className="h-6 w-7 cursor-pointer rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-transparent p-0.5"
+        className="h-[var(--control-height)] w-8 shrink-0 cursor-pointer rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-transparent p-1"
       />
       <Input
-        inputSize="sm"
         aria-label={`${t("tags.tagName")}: ${tag.name}`}
         data-testid={`settings-tag-name-${tag.id}`}
         value={name}
@@ -179,9 +181,11 @@ function TagRow({ tag }: { tag: TagRecord }) {
         }}
         className="min-w-[140px] flex-1"
       />
-      <span className="text-[length:var(--text-xs)] text-[var(--text-tertiary)]">{tag.count}</span>
+      <span className="min-w-6 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-center text-[length:var(--text-xs)] font-medium text-[var(--text-tertiary)]">
+        {tag.count}
+      </span>
       {confirmDelete ? (
-        <span className="flex items-center gap-1">
+        <span className="flex items-center gap-1.5">
           <Button
             size="sm"
             variant="danger"
@@ -194,14 +198,14 @@ function TagRow({ tag }: { tag: TagRecord }) {
           >
             {t("tags.deleteTag")}
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>
+          <Button size="sm" variant="secondary" onClick={() => setConfirmDelete(false)}>
             {t("common.cancel")}
           </Button>
         </span>
       ) : (
         <Button
           size="sm"
-          variant="ghost"
+          variant="subtle"
           data-testid={`settings-tag-delete-${tag.id}`}
           disabled={busy}
           onClick={() => setConfirmDelete(true)}
@@ -241,9 +245,8 @@ export function SettingsTagsPanel() {
         <h3 className="text-[length:var(--text-sm)] font-semibold text-[var(--text-primary)]">
           {t("tags.newTagPlaceholder")}
         </h3>
-        <div className="flex flex-wrap items-end gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Input
-            inputSize="sm"
             aria-label={t("tags.newTagPlaceholder")}
             data-testid="settings-tag-new-name"
             value={newName}
@@ -258,7 +261,7 @@ export function SettingsTagsPanel() {
             className="min-w-[160px] flex-1"
           />
           <fieldset
-            className="m-0 flex items-center gap-1 border-0 p-0"
+            className="m-0 flex h-[var(--control-height)] items-center gap-1.5 border-0 p-0"
             aria-label={t("tags.tagColor")}
           >
             {TAG_COLORS.map((color) => (
@@ -268,9 +271,9 @@ export function SettingsTagsPanel() {
                 aria-label={`${t("tags.tagColor")} ${color}`}
                 aria-pressed={newColor === color}
                 onClick={() => setNewColor(color)}
-                className={`h-5 w-5 cursor-pointer rounded-full border ${
+                className={`h-5 w-5 cursor-pointer rounded-full border-2 shadow-[var(--shadow-sm)] transition-transform hover:scale-110 ${
                   newColor === color
-                    ? "border-[var(--text-primary)] ring-2 ring-[var(--accent)]"
+                    ? "border-[var(--text-primary)] ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-elevated)]"
                     : "border-[var(--border-strong)]"
                 }`}
                 style={{ backgroundColor: color }}
@@ -416,38 +419,42 @@ function DraftEditor({
         placeholder={t("actions.workingDirectoryPlaceholder")}
         onChange={(event) => setDraft({ ...draft, workingDirectory: event.target.value })}
       />
-      <div className="flex flex-col gap-2">
-        <label className="flex cursor-pointer items-center gap-2 text-[length:var(--text-sm)] text-[var(--text-primary)]">
+      <div className="flex flex-col gap-2.5">
+        <label className="flex cursor-pointer items-center gap-2.5 text-[length:var(--text-sm)] text-[var(--text-primary)]">
           <input
             type="checkbox"
             data-testid="action-open-terminal"
+            className="h-4 w-4 accent-[var(--accent)]"
             checked={draft.openTerminal}
             onChange={(event) => setDraft({ ...draft, openTerminal: event.target.checked })}
           />
           {t("actions.openTerminal")}
         </label>
-        <label className="flex cursor-pointer items-center gap-2 text-[length:var(--text-sm)] text-[var(--text-primary)]">
+        <label className="flex cursor-pointer items-center gap-2.5 text-[length:var(--text-sm)] text-[var(--text-primary)]">
           <input
             type="checkbox"
             data-testid="action-run-hidden"
+            className="h-4 w-4 accent-[var(--accent)]"
             checked={draft.runHidden}
             onChange={(event) => setDraft({ ...draft, runHidden: event.target.checked })}
           />
           {t("actions.runHidden")}
         </label>
-        <label className="flex cursor-pointer items-center gap-2 text-[length:var(--text-sm)] text-[var(--text-primary)]">
+        <label className="flex cursor-pointer items-center gap-2.5 text-[length:var(--text-sm)] text-[var(--text-primary)]">
           <input
             type="checkbox"
             data-testid="action-confirm-run"
+            className="h-4 w-4 accent-[var(--accent)]"
             checked={draft.confirmBeforeRun}
             onChange={(event) => setDraft({ ...draft, confirmBeforeRun: event.target.checked })}
           />
           {t("actions.confirmBeforeRun")}
         </label>
-        <label className="flex cursor-pointer items-center gap-2 text-[length:var(--text-sm)] text-[var(--text-primary)]">
+        <label className="flex cursor-pointer items-center gap-2.5 text-[length:var(--text-sm)] text-[var(--text-primary)]">
           <input
             type="checkbox"
             data-testid="action-shell-mode"
+            className="h-4 w-4 accent-[var(--accent)]"
             checked={draft.shellMode}
             onChange={(event) => setDraft({ ...draft, shellMode: event.target.checked })}
           />
@@ -465,7 +472,7 @@ function DraftEditor({
         </p>
       ) : null}
       <div className="flex justify-end gap-2">
-        <Button size="sm" variant="ghost" data-testid="action-cancel" onClick={onCancel}>
+        <Button size="sm" variant="secondary" data-testid="action-cancel" onClick={onCancel}>
           {t("common.cancel")}
         </Button>
         <Button size="sm" variant="primary" data-testid="action-save" onClick={onSave}>
@@ -620,12 +627,12 @@ export function SettingsActionsPanel() {
             {t("actions.userHeading")}
           </h3>
           <div className="flex flex-wrap gap-1.5">
-            <Button size="sm" variant="secondary" data-testid="action-new" onClick={startNew}>
+            <Button size="sm" variant="primary" data-testid="action-new" onClick={startNew}>
               {t("actions.new")}
             </Button>
             <Button
               size="sm"
-              variant="ghost"
+              variant="subtle"
               data-testid="action-export"
               onClick={() => void exportActions()}
             >
@@ -633,7 +640,7 @@ export function SettingsActionsPanel() {
             </Button>
             <Button
               size="sm"
-              variant="ghost"
+              variant="subtle"
               data-testid="action-import"
               onClick={() => void importActions()}
             >
@@ -668,14 +675,14 @@ export function SettingsActionsPanel() {
                 ) : null}
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="subtle"
                   data-testid={`action-edit-${action.id}`}
                   onClick={() => startEdit(action)}
                 >
                   {t("actions.edit")}
                 </Button>
                 {confirmDeleteId === action.id ? (
-                  <span className="flex items-center gap-1">
+                  <span className="flex items-center gap-1.5">
                     <Button
                       size="sm"
                       variant="danger"
@@ -684,14 +691,14 @@ export function SettingsActionsPanel() {
                     >
                       {t("actions.delete")}
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setConfirmDeleteId(null)}>
+                    <Button size="sm" variant="secondary" onClick={() => setConfirmDeleteId(null)}>
                       {t("common.cancel")}
                     </Button>
                   </span>
                 ) : (
                   <Button
                     size="sm"
-                    variant="ghost"
+                    variant="subtle"
                     data-testid={`action-delete-${action.id}`}
                     onClick={() => setConfirmDeleteId(action.id)}
                   >
@@ -730,17 +737,19 @@ export function SettingsActionsPanel() {
             <li
               key={builtin.id}
               data-testid={`action-builtin-${builtin.id}`}
-              className="flex flex-col gap-0.5 rounded-[var(--radius-sm)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[length:var(--text-xs)]"
+              className="flex flex-col gap-1 rounded-[var(--radius-md)] bg-[var(--bg-subtle)] px-3 py-2 text-[length:var(--text-xs)]"
             >
               <span className="flex flex-wrap items-center gap-2">
-                <span className="font-medium text-[var(--text-primary)]">{builtin.name}</span>
+                <span className="text-[length:var(--text-sm)] font-semibold text-[var(--text-primary)]">
+                  {builtin.name}
+                </span>
                 {!builtin.available ? (
-                  <span className="text-[var(--text-tertiary)]">
+                  <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 font-medium text-[var(--text-tertiary)]">
                     {builtin.unavailableReason ?? t("actions.builtinUnavailable")}
                   </span>
                 ) : null}
               </span>
-              <span className="text-[var(--text-secondary)]">{builtin.description}</span>
+              <span className="leading-5 text-[var(--text-secondary)]">{builtin.description}</span>
             </li>
           ))}
         </ul>
@@ -871,7 +880,7 @@ export function SettingsNearbyPanel() {
                 </span>
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="subtle"
                   data-testid={`settings-nearby-forget-${deviceId}`}
                   onClick={() => void forgetAllowedDevice(deviceId)}
                 >

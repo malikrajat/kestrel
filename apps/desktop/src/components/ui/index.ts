@@ -19,7 +19,9 @@ export {
   DialogClose,
   DialogContent,
   type DialogContentProps,
+  DialogFooter,
   type DialogSize,
+  type DialogTone,
   DialogTrigger,
 } from "./Dialog";
 export {

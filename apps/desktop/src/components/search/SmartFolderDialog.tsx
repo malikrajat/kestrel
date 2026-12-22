@@ -333,7 +333,7 @@ export function SmartFolderDialog() {
                       <Button
                         key={location.path}
                         size="sm"
-                        variant="ghost"
+                        variant="subtle"
                         onClick={() =>
                           setScopesText((current) =>
                             current.split(/\r?\n/).includes(location.path)
@@ -440,13 +440,13 @@ export function SmartFolderDialog() {
                 >
                   {t("search.smart.delete")}
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>
+                <Button variant="secondary" size="sm" onClick={() => setConfirmDelete(false)}>
                   {t("common.cancel")}
                 </Button>
               </div>
             ) : (
               <Button
-                variant="ghost"
+                variant="subtle"
                 size="sm"
                 data-testid="smart-delete"
                 disabled={busy}
@@ -457,7 +457,7 @@ export function SmartFolderDialog() {
             )
           ) : null}
           <span className="flex-1" />
-          <Button variant="ghost" size="sm" onClick={close}>
+          <Button variant="secondary" size="sm" onClick={close}>
             {t("common.cancel")}
           </Button>
           <Button

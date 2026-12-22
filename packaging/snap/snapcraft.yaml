@@ -25,7 +25,7 @@ description: |
   with undo/redo, search, archives and Nearby Transfer. No telemetry, no
   accounts and no cloud uploads.
 
-version: "1.6.0"
+version: "1.7.0"
 base: core24
 grade: stable
 confinement: strict

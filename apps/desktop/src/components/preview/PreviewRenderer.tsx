@@ -51,6 +51,8 @@ export interface PreviewRendererProps {
   onReveal?: () => void;
   imageZoom?: number;
   className?: string;
+  /** Additional metadata rows (kind, created, location, tags, …) for fallback cards. */
+  extraRows?: { label: string; value: string }[];
 }
 
 function TruncatedNotice({ doc }: { doc: PreviewDocument }) {
@@ -177,11 +179,13 @@ function FallbackCard({
   onOpen,
   onOpenWith,
   onReveal,
+  extraRows = [],
 }: {
   doc: PreviewDocument;
   onOpen?: () => void;
   onOpenWith?: () => void;
   onReveal?: () => void;
+  extraRows?: { label: string; value: string }[];
 }) {
   const titleKey =
     doc.status === "tooLarge"
@@ -226,6 +230,13 @@ function FallbackCard({
         value: formatFullDate(doc.modifiedMs),
       });
     }
+  }
+  const seenLabels = new Set(metadataRows.map((row) => row.label.toLowerCase()));
+  for (const row of extraRows) {
+    const key = row.label.toLowerCase();
+    if (!row.value || seenLabels.has(key)) continue;
+    seenLabels.add(key);
+    metadataRows.push(row);
   }
   const showImageIcon = doc.kind === "image" || doc.kind === "svg";
   const showFolderIcon = doc.kind === "folder";
@@ -1206,12 +1217,19 @@ export function PreviewRenderer({
   onReveal,
   imageZoom,
   className = "",
+  extraRows = [],
 }: PreviewRendererProps) {
   const content = doc.content;
   if (doc.status !== "ready" || !content) {
     return (
       <div className={`min-h-0 ${className}`}>
-        <FallbackCard doc={doc} onOpen={onOpen} onOpenWith={onOpenWith} onReveal={onReveal} />
+        <FallbackCard
+          doc={doc}
+          onOpen={onOpen}
+          onOpenWith={onOpenWith}
+          onReveal={onReveal}
+          extraRows={extraRows}
+        />
       </div>
     );
   }
@@ -1295,7 +1313,13 @@ export function PreviewRenderer({
       body = <ShortcutPreview doc={doc} content={content} />;
       break;
     default:
-      body = <FallbackCard doc={{ ...doc, status: "unsupported" }} onOpen={onOpen} />;
+      body = (
+        <FallbackCard
+          doc={{ ...doc, status: "unsupported" }}
+          onOpen={onOpen}
+          extraRows={extraRows}
+        />
+      );
   }
 
   return (

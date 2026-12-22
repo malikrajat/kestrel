@@ -6,11 +6,15 @@ import type { KeyboardPreset } from "@/lib/ipc/types";
 
 export type KeymapAction =
   | "open"
+  | "openInNewTab"
   | "rename"
   | "quickLook"
   | "back"
   | "forward"
   | "up"
+  | "goHome"
+  | "goRecents"
+  | "goGallery"
   | "editPath"
   | "copyPath"
   | "pasteMove"
@@ -22,14 +26,18 @@ export type KeymapAction =
   | "makeAlias"
   | "showOriginal"
   | "selectAll"
+  | "selectNone"
   | "invertSelection"
   | "newFolder"
+  | "newTextDocument"
   | "undo"
   | "redo"
   | "delete"
   | "permanentDelete"
   | "properties"
   | "toggleHidden"
+  | "sortAscending"
+  | "sortDescending"
   | "contextMenu"
   | "commandPalette"
   | "splitPane"
@@ -39,9 +47,17 @@ export type KeymapAction =
   | "powerTools"
   | "pinTab"
   | "copyToOtherPane"
-  | "moveToOtherPane";
+  | "moveToOtherPane"
+  | "toggleSidebar"
+  | "togglePreviewPane"
+  | "toggleDetailsPane"
+  | "newTab"
+  | "newWindow"
+  | "closeTab"
+  | "reopenTab"
+  | "openSettings";
 
-/** Phase 14 extra actions (dual pane, palette, tools) with default combos. */
+/** Phase 14 extra actions (dual pane, palette, tools) and shell shortcuts. */
 export const EXTRA_ACTION_DEFAULTS: Partial<Record<KeymapAction, string[]>> = {
   commandPalette: ["Ctrl+Shift+P", "Ctrl+K"],
   splitPane: ["Ctrl+Shift+D"],
@@ -52,15 +68,35 @@ export const EXTRA_ACTION_DEFAULTS: Partial<Record<KeymapAction, string[]>> = {
   pinTab: [],
   copyToOtherPane: ["F5"],
   moveToOtherPane: ["F6"],
+  openInNewTab: ["Ctrl+Enter"],
+  selectNone: ["Ctrl+Shift+A"],
+  sortAscending: ["Alt+Shift+ArrowUp"],
+  sortDescending: ["Alt+Shift+ArrowDown"],
+  goHome: ["Alt+Home"],
+  goRecents: ["Alt+R"],
+  goGallery: ["Alt+G"],
+  toggleSidebar: ["Ctrl+B"],
+  togglePreviewPane: ["Alt+P"],
+  toggleDetailsPane: ["Alt+Shift+P"],
+  newTab: ["Ctrl+T"],
+  newWindow: ["Ctrl+N"],
+  closeTab: ["Ctrl+W"],
+  reopenTab: ["Ctrl+Shift+T"],
+  openSettings: ["Ctrl+,"],
+  newTextDocument: [],
 };
 
 export const KEYMAP_ACTION_LABELS: Record<KeymapAction, string> = {
   open: "phase14.keybindings.actions.open",
+  openInNewTab: "phase14.keybindings.actions.openInNewTab",
   rename: "phase14.keybindings.actions.rename",
   quickLook: "phase14.keybindings.actions.quickLook",
   back: "phase14.keybindings.actions.back",
   forward: "phase14.keybindings.actions.forward",
   up: "phase14.keybindings.actions.up",
+  goHome: "phase14.keybindings.actions.goHome",
+  goRecents: "phase14.keybindings.actions.goRecents",
+  goGallery: "phase14.keybindings.actions.goGallery",
   editPath: "phase14.keybindings.actions.editPath",
   copyPath: "phase14.keybindings.actions.copyPath",
   pasteMove: "phase14.keybindings.actions.pasteMove",
@@ -72,14 +108,18 @@ export const KEYMAP_ACTION_LABELS: Record<KeymapAction, string> = {
   makeAlias: "phase14.keybindings.actions.makeAlias",
   showOriginal: "phase14.keybindings.actions.showOriginal",
   selectAll: "phase14.keybindings.actions.selectAll",
+  selectNone: "phase14.keybindings.actions.selectNone",
   invertSelection: "phase14.keybindings.actions.invertSelection",
   newFolder: "phase14.keybindings.actions.newFolder",
+  newTextDocument: "phase14.keybindings.actions.newTextDocument",
   undo: "phase14.keybindings.actions.undo",
   redo: "phase14.keybindings.actions.redo",
   delete: "phase14.keybindings.actions.delete",
   permanentDelete: "phase14.keybindings.actions.permanentDelete",
   properties: "phase14.keybindings.actions.properties",
   toggleHidden: "phase14.keybindings.actions.toggleHidden",
+  sortAscending: "phase14.keybindings.actions.sortAscending",
+  sortDescending: "phase14.keybindings.actions.sortDescending",
   contextMenu: "phase14.keybindings.actions.contextMenu",
   commandPalette: "phase14.keybindings.actions.commandPalette",
   splitPane: "phase14.keybindings.actions.splitPane",
@@ -90,6 +130,14 @@ export const KEYMAP_ACTION_LABELS: Record<KeymapAction, string> = {
   pinTab: "phase14.keybindings.actions.pinTab",
   copyToOtherPane: "phase14.keybindings.actions.copyToOtherPane",
   moveToOtherPane: "phase14.keybindings.actions.moveToOtherPane",
+  toggleSidebar: "phase14.keybindings.actions.toggleSidebar",
+  togglePreviewPane: "phase14.keybindings.actions.togglePreviewPane",
+  toggleDetailsPane: "phase14.keybindings.actions.toggleDetailsPane",
+  newTab: "phase14.keybindings.actions.newTab",
+  newWindow: "phase14.keybindings.actions.newWindow",
+  closeTab: "phase14.keybindings.actions.closeTab",
+  reopenTab: "phase14.keybindings.actions.reopenTab",
+  openSettings: "phase14.keybindings.actions.openSettings",
 };
 
 export const KEYBINDABLE_ACTIONS: KeymapAction[] = [
@@ -103,11 +151,15 @@ export const KEYBINDABLE_ACTIONS: KeymapAction[] = [
   "copyToOtherPane",
   "moveToOtherPane",
   "open",
+  "openInNewTab",
   "rename",
   "quickLook",
   "back",
   "forward",
   "up",
+  "goHome",
+  "goRecents",
+  "goGallery",
   "editPath",
   "copy",
   "cut",
@@ -119,15 +171,27 @@ export const KEYBINDABLE_ACTIONS: KeymapAction[] = [
   "makeAlias",
   "showOriginal",
   "selectAll",
+  "selectNone",
   "invertSelection",
   "newFolder",
+  "newTextDocument",
   "undo",
   "redo",
   "delete",
   "permanentDelete",
   "properties",
   "toggleHidden",
+  "sortAscending",
+  "sortDescending",
   "contextMenu",
+  "toggleSidebar",
+  "togglePreviewPane",
+  "toggleDetailsPane",
+  "newTab",
+  "newWindow",
+  "closeTab",
+  "reopenTab",
+  "openSettings",
 ];
 
 const KEYMAP_ACTION_SET = new Set<string>(KEYBINDABLE_ACTIONS);
@@ -378,6 +442,8 @@ export function shortcutLabel(action: KeymapAction, preset: KeyboardPreset): str
       return "F6";
     case "open":
       return mac ? "Ctrl+Down" : "Enter";
+    case "openInNewTab":
+      return "Ctrl+Enter";
     case "rename":
       return mac ? "Enter" : "F2";
     case "quickLook":
@@ -388,6 +454,12 @@ export function shortcutLabel(action: KeymapAction, preset: KeyboardPreset): str
       return mac ? "Ctrl+]" : "Alt+Right";
     case "up":
       return mac ? "Ctrl+Up" : "Alt+Up";
+    case "goHome":
+      return "Alt+Home";
+    case "goRecents":
+      return "Alt+R";
+    case "goGallery":
+      return "Alt+G";
     case "editPath":
       return mac ? "Ctrl+Shift+G" : "Ctrl+L";
     case "copyPath":
@@ -410,10 +482,14 @@ export function shortcutLabel(action: KeymapAction, preset: KeyboardPreset): str
       return mac ? "Ctrl+R" : "—";
     case "selectAll":
       return "Ctrl+A";
+    case "selectNone":
+      return "Ctrl+Shift+A";
     case "invertSelection":
       return "Ctrl+Shift+I";
     case "newFolder":
       return "Ctrl+Shift+N";
+    case "newTextDocument":
+      return "—";
     case "undo":
       return "Ctrl+Z";
     case "redo":
@@ -426,8 +502,28 @@ export function shortcutLabel(action: KeymapAction, preset: KeyboardPreset): str
       return mac ? "Ctrl+I" : "Alt+Enter";
     case "toggleHidden":
       return "Ctrl+Shift+.";
+    case "sortAscending":
+      return "Alt+Shift+Up";
+    case "sortDescending":
+      return "Alt+Shift+Down";
     case "contextMenu":
       return "Shift+F10";
+    case "toggleSidebar":
+      return "Ctrl+B";
+    case "togglePreviewPane":
+      return "Alt+P";
+    case "toggleDetailsPane":
+      return "Alt+Shift+P";
+    case "newTab":
+      return "Ctrl+T";
+    case "newWindow":
+      return "Ctrl+N";
+    case "closeTab":
+      return "Ctrl+W";
+    case "reopenTab":
+      return "Ctrl+Shift+T";
+    case "openSettings":
+      return "Ctrl+,";
     default:
       return mod;
   }

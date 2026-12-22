@@ -50,9 +50,15 @@ export const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(function MenuI
       className={cn(ITEM_BASE, danger && "text-[var(--danger)]", className)}
       {...props}
     >
-      {icon ? <span className="flex h-4 w-4 items-center justify-center">{icon}</span> : null}
-      <span className="flex-1 truncate">{children}</span>
-      {shortcut ? <span className="kbd ml-3">{shortcut}</span> : null}
+      {icon ? (
+        <span className="flex h-4 w-4 shrink-0 items-center justify-center">{icon}</span>
+      ) : null}
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+      {shortcut ? (
+        <span aria-hidden="true" className="kbd ml-3 shrink-0">
+          {shortcut}
+        </span>
+      ) : null}
     </DropdownMenu.Item>
   );
 });
@@ -66,8 +72,12 @@ export const MenuCheckboxItem = forwardRef<
       <DropdownMenu.ItemIndicator className="absolute left-2 flex items-center text-[var(--accent)]">
         <CheckIcon size={13} strokeWidth={2.2} />
       </DropdownMenu.ItemIndicator>
-      <span className="flex-1 truncate">{children}</span>
-      {shortcut ? <span className="kbd ml-3">{shortcut}</span> : null}
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+      {shortcut ? (
+        <span aria-hidden="true" className="kbd ml-3 shrink-0">
+          {shortcut}
+        </span>
+      ) : null}
     </DropdownMenu.CheckboxItem>
   );
 });
@@ -105,12 +115,15 @@ export const MenuSub = DropdownMenu.Sub;
 
 export const MenuSubTrigger = forwardRef<
   HTMLDivElement,
-  ComponentPropsWithoutRef<typeof DropdownMenu.SubTrigger>
->(function MenuSubTrigger({ className, children, ...props }, ref) {
+  ComponentPropsWithoutRef<typeof DropdownMenu.SubTrigger> & { icon?: ReactNode }
+>(function MenuSubTrigger({ className, icon, children, ...props }, ref) {
   return (
     <DropdownMenu.SubTrigger ref={ref} className={cn(ITEM_BASE, className)} {...props}>
-      <span className="flex-1 truncate">{children}</span>
-      <ChevronRightIcon size={13} className="text-[var(--text-tertiary)]" />
+      {icon ? (
+        <span className="flex h-4 w-4 shrink-0 items-center justify-center">{icon}</span>
+      ) : null}
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+      <ChevronRightIcon size={13} className="shrink-0 text-[var(--text-tertiary)]" />
     </DropdownMenu.SubTrigger>
   );
 });

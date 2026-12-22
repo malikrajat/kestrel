@@ -21,6 +21,7 @@ mod phase10_store;
 mod phase11;
 mod phase12;
 mod phase14;
+mod phase15;
 mod platform_bridge;
 mod search_service;
 #[cfg(test)]
@@ -354,6 +355,9 @@ pub fn run() {
             phase14::launch_wsl_distro,
             phase14::list_external_index_connectors,
             phase14::search_external_index,
+            phase15::list_volume_devices,
+            phase15::scan_volume_devices_elevated,
+            phase15::scan_volume_image,
         ])
         .setup(|app| {
             tracing::info!("Kestrel shell ready");
@@ -418,6 +422,12 @@ pub(crate) fn platform_open_url(url: &str) -> Result<(), kestrel_core::KestrelEr
 /// (`kestrel --shell-helper <request.json> <response.json>`).
 pub fn run_shell_helper(request_path: &str, response_path: &str) -> i32 {
     platform_bridge::run_shell_helper(request_path, response_path)
+}
+
+/// Entry point for the read-only elevated volume scan helper process
+/// (`kestrel --volume-scan-helper <out.json>`).
+pub fn run_volume_scan_helper(out_path: &str) -> i32 {
+    phase15::run_volume_scan_helper(out_path)
 }
 
 /// Entry point for the tiny background hotkey helper process

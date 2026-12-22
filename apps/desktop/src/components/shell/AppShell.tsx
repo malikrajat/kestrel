@@ -38,10 +38,17 @@ import { api, isTauriRuntime, toErrorEnvelope } from "@/lib/ipc/client";
 import { subscribeIpcEvent } from "@/lib/ipc/events";
 import type { UpdateDownloadProgress } from "@/lib/ipc/types";
 import { comboMatchesEvent, resolveConfiguredAction } from "@/lib/keymap";
+import { galleryLocation } from "@/lib/search/searchTab";
 import { applyTheme, resolveTheme, watchSystemTheme } from "@/lib/theme";
 import { toggleFullscreen } from "@/lib/window";
 import { useActionsStore } from "@/stores/actions";
-import { useBrowserStore } from "@/stores/browser";
+import {
+  homeLocation,
+  localLocation,
+  recentsLocation,
+  resolveTabEntry,
+  useBrowserStore,
+} from "@/stores/browser";
 import { copySelection, cutSelection, useClipboardStore } from "@/stores/clipboard";
 import {
   cancelDrag,
@@ -408,7 +415,7 @@ export function AppShell() {
         else ui.openCommandPalette();
         return;
       }
-      if (event.key === "F6") {
+      if (event.key === "F6" && !(useBrowserStore.getState().splitEnabled && !event.shiftKey)) {
         event.preventDefault();
         cycleFocus(event.shiftKey);
         return;
@@ -547,6 +554,110 @@ export function AppShell() {
           else ui.openCommandPalette();
           return;
         }
+        if (keyAction === "newTab") {
+          event.preventDefault();
+          browser.createTab();
+          return;
+        }
+        if (keyAction === "newWindow") {
+          event.preventDefault();
+          void (async () => {
+            try {
+              await browser.saveSessionNow();
+              await api.createKestrelWindow(null);
+            } catch (error) {
+              useToastStore.getState().pushError(toErrorEnvelope(error));
+            }
+          })();
+          return;
+        }
+        if (keyAction === "closeTab") {
+          event.preventDefault();
+          browser.closeTab(activeTab.id);
+          return;
+        }
+        if (keyAction === "reopenTab") {
+          event.preventDefault();
+          browser.reopenClosedTab();
+          return;
+        }
+        if (keyAction === "toggleSidebar") {
+          event.preventDefault();
+          void mutate((current) => ({
+            ...current,
+            shell: { ...current.shell, sidebarCollapsed: !current.shell.sidebarCollapsed },
+          }));
+          return;
+        }
+        if (keyAction === "togglePreviewPane") {
+          event.preventDefault();
+          void mutate((current) => ({
+            ...current,
+            shell: { ...current.shell, previewPaneOpen: !current.shell.previewPaneOpen },
+          }));
+          return;
+        }
+        if (keyAction === "toggleDetailsPane") {
+          event.preventDefault();
+          void mutate((current) => ({
+            ...current,
+            shell: { ...current.shell, detailsPaneOpen: !current.shell.detailsPaneOpen },
+          }));
+          return;
+        }
+        if (keyAction === "openSettings") {
+          event.preventDefault();
+          openSettings();
+          return;
+        }
+        if (keyAction === "goHome") {
+          event.preventDefault();
+          void browser.navigate(activeTab.id, homeLocation(), { recordRecent: false });
+          return;
+        }
+        if (keyAction === "goRecents") {
+          event.preventDefault();
+          void browser.navigate(activeTab.id, recentsLocation(), { recordRecent: false });
+          return;
+        }
+        if (keyAction === "goGallery") {
+          event.preventDefault();
+          void browser.navigate(activeTab.id, galleryLocation(), { recordRecent: false });
+          return;
+        }
+        if (keyAction === "openInNewTab") {
+          event.preventDefault();
+          const targetId = activeTab.activeId ?? activeTab.selection[0] ?? null;
+          const entry = resolveTabEntry(activeTab.id, targetId);
+          if (entry?.kind === "folder" && entry.location.provider === "local") {
+            browser.createTab(localLocation(entry.id), { activate: true });
+          } else if (entry) {
+            void browser.openEntry(activeTab.id, entry);
+          }
+          return;
+        }
+        if (keyAction === "selectNone") {
+          event.preventDefault();
+          browser.clearSelection(activeTab.id);
+          return;
+        }
+        if (keyAction === "sortAscending") {
+          event.preventDefault();
+          browser.updateViewPrefs(activeTab.id, { sortDir: "asc" });
+          return;
+        }
+        if (keyAction === "sortDescending") {
+          event.preventDefault();
+          browser.updateViewPrefs(activeTab.id, { sortDir: "desc" });
+          return;
+        }
+        if (keyAction === "newTextDocument") {
+          event.preventDefault();
+          if (activeTab.location.provider === "local" && !useRenameStore.getState().session) {
+            void useRenameStore.getState().createNewItem(activeTab.id, "textDocument");
+          }
+          return;
+        }
         if (keyAction === "splitPane") {
           event.preventDefault();
           browser.toggleSplitPane();
@@ -586,14 +697,12 @@ export function AppShell() {
           browser.togglePinTab(activeTab.id);
           return;
         }
-        if (keyAction === "copyToOtherPane") {
-          if (!browser.splitEnabled) return;
+        if (keyAction === "copyToOtherPane" && browser.splitEnabled) {
           event.preventDefault();
           void browser.copyMoveToOtherPane(activeTab.id, false);
           return;
         }
-        if (keyAction === "moveToOtherPane") {
-          if (!browser.splitEnabled) return;
+        if (keyAction === "moveToOtherPane" && browser.splitEnabled) {
           event.preventDefault();
           void browser.copyMoveToOtherPane(activeTab.id, true);
           return;

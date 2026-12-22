@@ -348,7 +348,7 @@ export function AboutPanel() {
           {appInfo.issuesUrl ? (
             <Button
               size="sm"
-              variant="ghost"
+              variant="subtle"
               onClick={() => void openLink(appInfo.issuesUrl ?? "")}
             >
               {t("settings.about.reportBug")}

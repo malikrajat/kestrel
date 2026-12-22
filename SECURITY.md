@@ -1,7 +1,7 @@
 # Security policy
 
 - Report vulnerabilities privately to the repository owner (Rajat) rather than opening a public issue.
-- Supported versions: v1.6.x and the latest build on `main`.
+- Supported versions: v1.7.x and the latest build on `main`.
 - Scope highlights: Tauri capability/CSP bypass, path traversal or command-argument injection (terminal, custom actions, archive extraction, Open With, editor/VS Code shims), unsafe preview sanitization, updater URL/digest/record bypass, credential leakage in logs, plugin output/id handling.
 - **Strict audit (2026-12-20):** see [`docs/security/security-audit-2026-12-20.md`](docs/security/security-audit-2026-12-20.md) for the pre-deployment/company review, remediated findings, dependency scan evidence, deployment checklist and residual risks. `pnpm verify:security` runs 26 static checks; `cargo audit` (2026-12-20) reports 0 vulnerabilities (3 allowed unmaintained transitive GTK/zbus warnings); `pnpm audit --prod` reports 0 advisories.
 

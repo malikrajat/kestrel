@@ -566,4 +566,51 @@ describe("Phase 6 create, rename, duplicate, properties and tags", () => {
     mockSetNodeFolderCustomization(`${documents}/Projects`, "#007aff", "Direct");
     expect(useToastStore.getState().toasts).toHaveLength(0);
   });
+
+  it("offers built-in New menu templates for common file types", async () => {
+    const user = userEvent.setup();
+    await openDocuments();
+    const documents = `${mockFsHome()}/Documents`;
+
+    await openNewMenu();
+    expect(screen.getByTestId("new-menu-shortcut")).toBeInTheDocument();
+    for (const id of [
+      "new-menu-bitmap-image",
+      "new-menu-word-document",
+      "new-menu-powerpoint",
+      "new-menu-excel-worksheet",
+      "new-menu-zip-folder",
+    ]) {
+      expect(screen.getByTestId(id)).toBeInTheDocument();
+    }
+
+    await user.click(screen.getByTestId("new-menu-bitmap-image"));
+    const bitmapInput = await screen.findByTestId("inline-rename-input");
+    expect(bitmapInput).toHaveValue("New Bitmap Image.bmp");
+    fireEvent.keyDown(bitmapInput, { key: "Enter" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("inline-rename-input")).not.toBeInTheDocument(),
+    );
+    expect(mockPathExists(`${documents}/New Bitmap Image.bmp`)).toBe(true);
+
+    await openNewMenu();
+    await user.click(screen.getByTestId("new-menu-word-document"));
+    const wordInput = await screen.findByTestId("inline-rename-input");
+    expect(wordInput).toHaveValue("New Word Document.docx");
+    fireEvent.keyDown(wordInput, { key: "Enter" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("inline-rename-input")).not.toBeInTheDocument(),
+    );
+    expect(mockPathExists(`${documents}/New Word Document.docx`)).toBe(true);
+
+    await openNewMenu();
+    await user.click(screen.getByTestId("new-menu-zip-folder"));
+    const zipInput = await screen.findByTestId("inline-rename-input");
+    expect(zipInput).toHaveValue("New Compressed Folder.zip");
+    fireEvent.keyDown(zipInput, { key: "Enter" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("inline-rename-input")).not.toBeInTheDocument(),
+    );
+    expect(mockPathExists(`${documents}/New Compressed Folder.zip`)).toBe(true);
+  });
 });

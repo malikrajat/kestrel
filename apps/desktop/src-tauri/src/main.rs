@@ -16,6 +16,13 @@ fn main() {
         let response = args.get(position + 2).map(String::as_str).unwrap_or("");
         std::process::exit(kestrel_desktop_lib::run_shell_helper(request, response));
     }
+    // Phase 15.1 read-only elevated volume scan helper: enumerates physical
+    // disks/partitions as Administrator/root and writes a JSON result, without
+    // starting the UI or Tauri runtime.
+    if let Some(position) = args.iter().position(|arg| arg == "--volume-scan-helper") {
+        let out_path = args.get(position + 1).map(String::as_str).unwrap_or("");
+        std::process::exit(kestrel_desktop_lib::run_volume_scan_helper(out_path));
+    }
     // Background shortcut helper: owns Win+Shift+E and launches the normal UI
     // without creating a window. It stays alive after the app window closes.
     if args.iter().any(|arg| arg == "--hotkey-daemon") {

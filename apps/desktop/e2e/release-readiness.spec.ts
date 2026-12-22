@@ -68,7 +68,7 @@ test.describe("Release readiness (mock IPC)", () => {
 
     const hero = dialog.getByTestId("about-hero");
     await expect(hero).toContainText("Kestrel");
-    await expect(hero).toContainText("v1.6.0");
+    await expect(hero).toContainText("v1.7.0");
     await expect(hero).toContainText("Built by Rajat Malik");
     await expect(hero).toContainText("MIT");
     await expect(hero).toContainText("Windows power. Finder flow. Kestrel speed.");

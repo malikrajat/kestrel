@@ -30,9 +30,11 @@ export const ContextMenuSubTrigger = forwardRef<
       )}
       {...props}
     >
-      {icon ? <span className="flex h-4 w-4 items-center justify-center">{icon}</span> : null}
-      <span className="flex-1 truncate">{children}</span>
-      <ChevronRightIcon size={12} className="text-[var(--text-tertiary)]" />
+      {icon ? (
+        <span className="flex h-4 w-4 shrink-0 items-center justify-center">{icon}</span>
+      ) : null}
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+      <ChevronRightIcon size={12} className="shrink-0 text-[var(--text-tertiary)]" />
     </ContextMenuPrimitive.SubTrigger>
   );
 });
@@ -90,9 +92,11 @@ export const ContextMenuItem = forwardRef<HTMLDivElement, ContextMenuItemProps>(
         className={cn(ITEM_BASE, danger && "text-[var(--danger)]", className)}
         {...props}
       >
-        {icon ? <span className="flex h-4 w-4 items-center justify-center">{icon}</span> : null}
-        <span className="flex-1 truncate">{children}</span>
-        {shortcut ? <span className="kbd ml-3">{shortcut}</span> : null}
+        {icon ? (
+          <span className="flex h-4 w-4 shrink-0 items-center justify-center">{icon}</span>
+        ) : null}
+        <span className="min-w-0 flex-1 truncate">{children}</span>
+        {shortcut ? <span className="kbd ml-3 shrink-0">{shortcut}</span> : null}
       </ContextMenuPrimitive.Item>
     );
   },

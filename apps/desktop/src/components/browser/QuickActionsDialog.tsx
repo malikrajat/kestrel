@@ -165,7 +165,7 @@ export function QuickActionsDialog() {
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3">
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
             data-testid="quick-actions-cancel"
             onClick={closeDialog}

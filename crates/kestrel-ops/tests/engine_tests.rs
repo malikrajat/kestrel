@@ -1534,3 +1534,59 @@ fn new_folder_with_items_is_a_single_undoable_operation() {
         .unwrap_err();
     assert_eq!(empty.code, ErrorCode::InvalidInput);
 }
+
+#[test]
+fn creates_builtin_new_menu_templates() {
+    let temp = tempfile::tempdir().unwrap();
+    let _guard = isolate_trash(temp.path());
+    let engine = OperationEngine::new(EngineConfig::default());
+    let root = temp.path();
+
+    let cases: [(&str, &str, &[u8], &[&str]); 5] = [
+        ("bitmapImage", "New Bitmap Image.bmp", b"BM", &[]),
+        (
+            "wordDocument",
+            "New Word Document.docx",
+            b"PK",
+            &["[Content_Types].xml", "word/document.xml"],
+        ),
+        (
+            "excelWorksheet",
+            "New Excel Worksheet.xlsx",
+            b"PK",
+            &["xl/workbook.xml", "xl/worksheets/sheet1.xml"],
+        ),
+        (
+            "powerPoint",
+            "New PowerPoint Presentation.pptx",
+            b"PK",
+            &["ppt/presentation.xml", "ppt/slides/slide1.xml"],
+        ),
+        ("zipFolder", "New Compressed Folder.zip", b"PK", &[]),
+    ];
+    for (template, name, magic, expected_entries) in cases {
+        let job = engine
+            .start_operation(phase6_req(
+                OperationKind::Create,
+                vec![],
+                Some(root),
+                Some(name),
+                Some(template),
+            ))
+            .unwrap();
+        let done = wait_terminal(&engine, &job.id);
+        assert_eq!(done.status, JobStatus::Completed, "{template}: {done:?}");
+        let target = root.join(name);
+        let bytes = fs::read(&target).unwrap();
+        assert!(bytes.starts_with(magic), "{template} magic mismatch");
+        if !expected_entries.is_empty() {
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+            for entry in expected_entries {
+                assert!(
+                    archive.by_name(entry).is_ok(),
+                    "{template} missing archive entry {entry}"
+                );
+            }
+        }
+    }
+}

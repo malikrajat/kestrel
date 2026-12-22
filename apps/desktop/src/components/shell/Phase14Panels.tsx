@@ -182,7 +182,7 @@ export function SettingsExtrasPanel() {
                 </Button>
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="subtle"
                   data-testid={`workspace-delete-${workspace.id}`}
                   onClick={() =>
                     void mutate((current) => ({
@@ -256,7 +256,7 @@ export function SettingsExtrasPanel() {
                 </Button>
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="subtle"
                   onClick={() =>
                     void mutate((current) => ({
                       ...current,
@@ -318,7 +318,7 @@ export function SettingsExtrasPanel() {
                 </span>
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="subtle"
                   data-testid={`settings-bookmark-remove-${bookmark.id}`}
                   onClick={() =>
                     void mutate((current) => ({
@@ -437,13 +437,13 @@ export function SettingsKeybindingsPanel() {
             <div
               key={action}
               data-testid={`keybinding-row-${action}`}
-              className="flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] px-3 py-1.5"
+              className="flex items-center gap-2.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2"
             >
               <div className="min-w-0 flex-1">
-                <div className="truncate-1 text-[length:var(--text-sm)] text-[var(--text-primary)]">
+                <div className="truncate-1 text-[length:var(--text-md)] font-medium text-[var(--text-primary)]">
                   {t(KEYMAP_ACTION_LABELS[action])}
                 </div>
-                <div className="text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
+                <div className="mt-0.5 text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
                   {t("phase14.keybindings.default", { combo: defaultLabel })}
                 </div>
               </div>
@@ -454,7 +454,7 @@ export function SettingsKeybindingsPanel() {
                 })}
                 value={override ?? (defaultLabel === "—" ? "" : defaultLabel)}
                 onChange={(event) => setCombo(action, event.target.value)}
-                className="h-[var(--control-height-sm)] w-[150px] rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-[var(--font-mono)] text-[length:var(--text-xs)] text-[var(--text-primary)] focus-visible:border-[var(--accent)] focus-visible:outline-none"
+                className="h-[var(--button-height-sm)] w-[150px] shrink-0 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 font-[var(--font-mono)] text-[length:var(--text-xs)] text-[var(--text-primary)] transition-colors focus-visible:border-[var(--accent)] focus-visible:outline-none"
               />
               <Button
                 size="sm"
@@ -468,7 +468,7 @@ export function SettingsKeybindingsPanel() {
               </Button>
               <Button
                 size="sm"
-                variant="ghost"
+                variant="subtle"
                 data-testid={`keybinding-reset-${action}`}
                 disabled={!override}
                 onClick={() => setCombo(action, "")}
@@ -682,7 +682,7 @@ export function SettingsPluginsPanel() {
               />
               <Button
                 size="sm"
-                variant="ghost"
+                variant="subtle"
                 data-testid={`plugin-remove-${plugin.manifest.id}`}
                 onClick={() => void remove(plugin.manifest.id)}
               >
@@ -915,7 +915,7 @@ export function SettingsProvidersPanel() {
                   <Button
                     key={path}
                     size="sm"
-                    variant="ghost"
+                    variant="subtle"
                     onClick={() => openPath(path)}
                     title={path}
                   >

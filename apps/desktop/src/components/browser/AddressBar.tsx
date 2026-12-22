@@ -105,11 +105,18 @@ function SiblingMenu({
           items.map((item) => {
             const isCurrent = samePath(item.path, currentPath, platform);
             return (
-              <MenuItem key={item.path} onSelect={() => onNavigate(item.path)}>
-                <span className="flex h-4 w-4 items-center justify-center text-[var(--accent)]">
-                  {isCurrent ? <CheckIcon size={13} strokeWidth={2} /> : null}
-                </span>
-                <span className="flex-1 truncate">{item.name}</span>
+              <MenuItem
+                key={item.path}
+                icon={
+                  isCurrent ? (
+                    <CheckIcon size={13} strokeWidth={2} className="text-[var(--accent)]" />
+                  ) : (
+                    <span className="block h-4 w-4" />
+                  )
+                }
+                onSelect={() => onNavigate(item.path)}
+              >
+                {item.name}
               </MenuItem>
             );
           })
@@ -613,9 +620,12 @@ export function AddressBar() {
             <MenuContent align="start" className="max-w-[320px]">
               <MenuLabel>{t("browser.pathSegments")}</MenuLabel>
               {middle.map((segment) => (
-                <MenuItem key={segment.key} onSelect={() => go(segment.path)}>
-                  <FolderIcon size={13} />
-                  <span className="truncate">{segment.label}</span>
+                <MenuItem
+                  key={segment.key}
+                  icon={<FolderIcon size={14} />}
+                  onSelect={() => go(segment.path)}
+                >
+                  {segment.label}
                 </MenuItem>
               ))}
             </MenuContent>

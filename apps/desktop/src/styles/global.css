@@ -118,8 +118,8 @@
     background: var(--bg-elevated);
     color: var(--text-primary);
     border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-xl);
-    box-shadow: var(--shadow-lg);
+    border-radius: var(--radius-2xl);
+    box-shadow: var(--shadow-dialog);
   }
 
   /* Flat native title bar (no web-style gradient). */
@@ -298,6 +298,17 @@ body[data-drag-active="true"] {
   }
 }
 
+@keyframes kestrel-dialog-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
 @keyframes kestrel-toast-in {
   from {
     opacity: 0;
@@ -341,6 +352,10 @@ body[data-drag-active="true"] {
 
 .animate-pop-in {
   animation: kestrel-pop-in var(--transition-fast) both;
+}
+
+.animate-dialog-in {
+  animation: kestrel-dialog-in var(--transition-normal) cubic-bezier(0.2, 0, 0, 1) both;
 }
 
 .animate-toast-in {

@@ -44,15 +44,25 @@ import {
   ContextMenuLabel,
   ContextMenuSeparator,
   ContextMenuTrigger,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuLabel,
+  MenuSeparator,
+  MenuSub,
+  MenuSubContent,
+  MenuSubTrigger,
+  MenuTrigger,
 } from "@/components/ui";
 import { formatBytes, t } from "@/i18n";
 import { type EntryGroup, groupEntries } from "@/lib/grouping";
 import type { ColumnConfig, Entry } from "@/lib/ipc/types";
-import { isImeComposing, resolveKeymapAction } from "@/lib/keymap";
+import { configuredShortcutLabel, isImeComposing, resolveKeymapAction } from "@/lib/keymap";
 import { browserEntryVisible, displayNameFor, formatColumnValue } from "@/lib/viewFormat";
 import {
   COLUMN_DEFINITIONS,
   columnDefinition,
+  GROUP_KEYS,
   normalizeColumns,
   type SortKey,
   sortKeyForColumn,
@@ -307,8 +317,14 @@ export function DetailsView({
   const selectByTypingMove = useBrowserStore((state) => state.moveActiveTo);
   const openEntry = useBrowserStore((state) => state.openEntry);
   const updateViewPrefs = useBrowserStore((state) => state.updateViewPrefs);
+  const setGroupBy = useBrowserStore((state) => state.setGroupBy);
+  const selectAllEntries = useBrowserStore((state) => state.selectAll);
+  const clearSelection = useBrowserStore((state) => state.clearSelection);
+  const invertSelection = useBrowserStore((state) => state.invertSelection);
 
   const settings = useSettingsStore((state) => state.settings);
+  const keyboardPreset = settings?.general.keyboardPreset ?? "windows";
+  const keybindings = settings?.extras.keybindings;
   const showHidden = settings?.views.showHidden ?? false;
   const showProtectedOsFiles = settings?.views.showProtectedOsFiles ?? false;
   const showExtensions = settings?.views.showExtensions ?? true;
@@ -769,6 +785,7 @@ export function DetailsView({
                           <button
                             type="button"
                             draggable={false}
+                            title={t("browser.details.sortByColumn", { name: label })}
                             onClick={() => setSort(tab.id, sortKey)}
                             className={`inline-flex h-6 cursor-pointer items-center rounded-[var(--radius-xs)] px-1 text-[length:var(--text-xs)] font-semibold uppercase tracking-wide transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] ${
                               tab.sortKey === sortKey ? "text-[var(--text-primary)]" : ""
@@ -780,6 +797,143 @@ export function DetailsView({
                         ) : (
                           <span className="truncate-1 px-1 uppercase tracking-wide">{label}</span>
                         )}
+                        <Menu>
+                          <MenuTrigger asChild>
+                            <button
+                              type="button"
+                              draggable={false}
+                              data-testid={`column-menu-${column.id}`}
+                              aria-label={t("browser.details.headerMenu")}
+                              title={t("browser.details.columnOptions", { name: label })}
+                              onPointerDown={(event) => event.stopPropagation()}
+                              onClick={(event) => event.stopPropagation()}
+                              className="ml-auto flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-xs)] text-[var(--text-tertiary)] opacity-70 transition-opacity hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] hover:opacity-100"
+                            >
+                              <ChevronDownIcon size={11} />
+                            </button>
+                          </MenuTrigger>
+                          <MenuContent
+                            className="min-w-[230px]"
+                            data-testid={`column-menu-content-${column.id}`}
+                          >
+                            <MenuLabel>{label}</MenuLabel>
+                            {sortKey ? (
+                              <>
+                                <MenuItem
+                                  data-testid={`column-sort-asc-${column.id}`}
+                                  icon={
+                                    tab.sortKey === sortKey && tab.sortDir === "asc" ? (
+                                      <CheckIcon size={13} strokeWidth={2} />
+                                    ) : (
+                                      <span className="inline-block h-3 w-3" />
+                                    )
+                                  }
+                                  shortcut={configuredShortcutLabel(
+                                    "sortAscending",
+                                    keyboardPreset,
+                                    keybindings,
+                                  )}
+                                  onSelect={() =>
+                                    updateViewPrefs(tab.id, { sortKey, sortDir: "asc" })
+                                  }
+                                >
+                                  {t("browser.details.sortAscending")}
+                                </MenuItem>
+                                <MenuItem
+                                  data-testid={`column-sort-desc-${column.id}`}
+                                  icon={
+                                    tab.sortKey === sortKey && tab.sortDir === "desc" ? (
+                                      <CheckIcon size={13} strokeWidth={2} />
+                                    ) : (
+                                      <span className="inline-block h-3 w-3" />
+                                    )
+                                  }
+                                  shortcut={configuredShortcutLabel(
+                                    "sortDescending",
+                                    keyboardPreset,
+                                    keybindings,
+                                  )}
+                                  onSelect={() =>
+                                    updateViewPrefs(tab.id, { sortKey, sortDir: "desc" })
+                                  }
+                                >
+                                  {t("browser.details.sortDescending")}
+                                </MenuItem>
+                                <MenuSeparator />
+                              </>
+                            ) : null}
+                            <MenuSub>
+                              <MenuSubTrigger data-testid={`column-group-${column.id}`}>
+                                {t("browser.group.label")}
+                              </MenuSubTrigger>
+                              <MenuSubContent className="min-w-[200px]">
+                                {GROUP_KEYS.map((item) => (
+                                  <MenuItem
+                                    key={item.key}
+                                    data-testid={`column-group-${column.id}-${item.key}`}
+                                    icon={
+                                      tab.groupBy === item.key ? (
+                                        <CheckIcon size={13} strokeWidth={2} />
+                                      ) : (
+                                        <span className="inline-block h-3 w-3" />
+                                      )
+                                    }
+                                    onSelect={() => setGroupBy(tab.id, item.key)}
+                                  >
+                                    {t(item.labelKey)}
+                                  </MenuItem>
+                                ))}
+                              </MenuSubContent>
+                            </MenuSub>
+                            <MenuSeparator />
+                            <MenuItem
+                              data-testid={`column-select-all-${column.id}`}
+                              icon={<CheckIcon size={13} strokeWidth={2} />}
+                              shortcut={configuredShortcutLabel(
+                                "selectAll",
+                                keyboardPreset,
+                                keybindings,
+                              )}
+                              onSelect={() => selectAllEntries(tab.id)}
+                            >
+                              {t("browser.menu.selectAll")}
+                            </MenuItem>
+                            <MenuItem
+                              data-testid={`column-select-none-${column.id}`}
+                              shortcut={configuredShortcutLabel(
+                                "selectNone",
+                                keyboardPreset,
+                                keybindings,
+                              )}
+                              onSelect={() => clearSelection(tab.id)}
+                            >
+                              {t("browser.menu.selectNone")}
+                            </MenuItem>
+                            <MenuItem
+                              data-testid={`column-invert-selection-${column.id}`}
+                              shortcut={configuredShortcutLabel(
+                                "invertSelection",
+                                keyboardPreset,
+                                keybindings,
+                              )}
+                              onSelect={() => invertSelection(tab.id)}
+                            >
+                              {t("browser.menu.invertSelection")}
+                            </MenuItem>
+                            <MenuSeparator />
+                            <MenuItem onSelect={() => autoFitColumn(column.id)}>
+                              {t("browser.details.fitColumns")}
+                            </MenuItem>
+                            <MenuItem onSelect={() => resetColumnWidths()}>
+                              {t("browser.details.resetColumnWidths")}
+                            </MenuItem>
+                            {column.id !== "name" ? (
+                              <MenuItem onSelect={() => toggleColumn(column.id)}>
+                                {t("browser.details.hideColumn")}
+                              </MenuItem>
+                            ) : null}
+                          </MenuContent>
+                        </Menu>
                         <div
                           role="separator"
                           aria-orientation="vertical"
@@ -809,6 +963,26 @@ export function DetailsView({
               </div>
             </ContextMenuTrigger>
             <ContextMenuContent data-testid="column-context-menu" className="min-w-[220px]">
+              <ContextMenuItem
+                icon={<CheckIcon size={14} />}
+                shortcut={configuredShortcutLabel("selectAll", keyboardPreset, keybindings)}
+                onSelect={() => selectAllEntries(tab.id)}
+              >
+                {t("browser.menu.selectAll")}
+              </ContextMenuItem>
+              <ContextMenuItem
+                shortcut={configuredShortcutLabel("selectNone", keyboardPreset, keybindings)}
+                onSelect={() => clearSelection(tab.id)}
+              >
+                {t("browser.menu.selectNone")}
+              </ContextMenuItem>
+              <ContextMenuItem
+                shortcut={configuredShortcutLabel("invertSelection", keyboardPreset, keybindings)}
+                onSelect={() => invertSelection(tab.id)}
+              >
+                {t("browser.menu.invertSelection")}
+              </ContextMenuItem>
+              <ContextMenuSeparator />
               <ContextMenuItem icon={<SlidersIcon size={14} />} onSelect={() => fitAllColumns()}>
                 {t("browser.details.fitColumns")}
               </ContextMenuItem>

@@ -161,7 +161,7 @@ function JobActions({ job, compact = false }: { job: OperationJob; compact?: boo
       ) : null}
       {terminal && !compact ? (
         <Button
-          variant="ghost"
+          variant="subtle"
           size={size}
           data-testid="job-remove"
           onClick={() => void removeJob(job.id)}
@@ -353,6 +353,8 @@ export function JobCenterDialog() {
         title={t("operations.jobCenter.title")}
         description={t("operations.jobCenter.description")}
         className="h-[min(640px,88vh)]"
+        tone="info"
+        icon={<ClockIcon size={18} />}
         data-testid="job-center"
       >
         <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-5 py-2">
@@ -474,7 +476,7 @@ export function JobStatusButton() {
             <span className="text-[length:var(--text-sm)] font-semibold text-[var(--text-primary)]">
               {t("operations.jobCenter.title")}
             </span>
-            <Button variant="ghost" size="sm" onClick={openJobCenter}>
+            <Button variant="subtle" size="sm" onClick={openJobCenter}>
               {t("operations.jobCenter.open")}
             </Button>
           </div>

@@ -71,7 +71,7 @@ export const useTagsStore = create<TagsState>((set, get) => ({
     try {
       const updated = await api.updateTag(id, name ?? null, color ?? null);
       await get().loadTags();
-      await useBrowserStore.getState().refreshAllTabs();
+      await useBrowserStore.getState().refreshTagAnnotations();
       return updated;
     } catch (error) {
       set({ error: toErrorEnvelope(error) });
@@ -83,7 +83,7 @@ export const useTagsStore = create<TagsState>((set, get) => ({
     try {
       await api.deleteTag(id);
       await get().loadTags();
-      await useBrowserStore.getState().refreshAllTabs();
+      await useBrowserStore.getState().refreshTagAnnotations();
       return true;
     } catch (error) {
       set({ error: toErrorEnvelope(error) });
@@ -97,7 +97,7 @@ export const useTagsStore = create<TagsState>((set, get) => ({
       const result = await api.setTags(paths, addTagIds, removeTagIds);
       set({ canUndo: result.canUndo, error: null });
       await get().loadTags();
-      await useBrowserStore.getState().refreshAllTabs();
+      await useBrowserStore.getState().refreshTagAnnotations();
       return true;
     } catch (error) {
       set({ error: toErrorEnvelope(error) });
@@ -110,7 +110,7 @@ export const useTagsStore = create<TagsState>((set, get) => ({
       const undone = await api.undoTagChange();
       if (undone) {
         await get().loadTags();
-        await useBrowserStore.getState().refreshAllTabs();
+        await useBrowserStore.getState().refreshTagAnnotations();
       }
       set({ canUndo: false });
       return undone;
@@ -135,7 +135,7 @@ export const useTagsStore = create<TagsState>((set, get) => ({
     try {
       const result = await api.importTags(path ?? null);
       await get().loadTags();
-      await useBrowserStore.getState().refreshAllTabs();
+      await useBrowserStore.getState().refreshTagAnnotations();
       set({ error: null });
       return result;
     } catch (error) {

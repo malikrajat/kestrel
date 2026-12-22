@@ -69,7 +69,10 @@ export function StatusBar() {
     } else if (
       activeTab.location.provider === "local" ||
       activeTab.location.provider === "tag" ||
-      activeTab.location.provider === "archive"
+      activeTab.location.provider === "archive" ||
+      activeTab.location.provider === "search" ||
+      activeTab.location.provider === "smart-folder" ||
+      activeTab.location.provider === "gallery"
     ) {
       const visible = visibleEntriesForTab(activeTab, showHidden, showProtected, platform);
       const selectedEntries = visible.filter((entry) => activeTab.selection.includes(entry.id));
@@ -83,14 +86,18 @@ export function StatusBar() {
             bytes += entry.size ?? 0;
           }
         }
+        const selectedLabel = t("browser.status.selectedOf", {
+          selected: selectedEntries.length,
+          total: visible.length,
+        });
         const sizePart = bytes > 0 ? ` (${formatBytes(bytes)})` : "";
-        summary = `${base} · ${t("browser.status.selected", { count: selectedEntries.length })}${sizePart}`;
+        summary = `${base} · ${selectedLabel}${sizePart}`;
         if (selectedEntries.length === 1 && selectedEntries[0]?.kind === "folder") {
           const folder = selectedEntries[0];
           selectedFolderId = activeTab.folderSizes[folder.id] === undefined ? folder.id : null;
           const computed = activeTab.folderSizes[folder.id];
           if (computed !== undefined) {
-            summary = `${base} · ${formatBytes(computed)}`;
+            summary = `${base} · ${selectedLabel} (${formatBytes(computed)})`;
           }
         }
       } else {
@@ -112,7 +119,10 @@ export function StatusBar() {
       const base = t("trash.statusSummary", { count: formatNumber(activeTab.entries.length) });
       summary =
         selectedCount > 0
-          ? `${base} · ${t("browser.status.selected", { count: selectedCount })}`
+          ? `${base} · ${t("browser.status.selectedOf", {
+              selected: selectedCount,
+              total: activeTab.entries.length,
+            })}`
           : base;
     } else {
       summary = t("browser.status.recents");

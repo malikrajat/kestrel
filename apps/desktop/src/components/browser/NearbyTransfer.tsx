@@ -106,7 +106,7 @@ export function NearbyJobsList({ emptyLabel }: { emptyLabel?: string }) {
                 ) : null}
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="secondary"
                   data-testid={`nearby-job-cancel-${job.id}`}
                   onClick={() => void cancelJob(job.id)}
                 >
@@ -314,7 +314,7 @@ export function NearbyTransferDialog() {
                 <Button
                   type="button"
                   size="sm"
-                  variant="ghost"
+                  variant="secondary"
                   data-testid="nearby-cancel-pairing"
                   onClick={() => void cancelSender()}
                 >
@@ -405,7 +405,7 @@ export function NearbyTransferDialog() {
                       </Button>
                       <Button
                         size="sm"
-                        variant="ghost"
+                        variant="secondary"
                         data-testid={`nearby-offer-decline-${offer.pairingId}`}
                         onClick={() => void respondOffer(offer, false)}
                       >
@@ -553,7 +553,7 @@ export function NearbyTransferDialog() {
                     </span>
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="subtle"
                       data-testid={`nearby-forget-${deviceId}`}
                       onClick={() => void forgetAllowedDevice(deviceId)}
                     >

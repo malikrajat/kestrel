@@ -486,6 +486,95 @@ export interface PlatformCapabilities {
 }
 
 // ---------------------------------------------------------------------------
+// Phase 15.1 — universal volume discovery (read-only)
+// ---------------------------------------------------------------------------
+
+export type FsKind =
+  | "fat12"
+  | "fat16"
+  | "fat32"
+  | "exfat"
+  | "ntfs"
+  | "apfs"
+  | "hfs"
+  | "hfsplus"
+  | "ext2"
+  | "ext3"
+  | "ext4"
+  | "btrfs"
+  | "xfs"
+  | "refs"
+  | "iso9660"
+  | "udf"
+  | "bitlocker"
+  | "luks"
+  | "swap"
+  | "lvm2"
+  | "unknown";
+
+export type PartitionScheme = "gpt" | "mbr" | "apm" | "whole";
+
+export interface FsDetection {
+  kind: FsKind;
+  label?: string | null;
+  uuid?: string | null;
+  version?: string | null;
+  dirty?: boolean | null;
+  note?: string | null;
+}
+
+export interface ScannedVolume {
+  index: number;
+  scheme: PartitionScheme;
+  name: string;
+  typeLabel: string;
+  offset: number;
+  size: number;
+  bootable: boolean;
+  fs: FsDetection;
+  readSupported: boolean;
+  writeSupported: boolean;
+  accessNote: string;
+  mountPoint?: string | null;
+  mounted: boolean;
+  osReadOnly: boolean;
+}
+
+export interface VolumeDevice {
+  id: string;
+  name: string;
+  kind: string;
+  transport: string;
+  size: number;
+  scheme: PartitionScheme;
+  tableName: string;
+  volumes: ScannedVolume[];
+  warnings: string[];
+  rawAccess: boolean;
+  elevated: boolean;
+}
+
+export interface VolumeDeviceList {
+  devices: VolumeDevice[];
+  warnings: string[];
+  elevated: boolean;
+  canScanElevated: boolean;
+  elevatedHint: string;
+  hostPlatform: string;
+}
+
+export interface VolumeImageScan {
+  path: string;
+  fileName: string;
+  size: number;
+  scheme: PartitionScheme;
+  tableName: string;
+  sectorSize: number;
+  volumes: ScannedVolume[];
+  warnings: string[];
+}
+
+// ---------------------------------------------------------------------------
 // Phase 10 — drives, This PC, network, cloud and devices
 // ---------------------------------------------------------------------------
 
@@ -2361,6 +2450,10 @@ export interface CommandMap {
     args: { connector: string; query: string; limit?: number | null };
     result: ExternalIndexResult;
   };
+  // ---- Phase 15.1 — universal volume discovery (read-only) ----------------
+  list_volume_devices: { args: undefined; result: VolumeDeviceList };
+  scan_volume_devices_elevated: { args: undefined; result: VolumeDeviceList };
+  scan_volume_image: { args: { path: string }; result: VolumeImageScan };
   // ---- Phase 9 — Windows shell and Linux desktop integration --------------
   get_platform_capabilities: { args: undefined; result: PlatformCapabilities };
   get_system_appearance: { args: undefined; result: SystemAppearance };

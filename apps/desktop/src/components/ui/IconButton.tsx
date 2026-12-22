@@ -28,7 +28,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       aria-pressed={active || undefined}
       title={tooltip ?? label}
       className={cn(
-        "shrink-0 px-0",
+        "shrink-0 px-0 font-medium",
         dimension,
         active && "bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent-soft)]",
         className,

@@ -88,8 +88,11 @@ export function DeveloperMenus({
             if (open) refresh();
           }}
         >
-          <MenuSubTrigger data-testid={terminalTriggerTestId} disabled={!canOpenTerminal}>
-            <TerminalIcon size={14} className="mr-2 inline-block align-[-2px]" />
+          <MenuSubTrigger
+            icon={<TerminalIcon size={14} />}
+            data-testid={terminalTriggerTestId}
+            disabled={!canOpenTerminal}
+          >
             {t("developer.openInTerminal")}
           </MenuSubTrigger>
           <MenuSubContent className="min-w-[230px]">
@@ -127,8 +130,11 @@ export function DeveloperMenus({
             if (open) refresh();
           }}
         >
-          <MenuSubTrigger data-testid={editorTriggerTestId} disabled={!canOpenEditor}>
-            <CodeIcon size={14} className="mr-2 inline-block align-[-2px]" />
+          <MenuSubTrigger
+            icon={<CodeIcon size={14} />}
+            data-testid={editorTriggerTestId}
+            disabled={!canOpenEditor}
+          >
             {t("developer.openInEditor")}
           </MenuSubTrigger>
           <MenuSubContent className="min-w-[230px]">

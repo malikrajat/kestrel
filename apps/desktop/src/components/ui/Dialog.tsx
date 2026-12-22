@@ -55,12 +55,21 @@ export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
 
 export type DialogSize = "sm" | "md" | "lg" | "xl";
+export type DialogTone = "neutral" | "info" | "success" | "warning" | "danger";
 
 const SIZES: Record<DialogSize, string> = {
-  sm: "w-[min(92vw,420px)]",
-  md: "w-[min(92vw,560px)]",
+  sm: "w-[min(92vw,440px)]",
+  md: "w-[min(92vw,600px)]",
   lg: "w-[min(94vw,760px)]",
   xl: "w-[min(96vw,960px)]",
+};
+
+const TONE_BADGES: Record<DialogTone, string> = {
+  neutral: "bg-[var(--bg-subtle)] text-[var(--text-secondary)]",
+  info: "bg-[var(--accent-soft)] text-[var(--accent)]",
+  success: "bg-[var(--success-soft)] text-[var(--success)]",
+  warning: "bg-[var(--warning-soft)] text-[var(--warning)]",
+  danger: "bg-[var(--danger-soft)] text-[var(--danger)]",
 };
 
 export interface DialogContentProps
@@ -69,6 +78,10 @@ export interface DialogContentProps
   description?: ReactNode;
   size?: DialogSize;
   showClose?: boolean;
+  /** Optional leading icon badge that gives the dialog an instant visual cue. */
+  icon?: ReactNode;
+  /** Color tone for the leading icon badge (decorative only). */
+  tone?: DialogTone;
   children?: ReactNode;
 }
 
@@ -79,6 +92,8 @@ export const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(func
     description,
     size = "md",
     showClose = true,
+    icon,
+    tone = "neutral",
     children,
     onOpenAutoFocus,
     onCloseAutoFocus,
@@ -89,6 +104,15 @@ export const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(func
   // Restore the captured opener explicitly on close/unmount so keyboard focus
   // is never lost to <body> after Escape/Close.
   const openerRef = useContext(DialogOpenerContext);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const assignRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      contentRef.current = node;
+      if (typeof ref === "function") ref(node);
+      else if (ref) ref.current = node;
+    },
+    [ref],
+  );
   const restoreOpener = useCallback(() => {
     const opener = openerRef?.current;
     if (openerRef) openerRef.current = null;
@@ -109,17 +133,27 @@ export const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(func
   );
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="animate-fade-in fixed inset-0 z-[var(--z-overlay)] bg-[var(--bg-scrim)]" />
+      <DialogPrimitive.Overlay className="animate-fade-in fixed inset-0 z-[var(--z-overlay)] bg-[var(--bg-scrim)] backdrop-blur-[2px]" />
       <DialogPrimitive.Content
-        ref={ref}
+        ref={assignRef}
+        tabIndex={-1}
         className={cn(
-          "surface-dialog fixed left-1/2 top-1/2 z-[var(--z-modal)] flex max-h-[88vh] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden focus:outline-none",
+          "surface-dialog animate-dialog-in fixed left-1/2 top-1/2 z-[var(--z-modal)] flex max-h-[88vh] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden focus:outline-none",
           SIZES[size],
           className,
         )}
         {...props}
         onOpenAutoFocus={(event) => {
           onOpenAutoFocus?.(event);
+          if (event.defaultPrevented) return;
+          // Focus the dialog surface itself (instead of the close button) so
+          // screen readers announce the title/description and no control is
+          // shown with a keyboard focus ring on pointer-open.
+          const target = contentRef.current;
+          if (target) {
+            event.preventDefault();
+            target.focus({ preventScroll: true });
+          }
         }}
         onCloseAutoFocus={(event) => {
           onCloseAutoFocus?.(event);
@@ -128,21 +162,38 @@ export const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(func
           restoreOpener();
         }}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-[var(--border-subtle)] px-5 py-4">
-          <div className="min-w-0">
-            <DialogPrimitive.Title className="truncate text-[length:var(--text-lg)] font-semibold text-[var(--text-primary)]">
-              {title}
-            </DialogPrimitive.Title>
-            {description ? (
-              <DialogPrimitive.Description className="mt-0.5 text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-                {description}
-              </DialogPrimitive.Description>
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-5 pb-4 pt-5">
+          <div className="flex min-w-0 items-start gap-3">
+            {icon ? (
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-lg)]",
+                  TONE_BADGES[tone],
+                )}
+              >
+                {icon}
+              </span>
             ) : null}
+            <div className="min-w-0">
+              <DialogPrimitive.Title className="break-words text-[length:var(--text-lg)] font-semibold leading-6 tracking-[-0.01em] text-[var(--text-primary)]">
+                {title}
+              </DialogPrimitive.Title>
+              {description ? (
+                <DialogPrimitive.Description className="mt-1 break-words text-[length:var(--text-md)] leading-5 text-[var(--text-secondary)]">
+                  {description}
+                </DialogPrimitive.Description>
+              ) : null}
+            </div>
           </div>
           {showClose ? (
             <DialogPrimitive.Close asChild>
-              <IconButton label="Close dialog" size="sm">
-                <XIcon size={14} />
+              <IconButton
+                label="Close dialog"
+                size="sm"
+                className="h-8 w-8 rounded-full text-[var(--text-secondary)]"
+              >
+                <XIcon size={16} />
               </IconButton>
             </DialogPrimitive.Close>
           ) : null}
@@ -152,3 +203,18 @@ export const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(func
     </DialogPrimitive.Portal>
   );
 });
+
+/** Shared dialog action bar: consistent spacing, surface and divider. */
+export function DialogFooter({ className, children, ...props }: ComponentPropsWithoutRef<"div">) {
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3.5",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </div>
+  );
+}

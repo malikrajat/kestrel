@@ -314,7 +314,7 @@ export function ViewOptionsDialog() {
           </Button>
           <Button
             size="sm"
-            variant="ghost"
+            variant="subtle"
             data-testid="view-options-reset-folder"
             onClick={() => void resetFolderView(activeTab.id)}
           >
@@ -322,7 +322,7 @@ export function ViewOptionsDialog() {
           </Button>
           <Button
             size="sm"
-            variant="ghost"
+            variant="subtle"
             data-testid="view-options-reset-all"
             onClick={() => void resetAllFolderViews()}
           >

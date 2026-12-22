@@ -141,6 +141,8 @@ import type {
   TrashEntryInfo,
   UpdateCheckResult,
   UpdateDownloadResult,
+  VolumeDeviceList,
+  VolumeImageScan,
   WindowSession,
   WslDiscovery,
   WslPath,
@@ -1173,6 +1175,16 @@ export const api = {
     limit?: number | null,
   ): Promise<ExternalIndexResult> {
     return invokeCommand("search_external_index", { connector, query, limit: limit ?? null });
+  },
+  // ---- Phase 15.1 — universal volume discovery (read-only) ----------------
+  listVolumeDevices(): Promise<VolumeDeviceList> {
+    return invokeCommand("list_volume_devices", undefined);
+  },
+  scanVolumeDevicesElevated(): Promise<VolumeDeviceList> {
+    return invokeCommand("scan_volume_devices_elevated", undefined);
+  },
+  scanVolumeImage(path: string): Promise<VolumeImageScan> {
+    return invokeCommand("scan_volume_image", { path });
   },
   async spikeStreamDirectory(input: StreamDirectoryInput): Promise<StreamSummary> {
     const { path, requestId, batchSize, onBatch } = input;

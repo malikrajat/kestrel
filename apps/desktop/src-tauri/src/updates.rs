@@ -1319,11 +1319,11 @@ mod tests {
         assert_eq!(err.code, ErrorCode::NetworkUnavailable);
 
         let body = release_json(
-            "v1.7.0",
+            "v1.8.0",
             false,
             &[(
-                "Kestrel_1.7.0_x64.msix",
-                "https://github.com/malikrajat/kestrel/releases/download/v1.7.0/Kestrel_1.7.0_x64.msix",
+                "Kestrel_1.8.0_x64.msix",
+                "https://github.com/malikrajat/kestrel/releases/download/v1.8.0/Kestrel_1.8.0_x64.msix",
                 100,
                 None,
             )],

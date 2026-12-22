@@ -21,6 +21,11 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     rows: [
       { actionKey: "help.shortcuts.selectAll", win: "Ctrl+A", mac: "Ctrl+A" },
       {
+        actionKey: "help.shortcuts.selectNone",
+        win: "Ctrl+Shift+A / Esc",
+        mac: "Ctrl+Shift+A / Esc",
+      },
+      {
         actionKey: "help.shortcuts.invertSelection",
         win: "Ctrl+Shift+I",
         mac: "Ctrl+Shift+I",
@@ -53,11 +58,19 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     headingKey: "help.shortcuts.navigation",
     rows: [
       { actionKey: "help.shortcuts.open", win: "Enter", mac: "Ctrl+Down / Ctrl+O" },
+      {
+        actionKey: "help.shortcuts.openInNewTab",
+        win: "Ctrl+Enter",
+        mac: "Ctrl+Enter",
+      },
       { actionKey: "help.shortcuts.rename", win: "F2", mac: "Enter (F2 also)" },
       { actionKey: "help.shortcuts.quickLook", win: "Space", mac: "Space" },
       { actionKey: "help.shortcuts.back", win: "Alt+Left / Backspace", mac: "Ctrl+[" },
       { actionKey: "help.shortcuts.forward", win: "Alt+Right", mac: "Ctrl+]" },
       { actionKey: "help.shortcuts.up", win: "Alt+Up", mac: "Ctrl+Up" },
+      { actionKey: "help.shortcuts.goHome", win: "Alt+Home", mac: "Alt+Home" },
+      { actionKey: "help.shortcuts.goRecents", win: "Alt+R", mac: "Alt+R" },
+      { actionKey: "help.shortcuts.goGallery", win: "Alt+G", mac: "Alt+G" },
       { actionKey: "help.shortcuts.editPath", win: "Ctrl+L / Alt+D", mac: "Ctrl+Shift+G" },
       {
         actionKey: "help.shortcuts.search",
@@ -197,6 +210,12 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       },
       { actionKey: "help.shortcuts.viewGallery", win: "Ctrl+Shift+0", mac: "Ctrl+4" },
       { actionKey: "help.shortcuts.zoom", win: "Ctrl+= / - / 0", mac: "Ctrl+= / - / 0" },
+      { actionKey: "help.shortcuts.sortAscending", win: "Alt+Shift+Up", mac: "Alt+Shift+Up" },
+      {
+        actionKey: "help.shortcuts.sortDescending",
+        win: "Alt+Shift+Down",
+        mac: "Alt+Shift+Down",
+      },
     ],
   },
   {
@@ -207,6 +226,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { actionKey: "help.shortcuts.settings", win: "Ctrl+,", mac: "Ctrl+," },
       { actionKey: "help.shortcuts.previewPane", win: "Alt+P", mac: "Alt+P" },
       { actionKey: "help.shortcuts.detailsPane", win: "Alt+Shift+P", mac: "Alt+Shift+P" },
+      { actionKey: "help.shortcuts.toggleSidebar", win: "Ctrl+B", mac: "Ctrl+B" },
       { actionKey: "help.shortcuts.fullscreen", win: "F11", mac: "F11" },
       {
         actionKey: "help.shortcuts.globalOpen",

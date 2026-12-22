@@ -118,7 +118,7 @@ export function OpenWithDialog() {
                 }}
               />
               <div className="flex justify-end gap-2">
-                <Button variant="ghost" size="sm" onClick={() => setShowOther(false)}>
+                <Button variant="secondary" size="sm" onClick={() => setShowOther(false)}>
                   {t("common.cancel")}
                 </Button>
                 <Button
@@ -134,7 +134,7 @@ export function OpenWithDialog() {
             </div>
           ) : (
             <Button
-              variant="ghost"
+              variant="subtle"
               size="sm"
               className="mt-1 self-start"
               data-testid="open-with-other"

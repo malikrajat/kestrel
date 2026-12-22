@@ -1,4 +1,5 @@
-import { Button, Dialog, DialogContent } from "@/components/ui";
+import { SlidersIcon } from "@/components/icons";
+import { Button, Dialog, DialogContent, DialogFooter } from "@/components/ui";
 import { t } from "@/i18n";
 import { useUiStore } from "@/stores/ui";
 import { ToolbarCustomizer } from "./ToolbarCustomizer";
@@ -18,16 +19,18 @@ export function ToolbarCustomizeDialog() {
         description={t("toolbar.dialogDescription")}
         size="md"
         className="max-h-[min(720px,90vh)]"
+        tone="info"
+        icon={<SlidersIcon size={18} />}
         data-testid="toolbar-customize-dialog"
       >
         <div className="scroll-area max-h-[min(520px,64vh)] overflow-auto px-5 py-4">
           <ToolbarCustomizer />
         </div>
-        <div className="flex justify-end border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3">
+        <DialogFooter>
           <Button variant="primary" size="sm" onClick={close}>
             {t("common.close")}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

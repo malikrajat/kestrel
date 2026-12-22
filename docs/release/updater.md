@@ -74,8 +74,8 @@ The first compatible asset is picked by platform and architecture:
 Windows desktop installs prefer the NSIS setup `.exe`; Store-packaged builds
 (executable under `WindowsApps`) never self-update and open Microsoft Store
 instead. Publish release assets with matching names, for example
-`Kestrel_1.6.0_x64-setup.exe`, `Kestrel_1.6.0.0_x64.msix`,
-`Kestrel_1.6.0_x64_en-US.msi`, `Kestrel_1.6.0_amd64.AppImage`, `.deb`, `.rpm`.
+`Kestrel_1.7.0_x64-setup.exe`, `Kestrel_1.7.0.0_x64.msix`,
+`Kestrel_1.7.0_x64_en-US.msi`, `Kestrel_1.7.0_amd64.AppImage`, `.deb`, `.rpm`.
 
 ## Download and integrity verification
 

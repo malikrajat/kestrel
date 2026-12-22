@@ -4,7 +4,8 @@
 // diagnostics actions.
 
 import { useEffect, useMemo, useState } from "react";
-import { Banner, Button, Dialog, DialogContent, Input } from "@/components/ui";
+import { InfoIcon } from "@/components/icons";
+import { Banner, Button, Dialog, DialogContent, DialogFooter, Input } from "@/components/ui";
 import { t } from "@/i18n";
 import { DEVELOPER_PROFILE } from "@/lib/developerProfile";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
@@ -99,6 +100,8 @@ export function HelpDialog() {
         description={t("help.description")}
         size="xl"
         className="h-[min(720px,90vh)]"
+        tone="info"
+        icon={<InfoIcon size={18} />}
         data-testid="help-dialog"
       >
         <div className="flex min-h-0 flex-1 flex-col">
@@ -334,7 +337,7 @@ export function HelpDialog() {
                   </Button>
                   <Button
                     size="sm"
-                    variant="ghost"
+                    variant="subtle"
                     data-testid="help-open-logs"
                     onClick={() => void openLogs()}
                   >
@@ -415,11 +418,11 @@ export function HelpDialog() {
             ) : null}
           </div>
         </div>
-        <div className="flex justify-end border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3">
+        <DialogFooter>
           <Button variant="primary" size="sm" onClick={closeHelp}>
             {t("common.close")}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

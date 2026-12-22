@@ -181,6 +181,16 @@ function incrementalName(
   return `${stem} (${Date.now()})${ext}`;
 }
 
+const BUILTIN_CREATE_TEMPLATES: Record<string, string> = {
+  folder: "newMenu.newFolderName",
+  textDocument: "newMenu.newTextDocumentName",
+  bitmapImage: "newMenu.newBitmapImageName",
+  wordDocument: "newMenu.newWordDocumentName",
+  powerPoint: "newMenu.newPowerPointName",
+  excelWorksheet: "newMenu.newExcelWorksheetName",
+  zipFolder: "newMenu.newZipFolderName",
+};
+
 function visibleTabEntries(tabId: string): {
   tab: ReturnType<typeof useBrowserStore.getState>["tabs"][number] | null;
   entries: Entry[];
@@ -374,13 +384,11 @@ export const useRenameStore = create<RenameState>((set, get) => {
       let template: string | null = null;
       let baseName = "";
       let isFolder = false;
-      if (templateId === "folder") {
-        template = "folder";
-        baseName = t("newMenu.newFolderName");
-        isFolder = true;
-      } else if (templateId === "textDocument") {
-        template = "textDocument";
-        baseName = t("newMenu.newTextDocumentName");
+      const builtinNameKey = BUILTIN_CREATE_TEMPLATES[templateId];
+      if (builtinNameKey) {
+        template = templateId;
+        baseName = t(builtinNameKey);
+        isFolder = templateId === "folder";
       } else {
         const selected = get().templates.find((item) => item.id === templateId);
         if (!selected) return;

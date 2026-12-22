@@ -2,8 +2,9 @@
 // with quiet undo of the last batch change, export/import and portable sync.
 
 import { useEffect, useState } from "react";
+import { TagIcon } from "@/components/icons";
 import { TagChecklist } from "@/components/tags/TagChecklist";
-import { Button, Dialog, DialogContent, Input } from "@/components/ui";
+import { Button, Dialog, DialogContent, DialogFooter, Input } from "@/components/ui";
 import { DEFAULT_TAG_COLOR, TAG_COLORS } from "@/config/colors";
 import { t } from "@/i18n";
 import type { TagRecord } from "@/lib/ipc/types";
@@ -38,7 +39,7 @@ function TagManageRow({ tag, onDeleted }: { tag: TagRecord; onDeleted: (id: stri
 
   return (
     <div
-      className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5"
+      className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
       data-testid={`tag-manage-row-${tag.id}`}
     >
       <input
@@ -48,12 +49,11 @@ function TagManageRow({ tag, onDeleted }: { tag: TagRecord; onDeleted: (id: stri
         value={tag.color}
         disabled={busy}
         onChange={(event) => void saveColor(event.target.value)}
-        className="h-6 w-7 cursor-pointer rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-transparent p-0.5"
+        className="h-[var(--control-height)] w-8 shrink-0 cursor-pointer rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-transparent p-1"
       />
       <Input
         aria-label={`${t("tags.tagName")}: ${tag.name}`}
         data-testid={`tag-name-${tag.id}`}
-        inputSize="sm"
         value={name}
         disabled={busy}
         onChange={(event) => setName(event.target.value)}
@@ -68,9 +68,11 @@ function TagManageRow({ tag, onDeleted }: { tag: TagRecord; onDeleted: (id: stri
         }}
         className="min-w-[120px] flex-1"
       />
-      <span className="text-[length:var(--text-xs)] text-[var(--text-tertiary)]">{tag.count}</span>
+      <span className="min-w-6 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-center text-[length:var(--text-xs)] font-medium text-[var(--text-tertiary)]">
+        {tag.count}
+      </span>
       {confirmDelete ? (
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <Button
             variant="danger"
             size="sm"
@@ -85,13 +87,13 @@ function TagManageRow({ tag, onDeleted }: { tag: TagRecord; onDeleted: (id: stri
           >
             {t("tags.deleteTag")}
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>
+          <Button variant="secondary" size="sm" onClick={() => setConfirmDelete(false)}>
             {t("common.cancel")}
           </Button>
         </div>
       ) : (
         <Button
-          variant="ghost"
+          variant="subtle"
           size="sm"
           data-testid={`tag-delete-${tag.id}`}
           disabled={busy}
@@ -162,6 +164,8 @@ export function TagEditorDialog() {
               : t("tags.editDescription", { count: targetPaths.length })
         }
         size="md"
+        tone="info"
+        icon={<TagIcon size={18} />}
         data-testid="tag-editor-dialog"
       >
         <div className="scroll-area flex max-h-[70vh] flex-col gap-4 overflow-auto px-5 py-4">
@@ -178,11 +182,10 @@ export function TagEditorDialog() {
             <h3 className="text-[length:var(--text-sm)] font-semibold text-[var(--text-primary)]">
               {t("tags.newTagPlaceholder")}
             </h3>
-            <div className="flex flex-wrap items-end gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Input
                 aria-label={t("tags.newTagPlaceholder")}
                 data-testid="tag-new-name"
-                inputSize="sm"
                 value={newName}
                 placeholder={t("tags.newTagPlaceholder")}
                 onChange={(event) => setNewName(event.target.value)}
@@ -195,7 +198,7 @@ export function TagEditorDialog() {
                 className="min-w-[160px] flex-1"
               />
               <fieldset
-                className="m-0 flex items-center gap-1 border-0 p-0"
+                className="m-0 flex h-[var(--control-height)] items-center gap-1.5 border-0 p-0"
                 aria-label={t("tags.tagColor")}
               >
                 {TAG_COLORS.map((color) => (
@@ -205,9 +208,9 @@ export function TagEditorDialog() {
                     aria-label={`${t("tags.tagColor")} ${color}`}
                     aria-pressed={newColor === color}
                     onClick={() => setNewColor(color)}
-                    className={`h-5 w-5 cursor-pointer rounded-full border ${
+                    className={`h-5 w-5 cursor-pointer rounded-full border-2 shadow-[var(--shadow-sm)] transition-transform hover:scale-110 ${
                       newColor === color
-                        ? "border-[var(--text-primary)] ring-2 ring-[var(--accent)]"
+                        ? "border-[var(--text-primary)] ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-elevated)]"
                         : "border-[var(--border-strong)]"
                     }`}
                     style={{ backgroundColor: color }}
@@ -233,7 +236,7 @@ export function TagEditorDialog() {
               </h3>
               <div className="flex items-center gap-1.5">
                 <Button
-                  variant="ghost"
+                  variant="subtle"
                   size="sm"
                   data-testid="tag-undo"
                   disabled={!canUndo}
@@ -242,7 +245,7 @@ export function TagEditorDialog() {
                   {t("tags.undoLast")}
                 </Button>
                 <Button
-                  variant="ghost"
+                  variant="subtle"
                   size="sm"
                   data-testid="tag-export"
                   onClick={async () => {
@@ -253,7 +256,7 @@ export function TagEditorDialog() {
                   {t("tags.export")}
                 </Button>
                 <Button
-                  variant="ghost"
+                  variant="subtle"
                   size="sm"
                   data-testid="tag-import"
                   onClick={async () => {
@@ -286,11 +289,11 @@ export function TagEditorDialog() {
             </p>
           ) : null}
         </div>
-        <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3">
-          <Button variant="secondary" size="sm" onClick={close}>
+        <DialogFooter>
+          <Button variant="primary" size="sm" onClick={close}>
             {t("common.close")}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

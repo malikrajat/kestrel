@@ -11,6 +11,7 @@ import {
   driveKindLabelKey,
   driveMediaLabelKey,
 } from "@/components/browser/driveShared";
+import { VolumeHubSection } from "@/components/browser/VolumeHubSection";
 import {
   AlertTriangleIcon,
   ChevronDownIcon,
@@ -609,6 +610,8 @@ export function ComputerHub() {
             </div>
           )}
         </section>
+
+        <VolumeHubSection />
 
         <section aria-labelledby="computer-network">
           <SectionHeading

@@ -44,18 +44,18 @@ import {
   MenuTrigger,
   Spinner,
 } from "@/components/ui";
-import { formatBytes, t } from "@/i18n";
+import { formatNumber, t } from "@/i18n";
 import { parentPath } from "@/lib/dragRules";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
-import type { ChildFolder, Entry } from "@/lib/ipc/types";
+import type { ChildFolder, Entry, FilePropertiesInfo } from "@/lib/ipc/types";
 import { isImeComposing } from "@/lib/keymap";
 import { firstDroppedPath, type PathSegment, splitPathSegments } from "@/lib/pathDisplay";
+import { entryDetailRows } from "@/lib/preview/entryMetadata";
 import { previewTargetForEntry, usePreviewDocument } from "@/lib/preview/usePreview";
 import {
   browserEntryVisible,
   displayNameFor,
   entryTypeLabel,
-  formatColumnValue,
   formatFullDate,
 } from "@/lib/viewFormat";
 import { registerTabEntryView, type TabState, useBrowserStore } from "@/stores/browser";
@@ -80,11 +80,15 @@ function ColumnHeader({
   segment,
   width,
   index,
+  count,
+  selectedCount,
   onResizeStart,
 }: {
   segment: PathSegment | null;
   width: number;
   index: number;
+  count?: number;
+  selectedCount?: number;
   onResizeStart: (index: number, event: ReactPointerEvent<HTMLDivElement>) => void;
 }) {
   const platform = useBrowserStore((state) => state.platform);
@@ -96,7 +100,7 @@ function ColumnHeader({
   const [siblings, setSiblings] = useState<{ name: string; path: string }[] | null>(null);
   const parentPath = segment?.parentPath ?? null;
   const path = segment?.path ?? "";
-  const name = segment ? pathBaseLabel(segment) : t("browser.columnsView.preview");
+  const name = segment ? pathBaseLabel(segment) : t("browser.columnsView.itemInfo");
 
   useEffect(() => {
     if (!open) return;
@@ -128,7 +132,7 @@ function ColumnHeader({
         className="flex h-7 shrink-0 items-center border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-tertiary)]"
         style={{ width }}
       >
-        {t("browser.columnsView.preview")}
+        {t("browser.columnsView.itemInfo")}
       </div>
     );
   }
@@ -150,6 +154,15 @@ function ColumnHeader({
         <FolderIcon size={12} className="shrink-0 text-[var(--accent)]" />
       )}
       <span className="truncate-1 flex-1">{name}</span>
+      {count !== undefined ? (
+        <span
+          data-testid={`column-count-${index}`}
+          title={t("browser.columnsView.count", { count })}
+          className="shrink-0 rounded-full bg-[var(--bg-subtle)] px-1.5 text-[length:10px] font-medium normal-case tracking-normal text-[var(--text-tertiary)]"
+        >
+          {selectedCount && selectedCount > 0 ? `${selectedCount}/${count}` : count}
+        </span>
+      ) : null}
       <Menu open={open} onOpenChange={setOpen}>
         <MenuTrigger asChild>
           <button
@@ -492,7 +505,6 @@ export function ColumnsView({ tab }: { tab: TabState }) {
     startWidth: number;
     width: number;
   } | null>(null);
-  const [groupingNow] = useState(() => Date.now());
 
   const segments = useMemo(
     () => (tab.location.provider === "local" ? splitPathSegments(tab.location.path, platform) : []),
@@ -744,8 +756,30 @@ export function ColumnsView({ tab }: { tab: TabState }) {
   const selectedEntry = useMemo(() => {
     const id = tab.activeId ?? tab.selection[0] ?? null;
     if (!id) return null;
-    return tab.entries.find((entry) => entry.id === id) ?? null;
-  }, [tab.activeId, tab.selection, tab.entries]);
+    return tab.entries.find((entry) => entry.id === id) ?? resolveEntry(id);
+  }, [tab.activeId, tab.selection, tab.entries, resolveEntry]);
+  const [selectedInfo, setSelectedInfo] = useState<FilePropertiesInfo | null>(null);
+  const selectedPath = selectedEntry?.id ?? null;
+  const selectedMissing = selectedEntry?.missing === true;
+  useEffect(() => {
+    setSelectedInfo(null);
+    if (!selectedPath || selectedMissing || tab.location.provider === "trash") return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void api
+        .getFileInfo([selectedPath])
+        .then((result) => {
+          if (!cancelled) setSelectedInfo(result[0] ?? null);
+        })
+        .catch(() => {
+          if (!cancelled) setSelectedInfo(null);
+        });
+    }, 100);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [selectedPath, selectedMissing, tab.location.provider]);
   const quickLookEnabled = useSettingsStore(
     (state) => state.settings?.preview.quickLookEnabled !== false,
   );
@@ -854,15 +888,39 @@ export function ColumnsView({ tab }: { tab: TabState }) {
 
   const renderPreview = (width: number) => {
     const entry = selectedEntry;
+    const folderContent =
+      preview.document?.content?.type === "folder" ? preview.document.content : null;
+    const detailEntry: Entry | null = entry
+      ? {
+          ...entry,
+          kindLabel: selectedInfo?.kindLabel ?? entry.kindLabel,
+          size: selectedInfo?.size ?? entry.size,
+          modifiedMs: selectedInfo?.modifiedMs ?? entry.modifiedMs,
+          createdMs: selectedInfo?.createdMs ?? entry.createdMs,
+          title: selectedInfo?.metadata?.title ?? entry.title,
+          author: selectedInfo?.metadata?.author ?? entry.author,
+          artist: selectedInfo?.metadata?.artist ?? entry.artist,
+          album: selectedInfo?.metadata?.album ?? entry.album,
+          dimensions: selectedInfo?.metadata?.dimensions ?? entry.dimensions,
+          durationMs: selectedInfo?.metadata?.durationMs ?? entry.durationMs,
+          comments: selectedInfo?.comments ?? entry.comments,
+        }
+      : null;
+    const detailRows = detailEntry
+      ? entryDetailRows(detailEntry, {
+          folderSize: entry?.kind === "folder" ? (tab.folderSizes[entry.id] ?? null) : undefined,
+          includePath: false,
+        })
+      : [];
     return (
       <div className="flex h-full min-h-0 flex-col" style={{ width }} data-testid="columns-preview">
         <div className="flex h-7 shrink-0 items-center border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-tertiary)]">
-          {t("browser.columnsView.preview")}
+          {t("browser.columnsView.itemInfo")}
         </div>
         <div className="scroll-area min-h-0 flex-1 overflow-auto p-4">
           {entry ? (
             <div className="flex flex-col items-center gap-3 text-center">
-              {preview.status === "ready" && preview.document ? (
+              {preview.document?.status === "ready" && preview.document.content ? (
                 <div className="h-[200px] w-full overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
                   <PreviewRenderer
                     doc={preview.document}
@@ -883,43 +941,24 @@ export function ColumnsView({ tab }: { tab: TabState }) {
                 </p>
               </div>
               <div className="w-full space-y-1 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 text-left text-[length:var(--text-xs)]">
-                <PreviewRow
-                  label={t("browser.sort.size")}
-                  value={
-                    entry.kind === "folder"
-                      ? tab.folderSizes[entry.id] !== undefined
-                        ? formatBytes(tab.folderSizes[entry.id] ?? 0)
-                        : "—"
-                      : formatBytes(entry.size ?? 0)
-                  }
-                />
-                <PreviewRow
-                  label={t("browser.columns.modified")}
-                  value={formatFullDate(entry.modifiedMs)}
-                />
-                {entry.createdMs ? (
+                {detailRows.map((row) => (
+                  <PreviewRow key={row.label} label={row.label} value={row.value} />
+                ))}
+                {selectedInfo?.accessedMs ? (
                   <PreviewRow
-                    label={t("browser.columns.created")}
-                    value={formatFullDate(entry.createdMs)}
+                    label={t("preview.fields.accessed")}
+                    value={formatFullDate(selectedInfo.accessedMs)}
                   />
                 ) : null}
-                {entry.dimensions ? (
-                  <PreviewRow label={t("browser.columns.dimensions")} value={entry.dimensions} />
-                ) : null}
-                {entry.durationMs !== undefined ? (
+                {folderContent ? (
                   <PreviewRow
-                    label={t("browser.columns.duration")}
-                    value={formatColumnValue(entry, "duration", {
-                      showExtensions,
-                      relativeDates: false,
-                      platform,
-                      folderSizes: tab.folderSizes,
-                      nowMs: groupingNow,
+                    label={t("browser.columns.contents")}
+                    value={t("preview.folder.counts", {
+                      items: formatNumber(folderContent.itemCount),
+                      files: formatNumber(folderContent.fileCount),
+                      folders: formatNumber(folderContent.folderCount),
                     })}
                   />
-                ) : null}
-                {entry.tags && entry.tags.length > 0 ? (
-                  <PreviewRow label={t("browser.columns.tags")} value={entry.tags.join(", ")} />
                 ) : null}
                 <PreviewRow label={t("browser.columns.path")} value={entry.id} mono />
               </div>
@@ -956,9 +995,15 @@ export function ColumnsView({ tab }: { tab: TabState }) {
                 {tab.title}
               </p>
               <p>{t("browser.columnsView.noSelection")}</p>
-              <p>
-                {t("browser.status.items", {
-                  count: visibleCurrent.length,
+              <p className="break-all px-2">
+                {t("preview.folder.counts", {
+                  items: formatNumber(visibleCurrent.length),
+                  files: formatNumber(
+                    visibleCurrent.filter((entry) => entry.kind !== "folder").length,
+                  ),
+                  folders: formatNumber(
+                    visibleCurrent.filter((entry) => entry.kind === "folder").length,
+                  ),
                 })}
               </p>
             </div>
@@ -1033,6 +1078,19 @@ export function ColumnsView({ tab }: { tab: TabState }) {
               const isCurrentSegment = segment.path === currentPath;
               const segmentIndexInAll = segments.findIndex((item) => item.path === segment.path);
               const selectedId = isCurrentSegment ? null : selectedIdForSegment(segmentIndexInAll);
+              const segmentEntries = isCurrentSegment
+                ? visibleCurrent
+                : (columnData[segment.path]?.entries ?? []).filter((entry) =>
+                    browserEntryVisible(entry, showHidden, showProtectedOsFiles, platform),
+                  );
+              const segmentSelectedCount = isCurrentSegment
+                ? segmentEntries.filter((entry) => tab.selection.includes(entry.id)).length
+                : selectedId && segmentEntries.some((entry) => entry.id === selectedId)
+                  ? 1
+                  : 0;
+              const segmentCountKnown = isCurrentSegment
+                ? !tab.loading || segmentEntries.length > 0
+                : columnData[segment.path]?.status === "ready" || segmentEntries.length > 0;
               return (
                 <div
                   key={segment.path}
@@ -1065,6 +1123,8 @@ export function ColumnsView({ tab }: { tab: TabState }) {
                     segment={segment}
                     width={width}
                     index={segmentIndexInAll}
+                    count={segmentCountKnown ? segmentEntries.length : undefined}
+                    selectedCount={segmentSelectedCount}
                     onResizeStart={(columnIndex, event) => {
                       const targetSegment = segments[columnIndex];
                       if (!targetSegment) return;

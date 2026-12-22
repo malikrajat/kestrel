@@ -32,6 +32,7 @@ import type {
   StandardLocation,
   TabLocation,
   TabSession,
+  TagRecord,
   TextSizeKey,
   ViewMode,
   WindowSession,
@@ -225,6 +226,7 @@ interface BrowserState {
   handleDirectoryChanged: (event: DirectoryChangedEvent) => void;
   handleOperationCompleted: (job: OperationJob) => void;
   refreshAllTabs: () => Promise<void>;
+  refreshTagAnnotations: () => Promise<void>;
   refreshVirtualTabs: () => Promise<void>;
   updateSearchTab: (
     tabId: string,
@@ -912,6 +914,8 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
       recordRecent?: boolean;
       recordSearch?: boolean;
       loadMemory?: boolean;
+      /** Background refresh: update state silently instead of showing error toasts. */
+      silent?: boolean;
     } = {},
   ): Promise<void> => {
     const state = get();
@@ -1515,7 +1519,9 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
         requestId: null,
         error: envelope,
       }));
-      useToastStore.getState().pushError(envelope, t("browser.errors.loadFailed"));
+      if (!options.silent) {
+        useToastStore.getState().pushError(envelope, t("browser.errors.loadFailed"));
+      }
     }
   };
 
@@ -1999,7 +2005,11 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
           tab.location.provider === "tag",
       );
       for (const tab of matching) {
-        void loadTabInternal(tab.id, { preserveSelection: true, recordRecent: false });
+        void loadTabInternal(tab.id, {
+          preserveSelection: true,
+          recordRecent: false,
+          silent: true,
+        });
       }
     },
 
@@ -2033,12 +2043,17 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
             preserveSelection: true,
             recordRecent: false,
             selectAfterLoads: created.length > 0 ? created : undefined,
+            silent: true,
           });
           continue;
         }
         if (tab.location.provider === "trash") {
           if (trashAffected) {
-            void loadTabInternal(tab.id, { preserveSelection: true, recordRecent: false });
+            void loadTabInternal(tab.id, {
+              preserveSelection: true,
+              recordRecent: false,
+              silent: true,
+            });
           }
           continue;
         }
@@ -2059,9 +2074,14 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
             preserveSelection: true,
             recordRecent: false,
             selectAfterLoads: created,
+            silent: true,
           });
         } else if (matchesDest || matchesParent) {
-          void loadTabInternal(tab.id, { preserveSelection: true, recordRecent: false });
+          void loadTabInternal(tab.id, {
+            preserveSelection: true,
+            recordRecent: false,
+            silent: true,
+          });
         }
       }
       void get().refreshVirtualTabs();
@@ -2076,10 +2096,57 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
       );
       await Promise.all(
         tabs.map((tab) =>
-          loadTabInternal(tab.id, { preserveSelection: true, recordRecent: false }),
+          loadTabInternal(tab.id, {
+            preserveSelection: true,
+            recordRecent: false,
+            silent: true,
+          }),
         ),
       );
       await get().refreshVirtualTabs();
+    },
+
+    refreshTagAnnotations: async () => {
+      const paths = [
+        ...new Set(
+          get().tabs.flatMap((tab) =>
+            tab.location.provider === "local" ? tab.entries.map((entry) => entry.id) : [],
+          ),
+        ),
+      ];
+      let tagsByPath: Record<string, TagRecord[]> = {};
+      if (paths.length > 0) {
+        try {
+          tagsByPath = await api.getTagsForPaths(paths);
+        } catch {
+          return;
+        }
+      }
+      set((state) => ({
+        tabs: state.tabs.map((tab) => {
+          if (tab.location.provider !== "local") return tab;
+          let changed = false;
+          const entries = tab.entries.map((entry) => {
+            const names = tagsByPath[entry.id]?.map((tag) => tag.name) ?? [];
+            const next = names.length > 0 ? names : undefined;
+            const previous = entry.tags && entry.tags.length > 0 ? entry.tags : undefined;
+            if ((previous ?? []).join("\u0000") === (next ?? []).join("\u0000")) return entry;
+            changed = true;
+            return { ...entry, tags: next };
+          });
+          return changed ? { ...tab, entries } : tab;
+        }),
+      }));
+      const tagTabs = get().tabs.filter((tab) => tab.location.provider === "tag");
+      await Promise.all(
+        tagTabs.map((tab) =>
+          loadTabInternal(tab.id, {
+            preserveSelection: true,
+            recordRecent: false,
+            silent: true,
+          }),
+        ),
+      );
     },
 
     refreshVirtualTabs: async () => {
@@ -2095,6 +2162,7 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
             preserveSelection: true,
             recordRecent: false,
             recordSearch: false,
+            silent: true,
           }),
         ),
       );
@@ -2149,8 +2217,9 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
     setSort: (tabId, key) => {
       const tab = get().tabs.find((item) => item.id === tabId);
       if (!tab) return;
+      const dateKey = key === "modified" || key === "created" || key === "added";
       const sortDir: SortDir =
-        tab.sortKey === key ? (tab.sortDir === "asc" ? "desc" : "asc") : "asc";
+        tab.sortKey === key ? (tab.sortDir === "asc" ? "desc" : "asc") : dateKey ? "desc" : "asc";
       get().updateViewPrefs(tabId, { sortKey: key, sortDir });
     },
 

@@ -5,6 +5,55 @@ file. The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and the project follows [Semantic Versioning](https://semver.org/).
 
 
+## [1.7.0] - 2026-12-22
+
+### Added
+
+- Built-in New menu templates that work without an installed office suite:
+  Bitmap image, Microsoft Word Document, Microsoft PowerPoint Presentation,
+  Microsoft Excel Worksheet and Compressed (zipped) Folder, alongside Folder,
+  Shortcut and Text Document. The Rust engine writes valid minimal BMP, DOCX,
+  XLSX, PPTX and ZIP files.
+- Sort menu now offers Name, Date modified, Type, More > (all other sort keys),
+  Ascending, Descending and Group by >; the View menu also exposes Sort by and
+  Group by submenus with a hint when grouping is unavailable in the current
+  view.
+- Every Details-view column header has an options menu with Sort ascending /
+  descending, Group by, Select all / Select none / Invert selection, Fit column,
+  Reset column widths and Hide column. Column header right-click adds selection
+  commands.
+- Expanded keyboard shortcuts shown in menus, Help → Keyboard shortcuts and the
+  Settings keybindings editor: `Ctrl+Shift+A` select none, `Ctrl+Enter` open in
+  new tab, `Alt+Shift+Up/Down` sort ascending/descending, `Alt+Home`, `Alt+R`
+  and `Alt+G` for Home/Recents/Gallery, `Ctrl+B` sidebar, `Alt+P` Preview pane,
+  `Alt+Shift+P` Details pane, plus tab/window/settings shortcuts.
+- Item counts in Columns view column headers (including `selected/total`) and
+  the status bar (`X selected of Y`), plus folder item/file/folder counts in
+  Item Info.
+
+### Changed
+
+- Columns view's final column is now named **Item Info** (distinct from the
+  right-side Preview and Details panes) and shows richer metadata: kind, size,
+  modified, created, accessed, title, author, artist, album, dimensions,
+  duration, tags, comments, path and folder contents.
+- Preview fallback cards and the Details pane now show additional metadata
+  rows (author/title/artist/album, created, accessed, location, comments, tags).
+- Date sorts default to newest first when switching to Date modified, Date
+  created or Date added.
+- Minor version bump to 1.7.0 with refreshed version metadata, onboarding
+  What's new notes, SBOM and Windows installer.
+
+### Fixed
+
+- Single-clicking a folder in Columns view immediately updates the Preview and
+  Details panes without needing a second click.
+- Tag checkbox edits update tag annotations in place and background refreshes
+  are silent, eliminating spurious "Could not open this folder" toasts from
+  stale background tabs.
+- `F5` refresh is no longer swallowed by the split-view copy binding, and `F6`
+  correctly switches panes in split view while cycling focus otherwise.
+
 ## [1.6.0] - 2026-12-20
 
 ### Added

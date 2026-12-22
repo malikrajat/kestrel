@@ -25,6 +25,7 @@ import {
   EyeIcon,
   FileIcon,
   FolderIcon,
+  ImageIcon,
   InfoIcon,
   LinkIcon,
   PencilIcon,
@@ -790,12 +791,62 @@ export function EntryMenuContent({
         {t("newMenu.folder")}
       </ContextMenuItem>
       <ContextMenuItem
+        icon={<LinkIcon size={14} />}
+        data-testid="menu-new-shortcut"
+        disabled={newItemDisabled}
+        onSelect={() => {
+          useLinksStore.getState().openNewShortcut(currentTab.location.path, tab.id);
+        }}
+      >
+        {t("newMenu.shortcut")}
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<ImageIcon size={14} />}
+        data-testid="menu-new-bitmap-image"
+        disabled={newItemDisabled}
+        onSelect={() => void useRenameStore.getState().createNewItem(tab.id, "bitmapImage")}
+      >
+        {t("newMenu.bitmapImage")}
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<FileIcon size={14} />}
+        data-testid="menu-new-word-document"
+        disabled={newItemDisabled}
+        onSelect={() => void useRenameStore.getState().createNewItem(tab.id, "wordDocument")}
+      >
+        {t("newMenu.wordDocument")}
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<FileIcon size={14} />}
+        data-testid="menu-new-powerpoint"
+        disabled={newItemDisabled}
+        onSelect={() => void useRenameStore.getState().createNewItem(tab.id, "powerPoint")}
+      >
+        {t("newMenu.powerPoint")}
+      </ContextMenuItem>
+      <ContextMenuItem
         icon={<FileIcon size={14} />}
         data-testid="menu-new-text-document"
         disabled={newItemDisabled}
         onSelect={() => void useRenameStore.getState().createNewItem(tab.id, "textDocument")}
       >
         {t("newMenu.textDocument")}
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<FileIcon size={14} />}
+        data-testid="menu-new-excel-worksheet"
+        disabled={newItemDisabled}
+        onSelect={() => void useRenameStore.getState().createNewItem(tab.id, "excelWorksheet")}
+      >
+        {t("newMenu.excelWorksheet")}
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<CompressIcon size={14} />}
+        data-testid="menu-new-zip-folder"
+        disabled={newItemDisabled}
+        onSelect={() => void useRenameStore.getState().createNewItem(tab.id, "zipFolder")}
+      >
+        {t("newMenu.zipFolder")}
       </ContextMenuItem>
       {templates.length > 0 ? (
         <>
@@ -814,17 +865,6 @@ export function EntryMenuContent({
           ))}
         </>
       ) : null}
-      <ContextMenuSeparator />
-      <ContextMenuItem
-        icon={<LinkIcon size={14} />}
-        data-testid="menu-new-shortcut"
-        disabled={newItemDisabled}
-        onSelect={() => {
-          useLinksStore.getState().openNewShortcut(currentTab.location.path, tab.id);
-        }}
-      >
-        {t("newMenu.shortcut")}
-      </ContextMenuItem>
     </>
   );
 

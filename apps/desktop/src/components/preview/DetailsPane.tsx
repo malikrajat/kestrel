@@ -12,7 +12,7 @@ import { formatBytes, t } from "@/i18n";
 import { api } from "@/lib/ipc/client";
 import type { Entry, FilePropertiesInfo } from "@/lib/ipc/types";
 import { formatDuration, formatFullDate } from "@/lib/viewFormat";
-import { resolveTabSelectionEntries, useBrowserStore } from "@/stores/browser";
+import { pathBaseName, resolveTabSelectionEntries, useBrowserStore } from "@/stores/browser";
 import { usePreviewStore } from "@/stores/preview";
 import { useUiStore } from "@/stores/ui";
 
@@ -54,7 +54,44 @@ export function DetailsPane() {
     () => (activeTab ? resolveTabSelectionEntries(activeTab.id, activeTab.selection) : []),
     [activeTab],
   );
-  const single = selectedEntries.length === 1 ? (selectedEntries[0] ?? null) : null;
+  const activeProvider = activeTab?.location.provider ?? "home";
+  const activePath = activeTab?.location.path ?? "";
+  const activeDisplay = activeTab?.location.display ?? "";
+  const activeViewMode = activeTab?.viewMode ?? "details";
+  const activeTitle = activeTab?.title ?? "";
+  const fallbackFolder = useMemo<Entry | null>(() => {
+    if (
+      selectedEntries.length > 0 ||
+      activeProvider !== "local" ||
+      activeViewMode !== "columns" ||
+      !activePath
+    ) {
+      return null;
+    }
+    return {
+      id: activePath,
+      location: { provider: "local", path: activePath, display: activeDisplay },
+      name: activeTitle || pathBaseName(activePath) || activePath,
+      kind: "folder",
+      hidden: false,
+      readOnly: false,
+      isSystem: false,
+      isSymlink: false,
+    };
+  }, [
+    selectedEntries.length,
+    activeProvider,
+    activeViewMode,
+    activePath,
+    activeDisplay,
+    activeTitle,
+  ]);
+  const single =
+    selectedEntries.length === 1
+      ? (selectedEntries[0] ?? null)
+      : selectedEntries.length === 0
+        ? fallbackFolder
+        : null;
   const multiple = selectedEntries.length > 1;
   const provider = activeTab?.location.provider ?? "home";
   const selectable = provider === "local" || provider === "tag";
@@ -342,20 +379,53 @@ export function DetailsPane() {
             value={formatDuration(info?.metadata?.durationMs ?? single.durationMs)}
           />
         ) : null}
+        {(info?.metadata?.title ?? single.title) ? (
+          <MetaRow
+            label={t("preview.fields.title")}
+            value={info?.metadata?.title ?? single.title ?? ""}
+          />
+        ) : null}
+        {(info?.metadata?.author ?? single.author) ? (
+          <MetaRow
+            label={t("preview.fields.author")}
+            value={info?.metadata?.author ?? single.author ?? ""}
+          />
+        ) : null}
+        {(info?.metadata?.artist ?? single.artist) ? (
+          <MetaRow
+            label={t("preview.fields.artist")}
+            value={info?.metadata?.artist ?? single.artist ?? ""}
+          />
+        ) : null}
+        {(info?.metadata?.album ?? single.album) ? (
+          <MetaRow
+            label={t("preview.fields.album")}
+            value={info?.metadata?.album ?? single.album ?? ""}
+          />
+        ) : null}
         <MetaRow
           label={t("preview.fields.modified")}
           value={formatFullDate(info?.modifiedMs ?? single.modifiedMs)}
         />
-        {info?.createdMs ? (
-          <MetaRow label={t("preview.fields.created")} value={formatFullDate(info.createdMs)} />
+        {(info?.createdMs ?? single.createdMs) ? (
+          <MetaRow
+            label={t("preview.fields.created")}
+            value={formatFullDate(info?.createdMs ?? single.createdMs)}
+          />
+        ) : null}
+        {info?.accessedMs ? (
+          <MetaRow label={t("preview.fields.accessed")} value={formatFullDate(info.accessedMs)} />
         ) : null}
         <MetaRow
           label={t("preview.fields.location")}
           value={info?.location ?? path}
           testId="details-location"
         />
-        {info?.comments ? (
-          <MetaRow label={t("preview.fields.comments")} value={info.comments} />
+        {(info?.comments ?? single.comments) ? (
+          <MetaRow
+            label={t("preview.fields.comments")}
+            value={info?.comments ?? single.comments ?? ""}
+          />
         ) : null}
       </dl>
 
