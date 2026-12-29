@@ -12,7 +12,15 @@ import {
   NetworkIcon,
   PencilIcon,
 } from "@/components/icons";
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger, Spinner } from "@/components/ui";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuLabel,
+  MenuTrigger,
+  Spinner,
+  Tooltip,
+} from "@/components/ui";
 import { t } from "@/i18n";
 import {
   archiveLocationFor,
@@ -761,20 +769,23 @@ export function AddressBar() {
       <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
         {renderCrumbs()}
       </div>
-      <button
-        type="button"
-        aria-label={t("browser.editPath")}
-        title={t("browser.editPath")}
-        disabled={
-          activeTab?.location.provider !== "local" &&
-          activeTab?.location.provider !== "archive" &&
-          activeTab?.location.provider !== "volume"
-        }
-        onClick={startEdit}
-        className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-tertiary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-40"
-      >
-        <PencilIcon size={13} />
-      </button>
+      <Tooltip content={t("browser.editPath")}>
+        <span className="inline-flex shrink-0">
+          <button
+            type="button"
+            aria-label={t("browser.editPath")}
+            disabled={
+              activeTab?.location.provider !== "local" &&
+              activeTab?.location.provider !== "archive" &&
+              activeTab?.location.provider !== "volume"
+            }
+            onClick={startEdit}
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-tertiary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-40"
+          >
+            <PencilIcon size={13} />
+          </button>
+        </span>
+      </Tooltip>
     </div>
   );
 }

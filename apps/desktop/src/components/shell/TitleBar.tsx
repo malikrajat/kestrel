@@ -21,6 +21,7 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
+  Tooltip,
 } from "@/components/ui";
 import { t } from "@/i18n";
 import { isTauriRuntime } from "@/lib/ipc/client";
@@ -338,19 +339,21 @@ export function TitleBar() {
                       </span>
                       <span className="truncate-1">{tab.title}</span>
                     </button>
-                    <button
-                      type="button"
-                      aria-label={t("tabs.closeTab", { title: tab.title })}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        closeTab(tab.id);
-                      }}
-                      className={`mr-0.5 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-xs)] text-[var(--text-tertiary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] ${
-                        tab.pinned ? "opacity-40" : ""
-                      }`}
-                    >
-                      <XIcon size={11} />
-                    </button>
+                    <Tooltip content={t("tabs.closeTab", { title: tab.title })}>
+                      <button
+                        type="button"
+                        aria-label={t("tabs.closeTab", { title: tab.title })}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          closeTab(tab.id);
+                        }}
+                        className={`mr-0.5 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-xs)] text-[var(--text-tertiary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] ${
+                          tab.pinned ? "opacity-40" : ""
+                        }`}
+                      >
+                        <XIcon size={11} />
+                      </button>
+                    </Tooltip>
                   </div>
                 </ContextMenuTrigger>
                 <ContextMenuContent className="min-w-[230px]">
@@ -414,16 +417,17 @@ export function TitleBar() {
             );
           })}
         </div>
-        <button
-          type="button"
-          aria-label={t("shell.newTab")}
-          title={`${t("shell.newTab")} (Ctrl+T)`}
-          data-testid="new-tab-button"
-          onClick={() => createTab()}
-          className="mb-1 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        >
-          <PlusIcon size={13} />
-        </button>
+        <Tooltip content={t("shell.newTab")} shortcut="Ctrl+T">
+          <button
+            type="button"
+            aria-label={t("shell.newTab")}
+            data-testid="new-tab-button"
+            onClick={() => createTab()}
+            className="mb-1 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <PlusIcon size={13} />
+          </button>
+        </Tooltip>
       </div>
 
       {/* biome-ignore lint/a11y/noStaticElementInteractions: pointer interaction; keyboard equivalent is provided elsewhere */}
@@ -436,46 +440,50 @@ export function TitleBar() {
         }}
       />
 
-      <button
-        type="button"
-        data-testid="titlebar-sponsor"
-        aria-label={t("settings.about.sponsorButton")}
-        title={t("settings.about.sponsorTitle")}
-        onClick={() => void openSponsorPage()}
-        className="app-no-drag my-1.5 mr-1.5 inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 self-center rounded-full border border-[var(--sponsor-border)] bg-[var(--sponsor-soft)] px-2.5 text-[length:var(--text-xs)] font-semibold text-[var(--sponsor-ink)] transition-colors hover:border-[var(--sponsor)] hover:bg-[var(--sponsor)] hover:text-[var(--sponsor-on)]"
-      >
-        <HeartIcon size={12} />
-        <span>{t("settings.about.sponsorShort")}</span>
-      </button>
+      <Tooltip content={t("settings.about.sponsorTitle")}>
+        <button
+          type="button"
+          data-testid="titlebar-sponsor"
+          aria-label={t("settings.about.sponsorButton")}
+          onClick={() => void openSponsorPage()}
+          className="app-no-drag my-1.5 mr-1.5 inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 self-center rounded-full border border-[var(--sponsor-border)] bg-[var(--sponsor-soft)] px-2.5 text-[length:var(--text-xs)] font-semibold text-[var(--sponsor-ink)] transition-colors hover:border-[var(--sponsor)] hover:bg-[var(--sponsor)] hover:text-[var(--sponsor-on)]"
+        >
+          <HeartIcon size={12} />
+          <span>{t("settings.about.sponsorShort")}</span>
+        </button>
+      </Tooltip>
 
       <div className={`app-no-drag flex items-stretch ${platform === "macos" ? "hidden" : ""}`}>
-        <button
-          type="button"
-          aria-label={t("window.minimize")}
-          title={t("window.minimize")}
-          onClick={() => void minimizeWindow()}
-          className="flex w-11 cursor-pointer items-center justify-center text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        >
-          <MinusIcon size={14} />
-        </button>
-        <button
-          type="button"
-          aria-label={maximized ? t("window.restore") : t("window.maximize")}
-          title={maximized ? t("window.restore") : t("window.maximize")}
-          onClick={() => void handleToggleMaximize()}
-          className="flex w-11 cursor-pointer items-center justify-center text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        >
-          {maximized ? <RestoreIcon size={14} /> : <SquareIcon size={13} />}
-        </button>
-        <button
-          type="button"
-          aria-label={t("window.closeWindow")}
-          title={t("window.closeWindow")}
-          onClick={() => void closeWindow()}
-          className="flex w-11 cursor-pointer items-center justify-center text-[var(--text-secondary)] transition-colors hover:bg-[var(--window-close-hover)] hover:text-[var(--window-close-foreground)] active:bg-[var(--window-close-active)]"
-        >
-          <XIcon size={14} />
-        </button>
+        <Tooltip content={t("window.minimize")}>
+          <button
+            type="button"
+            aria-label={t("window.minimize")}
+            onClick={() => void minimizeWindow()}
+            className="flex w-11 cursor-pointer items-center justify-center text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <MinusIcon size={14} />
+          </button>
+        </Tooltip>
+        <Tooltip content={maximized ? t("window.restore") : t("window.maximize")}>
+          <button
+            type="button"
+            aria-label={maximized ? t("window.restore") : t("window.maximize")}
+            onClick={() => void handleToggleMaximize()}
+            className="flex w-11 cursor-pointer items-center justify-center text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            {maximized ? <RestoreIcon size={14} /> : <SquareIcon size={13} />}
+          </button>
+        </Tooltip>
+        <Tooltip content={t("window.closeWindow")}>
+          <button
+            type="button"
+            aria-label={t("window.closeWindow")}
+            onClick={() => void closeWindow()}
+            className="flex w-11 cursor-pointer items-center justify-center text-[var(--text-secondary)] transition-colors hover:bg-[var(--window-close-hover)] hover:text-[var(--window-close-foreground)] active:bg-[var(--window-close-active)]"
+          >
+            <XIcon size={14} />
+          </button>
+        </Tooltip>
       </div>
     </header>
   );

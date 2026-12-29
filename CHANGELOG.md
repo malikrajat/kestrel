@@ -7,6 +7,8 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-29
+
 ### Added
 
 - **Read-only Git working-copy context:** inside any local Git working copy Kestrel now shows a compact repository bar (branch, detached state, in-progress merge/rebase/`am`/cherry-pick/revert/bisect with rebase step counts, conflict and changed counts) and marks conflicted/changed items beside their names in every view, including folder rollups. **Show conflicts** selects conflicted entries in the current folder. Data is parsed directly from `.git/HEAD`, operation markers and `.git/index` (v2–v4) by the new Tauri-free `kestrel-core::vcs` module and typed `get_vcs_context` command; Kestrel never runs `git`, hooks or filters, and split/SHA-256/corrupt indexes report status as unavailable.
@@ -15,8 +17,15 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Header and command-bar clarity:** View menu, Sort menu, View switcher, split/preview/details/sidebar panes, command palette, batch rename, power tools, copy path and history now each use distinct icons so no two header actions share the same symbol at any window width. Every header control (title bar, navigation, menu triggers, toolbar actions, search controls, panes and settings) shows a hover tooltip with shortcut hints, including disabled actions whose tooltip wrapper still receives hover; native `title` attributes remain on the tested explorer toolbar actions.
+- **Version bump to 2.1.0** with refreshed version metadata (workspace Cargo manifests and lockfile, root/desktop package manifests, Tauri config, Windows manifest 2.1.0.0, Snap package, Linux/Flatpak AppStream release history, mock IPC fallbacks, About/update fixtures, onboarding What's new notes), refreshed SBOM and a new Windows executable plus NSIS installer.
 - `operations` store tracks `pendingElevation` so error prompts and Job Center share one elevation confirmation flow and always ask before launching the elevated helper.
 - Added `vcs.*` and `operations.elevation.*` English strings, `GitBranchIcon`/`GitMergeIcon` icons, and mock Git context for `Documents/Projects` for browser/e2e development.
+
+### Fixed
+
+- **Startup white-flash window and multi-monitor jump:** main and restored windows now start hidden with the theme-matched background colour, restore their saved position/size/maximized state before display, and are revealed only once the React shell has painted (`show_window_ready`). The window-state plugin no longer restores its `VISIBLE` flag, so launches no longer flash a small white window on the primary monitor before jumping to the restored monitor. An 8-second fallback still reveals hidden windows if the webview never reports readiness.
+- **Reduced-width header readability:** when toolbar labels collapse in Auto mode, actions keep distinct icons and explanatory tooltips so the command bar stays unambiguous at narrower window sizes.
 
 ## [2.0.0] - 2026-12-26
 

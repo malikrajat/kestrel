@@ -2392,6 +2392,10 @@ pub async fn set_watched_paths(
 }
 
 fn build_kestrel_window(app: &AppHandle, label: &str) -> Result<(), KestrelError> {
+    // Match `--bg-app` until the shell paints; windows stay hidden until the
+    // frontend calls `show_window_ready` so WebView2 never flashes as a white
+    // box at the default position before saved window state is restored.
+    let background = tauri::window::Color(0xe7, 0xe9, 0xed, 0xff);
     #[cfg(target_os = "macos")]
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title("Kestrel")
@@ -2400,6 +2404,9 @@ fn build_kestrel_window(app: &AppHandle, label: &str) -> Result<(), KestrelError
         .decorations(true)
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
+        .visible(false)
+        .focused(false)
+        .background_color(background)
         .center();
     #[cfg(not(target_os = "macos"))]
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
@@ -2407,10 +2414,15 @@ fn build_kestrel_window(app: &AppHandle, label: &str) -> Result<(), KestrelError
         .inner_size(1280.0, 800.0)
         .min_inner_size(720.0, 520.0)
         .decorations(false)
+        .visible(false)
+        .focused(false)
+        .background_color(background)
         .center();
-    builder.build().map(|_| ()).map_err(|e| {
+    let window = builder.build().map_err(|e| {
         KestrelError::internal("Unable to create a new window.").with_detail(e.to_string())
-    })
+    })?;
+    crate::schedule_window_reveal_fallback(window);
+    Ok(())
 }
 
 /// Opens a new browser window, optionally seeded with an initial location.
@@ -3528,8 +3540,28 @@ pub fn sync_window_theme(
     dark: bool,
     high_contrast: bool,
 ) -> Result<(), KestrelError> {
+    // Keep the native pre-paint surface in step with the theme so revealing a
+    // hidden window never flashes the default light background in dark mode.
+    let background = if dark {
+        tauri::window::Color(0x1b, 0x1c, 0x20, 0xff)
+    } else {
+        tauri::window::Color(0xe7, 0xe9, 0xed, 0xff)
+    };
+    let _ = window.set_background_color(Some(background));
     let owner = platform_bridge::window_hwnd(&window);
     platform_bridge::sync_window_theme(owner, dark, high_contrast)
+}
+
+/// Reveals and focuses a startup window once the frontend shell has painted.
+/// Startup windows are created hidden so the restored position/size/maximized
+/// state is applied before the window is ever visible.
+#[tauri::command]
+pub fn show_window_ready(window: WebviewWindow) -> Result<(), KestrelError> {
+    window.show().map_err(|error| {
+        KestrelError::internal("Unable to show the window.").with_detail(error.to_string())
+    })?;
+    let _ = window.set_focus();
+    Ok(())
 }
 
 #[tauri::command]

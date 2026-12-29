@@ -2731,6 +2731,7 @@ export interface CommandMap {
     args: { dark: boolean; highContrast: boolean };
     result: null;
   };
+  show_window_ready: { args: undefined; result: null };
   flash_taskbar: { args: undefined; result: boolean };
   list_recent_documents: { args: undefined; result: RecentDocument[] };
   get_desktop_entry_status: { args: undefined; result: DesktopEntryStatus };

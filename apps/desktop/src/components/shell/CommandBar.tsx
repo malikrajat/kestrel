@@ -4,31 +4,38 @@ import { runCloudAction, useCloudActions } from "@/components/browser/CloudActio
 import { DeveloperMenus } from "@/components/browser/DeveloperMenus";
 import { VolumeTabControls } from "@/components/browser/VolumeTabControls";
 import {
+  BatchRenameIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ChevronUpIcon,
   ClockIcon,
   CloudIcon,
+  CommandIcon,
+  CompassIcon,
   CompressIcon,
   CopyIcon,
+  CopyPathIcon,
+  DetailsPaneIcon,
   EyeIcon,
   FileIcon,
   FolderIcon,
   GaugeIcon,
   HardDriveIcon,
   HeartIcon,
+  HistoryIcon,
   HomeIcon,
   ImageIcon,
   InfoIcon,
+  LayoutGridIcon,
   LinkIcon,
   MoreHorizontalIcon,
   NetworkIcon,
-  PanelRightIcon,
   PasteIcon,
   PencilIcon,
   PlayIcon,
   PlusIcon,
+  PreviewPaneIcon,
   RefreshIcon,
   ScissorsIcon,
   SearchIcon,
@@ -36,8 +43,12 @@ import {
   ShareIcon,
   SidebarIcon,
   SlidersIcon,
+  SortIcon,
+  SplitPanesIcon,
   StopIcon,
   TrashIcon,
+  ViewMenuIcon,
+  ZapIcon,
 } from "@/components/icons";
 import { SearchBox } from "@/components/search/SearchBox";
 import {
@@ -52,6 +63,7 @@ import {
   MenuSubContent,
   MenuSubTrigger,
   MenuTrigger,
+  Tooltip,
 } from "@/components/ui";
 import { type MessageKey, t } from "@/i18n";
 import { getActionState } from "@/lib/actions";
@@ -62,6 +74,7 @@ import { galleryLocation, smartFolderLocation } from "@/lib/search/searchTab";
 import { cloudShareActions, sendViaNearby, shareWithOs } from "@/lib/share";
 import { openSponsorPage } from "@/lib/sponsor";
 import { resolveToolbarItems, type ToolbarItemId } from "@/lib/toolbar";
+import { splitTooltipText } from "@/lib/tooltip";
 import { GROUP_KEYS, SORT_KEYS, VIEW_DEFINITIONS, viewDefinition } from "@/lib/views";
 import { useActionsStore } from "@/stores/actions";
 import { useArchivesStore } from "@/stores/archives";
@@ -112,6 +125,7 @@ function ToolbarIconButton({
   active,
   showLabel,
   responsiveLabel,
+  preserveTitle,
   onClick,
   icon,
   testId,
@@ -122,6 +136,7 @@ function ToolbarIconButton({
   active?: boolean;
   showLabel?: boolean;
   responsiveLabel?: boolean;
+  preserveTitle?: boolean;
   onClick: () => void;
   icon: ReactNode;
   testId?: string;
@@ -140,11 +155,13 @@ function ToolbarIconButton({
       </IconButton>
     );
   }
-  return (
+  const tipText = tooltip ?? label;
+  const tip = splitTooltipText(tipText);
+  const button = (
     <button
       type="button"
       aria-label={label}
-      title={tooltip ?? label}
+      title={preserveTitle ? tipText : undefined}
       disabled={disabled}
       data-testid={testId}
       aria-pressed={active}
@@ -160,6 +177,13 @@ function ToolbarIconButton({
       {icon}
       <span className={showLabel ? undefined : "hidden min-[1800px]:inline"}>{label}</span>
     </button>
+  );
+  return (
+    <Tooltip content={tip.content} shortcut={tip.shortcut}>
+      <span className="inline-flex shrink-0" data-disabled-tooltip={disabled ? "true" : undefined}>
+        {button}
+      </span>
+    </Tooltip>
   );
 }
 
@@ -595,7 +619,7 @@ export function CommandBar() {
               tooltip={t("browser.history")}
               disabled={!isShell || !activeTab || activeTab.history.length === 0}
             >
-              <ClockIcon size={15} />
+              <HistoryIcon size={15} />
             </IconButton>
           </MenuTrigger>
           <MenuContent className="max-w-[360px] min-w-[240px]">
@@ -647,15 +671,17 @@ export function CommandBar() {
       {isShell ? (
         <>
           <Menu>
-            <MenuTrigger asChild>
-              <button
-                type="button"
-                aria-label={t("browser.goMenu")}
-                className="hidden h-[var(--control-height)] cursor-pointer items-center gap-1 rounded-[var(--radius-md)] px-2 text-[length:var(--text-md)] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:inline-flex"
-              >
-                {allowLabels ? t("browser.goMenu") : <FolderIcon size={14} />}
-              </button>
-            </MenuTrigger>
+            <Tooltip content={t("browser.goMenu")}>
+              <MenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t("browser.goMenu")}
+                  className="hidden h-[var(--control-height)] cursor-pointer items-center gap-1 rounded-[var(--radius-md)] px-2 text-[length:var(--text-md)] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:inline-flex"
+                >
+                  {allowLabels ? t("browser.goMenu") : <CompassIcon size={14} />}
+                </button>
+              </MenuTrigger>
+            </Tooltip>
             <MenuContent className="min-w-[230px]">
               <MenuLabel>{t("browser.goMenu")}</MenuLabel>
               <MenuItem
@@ -831,25 +857,27 @@ export function CommandBar() {
                     if (open) void loadTemplates();
                   }}
                 >
-                  <MenuTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={t("browser.newMenu")}
-                      data-testid="new-menu-button"
-                      className="hidden h-[var(--control-height)] cursor-pointer items-center gap-1 rounded-[var(--radius-md)] bg-[var(--accent)] px-2.5 text-[length:var(--text-sm)] font-medium text-[var(--accent-on)] transition-colors hover:bg-[var(--accent-hover)] md:inline-flex"
-                    >
-                      <PlusIcon size={13} />
-                      {allowLabels ? (
-                        <span
-                          className={
-                            toolbarLabels === "auto" ? "hidden min-[1800px]:inline" : undefined
-                          }
-                        >
-                          {t("shell.newItem")}
-                        </span>
-                      ) : null}
-                    </button>
-                  </MenuTrigger>
+                  <Tooltip content={t("browser.newMenu")}>
+                    <MenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={t("browser.newMenu")}
+                        data-testid="new-menu-button"
+                        className="hidden h-[var(--control-height)] cursor-pointer items-center gap-1 rounded-[var(--radius-md)] bg-[var(--accent)] px-2.5 text-[length:var(--text-sm)] font-medium text-[var(--accent-on)] transition-colors hover:bg-[var(--accent-hover)] md:inline-flex"
+                      >
+                        <PlusIcon size={13} />
+                        {allowLabels ? (
+                          <span
+                            className={
+                              toolbarLabels === "auto" ? "hidden min-[1800px]:inline" : undefined
+                            }
+                          >
+                            {t("shell.newItem")}
+                          </span>
+                        ) : null}
+                      </button>
+                    </MenuTrigger>
+                  </Tooltip>
                   <MenuContent className="min-w-[230px]">
                     <MenuItem
                       icon={<PlusIcon size={14} />}
@@ -1033,6 +1061,7 @@ export function CommandBar() {
                     label={action.label}
                     tooltip={action.tooltip}
                     disabled={action.disabled}
+                    preserveTitle
                     showLabel={showLabelsForIcon}
                     responsiveLabel={toolbarLabels === "auto"}
                     onClick={action.onClick}
@@ -1051,7 +1080,7 @@ export function CommandBar() {
                   disabled={!activeTab}
                   showLabel={showLabelsForIcon}
                   onClick={() => activeTab && void copyPaths(activeTab.id)}
-                  icon={<CopyIcon size={14} />}
+                  icon={<CopyPathIcon size={15} />}
                 />
               </div>
             ) : null}
@@ -1065,7 +1094,7 @@ export function CommandBar() {
                   active={splitEnabled}
                   showLabel={showLabelsForIcon}
                   onClick={() => toggleSplitPane()}
-                  icon={<PanelRightIcon size={15} />}
+                  icon={<SplitPanesIcon size={15} />}
                 />
               </div>
             ) : null}
@@ -1078,7 +1107,7 @@ export function CommandBar() {
                   tooltip={`${t("phase14.palette.open")} (Ctrl+Shift+P)`}
                   showLabel={showLabelsForIcon}
                   onClick={() => openCommandPalette()}
-                  icon={<SearchIcon size={15} />}
+                  icon={<CommandIcon size={15} />}
                 />
               </div>
             ) : null}
@@ -1092,7 +1121,7 @@ export function CommandBar() {
                   disabled={!activeTab || activeTab.selection.length === 0}
                   showLabel={showLabelsForIcon}
                   onClick={() => activeTab && openBatchRename(activeTab.selection)}
-                  icon={<PencilIcon size={14} />}
+                  icon={<BatchRenameIcon size={15} />}
                 />
               </div>
             ) : null}
@@ -1105,7 +1134,7 @@ export function CommandBar() {
                   tooltip={`${t("phase14.tools.open")} (Ctrl+Alt+T)`}
                   showLabel={showLabelsForIcon}
                   onClick={() => openPowerTools()}
-                  icon={<SlidersIcon size={14} />}
+                  icon={<ZapIcon size={15} />}
                 />
               </div>
             ) : null}
@@ -1113,33 +1142,35 @@ export function CommandBar() {
             {itemVisible("viewMenu") ? (
               <div style={orderStyle("viewMenu")}>
                 <Menu>
-                  <MenuTrigger asChild>
-                    <button
-                      type="button"
-                      data-testid="toolbar-view-menu"
-                      aria-label={t("shell.viewMenu")}
-                      className={`hidden h-[var(--control-height)] cursor-pointer items-center gap-1 rounded-[var(--radius-md)] px-2 text-[length:var(--text-md)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] md:inline-flex ${
-                        allowLabels ? "" : "md:px-1.5"
-                      }`}
-                    >
-                      {allowLabels ? (
-                        <>
-                          {toolbarLabels === "auto" ? (
-                            <SlidersIcon size={15} className="min-[1800px]:hidden" />
-                          ) : null}
-                          <span
-                            className={
-                              toolbarLabels === "auto" ? "hidden min-[1800px]:inline" : undefined
-                            }
-                          >
-                            {t("shell.viewMenu")}
-                          </span>
-                        </>
-                      ) : (
-                        <SlidersIcon size={15} />
-                      )}
-                    </button>
-                  </MenuTrigger>
+                  <Tooltip content={t("shell.viewMenu")}>
+                    <MenuTrigger asChild>
+                      <button
+                        type="button"
+                        data-testid="toolbar-view-menu"
+                        aria-label={t("shell.viewMenu")}
+                        className={`hidden h-[var(--control-height)] cursor-pointer items-center gap-1 rounded-[var(--radius-md)] px-2 text-[length:var(--text-md)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] md:inline-flex ${
+                          allowLabels ? "" : "md:px-1.5"
+                        }`}
+                      >
+                        {allowLabels ? (
+                          <>
+                            {toolbarLabels === "auto" ? (
+                              <ViewMenuIcon size={15} className="min-[1800px]:hidden" />
+                            ) : null}
+                            <span
+                              className={
+                                toolbarLabels === "auto" ? "hidden min-[1800px]:inline" : undefined
+                              }
+                            >
+                              {t("shell.viewMenu")}
+                            </span>
+                          </>
+                        ) : (
+                          <ViewMenuIcon size={15} />
+                        )}
+                      </button>
+                    </MenuTrigger>
+                  </Tooltip>
                   <MenuContent className="max-h-[min(560px,calc(100vh-96px))] min-w-[250px] overflow-y-auto">
                     <MenuLabel>{t("shell.viewMenu")}</MenuLabel>
                     {viewMenuItems}
@@ -1264,32 +1295,34 @@ export function CommandBar() {
             {itemVisible("sortMenu") ? (
               <div style={orderStyle("sortMenu")} className="hidden xl:block">
                 <Menu>
-                  <MenuTrigger asChild>
-                    <button
-                      type="button"
-                      data-testid="toolbar-sort-menu"
-                      aria-label={t("shell.sortBy")}
-                      className="hidden h-[var(--control-height)] cursor-pointer items-center rounded-[var(--radius-md)] px-2 text-[length:var(--text-md)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] md:inline-flex"
-                    >
-                      {allowLabels ? (
-                        <>
-                          {toolbarLabels === "auto" ? (
-                            <SlidersIcon size={15} className="min-[1800px]:hidden" />
-                          ) : null}
-                          <span
-                            className={
-                              toolbarLabels === "auto" ? "hidden min-[1800px]:inline" : undefined
-                            }
-                          >
-                            {t("shell.sortBy")}
-                            {activeTab ? (activeTab.sortDir === "asc" ? " ↑" : " ↓") : ""}
-                          </span>
-                        </>
-                      ) : (
-                        <SlidersIcon size={15} />
-                      )}
-                    </button>
-                  </MenuTrigger>
+                  <Tooltip content={t("shell.sortBy")}>
+                    <MenuTrigger asChild>
+                      <button
+                        type="button"
+                        data-testid="toolbar-sort-menu"
+                        aria-label={t("shell.sortBy")}
+                        className="hidden h-[var(--control-height)] cursor-pointer items-center rounded-[var(--radius-md)] px-2 text-[length:var(--text-md)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] md:inline-flex"
+                      >
+                        {allowLabels ? (
+                          <>
+                            {toolbarLabels === "auto" ? (
+                              <SortIcon size={15} className="min-[1800px]:hidden" />
+                            ) : null}
+                            <span
+                              className={
+                                toolbarLabels === "auto" ? "hidden min-[1800px]:inline" : undefined
+                              }
+                            >
+                              {t("shell.sortBy")}
+                              {activeTab ? (activeTab.sortDir === "asc" ? " ↑" : " ↓") : ""}
+                            </span>
+                          </>
+                        ) : (
+                          <SortIcon size={15} />
+                        )}
+                      </button>
+                    </MenuTrigger>
+                  </Tooltip>
                   <MenuContent className="min-w-[240px]" data-testid="sort-menu-content">
                     <MenuLabel>
                       {t("browser.sort.label")}:{" "}
@@ -1441,7 +1474,7 @@ export function CommandBar() {
                       }`}
                       data-testid="view-switcher"
                     >
-                      <SlidersIcon size={15} />
+                      <LayoutGridIcon size={15} />
                     </IconButton>
                   </MenuTrigger>
                   <MenuContent className="min-w-[250px]">{viewMenuItems}</MenuContent>
@@ -1502,7 +1535,7 @@ export function CommandBar() {
                 showLabel={showLabelsForIcon}
                 active={shell.previewPaneOpen}
                 onClick={togglePreview}
-                icon={<PanelRightIcon size={15} />}
+                icon={<PreviewPaneIcon size={15} />}
               />
             );
           }
@@ -1516,7 +1549,7 @@ export function CommandBar() {
                 showLabel={showLabelsForIcon}
                 active={shell.detailsPaneOpen}
                 onClick={toggleDetails}
-                icon={<InfoIcon size={15} />}
+                icon={<DetailsPaneIcon size={15} />}
               />
             );
           }
@@ -1579,7 +1612,7 @@ export function CommandBar() {
                 {operationJobCount > 0 ? ` (${operationJobCount})` : ""}
               </MenuItem>
               <MenuItem
-                icon={<SearchIcon size={14} />}
+                icon={<CommandIcon size={14} />}
                 shortcut="Ctrl+Shift+P"
                 data-testid="menu-command-palette"
                 onSelect={() => openCommandPalette()}
@@ -1587,7 +1620,7 @@ export function CommandBar() {
                 {t("phase14.palette.open")}
               </MenuItem>
               <MenuItem
-                icon={<PencilIcon size={14} />}
+                icon={<BatchRenameIcon size={14} />}
                 shortcut="Ctrl+Shift+F2"
                 disabled={!activeTab || activeTab.selection.length === 0}
                 data-testid="menu-batch-rename"
@@ -1596,7 +1629,7 @@ export function CommandBar() {
                 {t("phase14.batch.open")}
               </MenuItem>
               <MenuItem
-                icon={<SlidersIcon size={14} />}
+                icon={<ZapIcon size={14} />}
                 shortcut="Ctrl+Alt+T"
                 data-testid="menu-power-tools"
                 onSelect={() => openPowerTools()}
@@ -1604,7 +1637,7 @@ export function CommandBar() {
                 {t("phase14.tools.open")}
               </MenuItem>
               <MenuItem
-                icon={<PanelRightIcon size={14} />}
+                icon={<SplitPanesIcon size={14} />}
                 shortcut="Ctrl+Shift+D"
                 data-testid="menu-toggle-split"
                 onSelect={() => toggleSplitPane()}

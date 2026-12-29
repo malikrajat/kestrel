@@ -9,6 +9,24 @@ const CAPABILITIES: &str = include_str!("../capabilities/default.json");
 const MANIFEST: &str = include_str!("../Cargo.toml");
 
 #[test]
+fn startup_windows_are_created_hidden_with_a_painted_background() {
+    let conf: serde_json::Value = serde_json::from_str(TAURI_CONF).unwrap();
+    let main = &conf["app"]["windows"][0];
+    assert_eq!(main["label"], "main");
+    assert_eq!(main["visible"], serde_json::Value::Bool(false));
+    assert_eq!(main["focus"], serde_json::Value::Bool(false));
+    assert_eq!(main["backgroundColor"], "#e7e9ed");
+
+    let macos: serde_json::Value =
+        serde_json::from_str(include_str!("../tauri.macos.conf.json")).unwrap();
+    let mac_main = &macos["app"]["windows"][0];
+    assert_eq!(mac_main["label"], "main");
+    assert_eq!(mac_main["visible"], serde_json::Value::Bool(false));
+    assert_eq!(mac_main["focus"], serde_json::Value::Bool(false));
+    assert_eq!(mac_main["backgroundColor"], "#e7e9ed");
+}
+
+#[test]
 fn production_csp_blocks_remote_content_and_network_origins() {
     let conf: serde_json::Value = serde_json::from_str(TAURI_CONF).unwrap();
     let csp = conf["app"]["security"]["csp"].as_str().unwrap();

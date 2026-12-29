@@ -1,6 +1,8 @@
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import type { ReactElement, ReactNode } from "react";
+import { createContext, type ReactElement, type ReactNode, useContext } from "react";
 import { cn } from "@/lib/cn";
+
+const TooltipScopeContext = createContext(false);
 
 export interface TooltipProviderProps {
   children: ReactNode;
@@ -9,9 +11,11 @@ export interface TooltipProviderProps {
 
 export function TooltipProvider({ children, delayDuration = 400 }: TooltipProviderProps) {
   return (
-    <TooltipPrimitive.Provider delayDuration={delayDuration} skipDelayDuration={200}>
-      {children}
-    </TooltipPrimitive.Provider>
+    <TooltipScopeContext.Provider value={true}>
+      <TooltipPrimitive.Provider delayDuration={delayDuration} skipDelayDuration={200}>
+        {children}
+      </TooltipPrimitive.Provider>
+    </TooltipScopeContext.Provider>
   );
 }
 
@@ -24,7 +28,8 @@ export interface TooltipProps {
 }
 
 export function Tooltip({ content, children, side = "bottom", shortcut, className }: TooltipProps) {
-  return (
+  const inProvider = useContext(TooltipScopeContext);
+  const root = (
     <TooltipPrimitive.Root>
       <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
@@ -42,5 +47,13 @@ export function Tooltip({ content, children, side = "bottom", shortcut, classNam
         </TooltipPrimitive.Content>
       </TooltipPrimitive.Portal>
     </TooltipPrimitive.Root>
+  );
+  if (inProvider) return root;
+  // Radix requires a provider ancestor; fall back to a local one so isolated
+  // primitives (tests, dialogs rendered standalone) still work.
+  return (
+    <TooltipPrimitive.Provider delayDuration={400} skipDelayDuration={200}>
+      {root}
+    </TooltipPrimitive.Provider>
   );
 }

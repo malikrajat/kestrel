@@ -94,6 +94,11 @@ test.describe("Explorer selection and command surface", () => {
     await expect(rename).toBeDisabled();
     await expect(remove).toBeDisabled();
     await expect(cut).toHaveAttribute("title", "Cut (Ctrl+X)");
+    // Disabled toolbar actions still show an explanatory hover tooltip.
+    await cut.locator("..").hover();
+    const cutTooltip = page.getByRole("tooltip");
+    await expect(cutTooltip).toContainText("Cut");
+    await expect(cutTooltip).toContainText("Ctrl+X");
 
     const notes = page.getByTestId("details-view").locator("[data-entry-id]", {
       hasText: "notes.txt",

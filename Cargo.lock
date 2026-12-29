@@ -2462,7 +2462,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-archive"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "flate2",
  "kestrel-core",
@@ -2478,7 +2478,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "libc",
  "serde",
@@ -2489,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-desktop"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.23.1",
  "drag",
@@ -2534,7 +2534,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-fs-local"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "kestrel-core",
  "notify",
@@ -2544,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-metadata"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "image",
  "serde",
@@ -2554,7 +2554,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-ops"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "flate2",
  "kestrel-archive",
@@ -2577,7 +2577,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-platform-linux"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "gtk",
  "kestrel-core",
@@ -2590,7 +2590,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-platform-macos"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "core-foundation",
  "image",
@@ -2609,7 +2609,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-platform-win"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -2624,7 +2624,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-power"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.23.1",
  "crc32fast",
@@ -2640,7 +2640,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-preview"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -2656,7 +2656,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-search"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "flate2",
  "kestrel-core",
@@ -2674,7 +2674,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-transfer"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "hex",
  "kestrel-core",
@@ -2692,7 +2692,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-volume"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.23.1",
  "ext4-view",
@@ -2715,7 +2715,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-volume-helper"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.23.1",
  "flate2",

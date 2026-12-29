@@ -57,6 +57,34 @@ describe("UI primitives", () => {
     expect(onClick).toHaveBeenCalledTimes(2);
   });
 
+  it("shows tooltips for enabled and disabled icon buttons with shortcut hints", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <TooltipProvider delayDuration={0}>
+        <IconButton label="Cut" tooltip="Cut (Ctrl+X)">
+          <span>✂</span>
+        </IconButton>
+      </TooltipProvider>,
+    );
+    await user.hover(screen.getByRole("button", { name: "Cut" }));
+    const cutTip = await screen.findByRole("tooltip");
+    expect(cutTip).toHaveTextContent("Cut");
+    expect(cutTip).toHaveTextContent("Ctrl+X");
+    unmount();
+
+    render(
+      <TooltipProvider delayDuration={0}>
+        <IconButton label="Paste" tooltip="Paste (Ctrl+V)" disabled>
+          <span>📋</span>
+        </IconButton>
+      </TooltipProvider>,
+    );
+    await user.hover(screen.getByRole("button", { name: "Paste" }));
+    const pasteTip = await screen.findByRole("tooltip");
+    expect(pasteTip).toHaveTextContent("Paste");
+    expect(pasteTip).toHaveTextContent("Ctrl+V");
+  });
+
   it("renders labelled inputs with hints and error states", () => {
     render(<Input label="Folder name" hint="Used for new folders" />);
     const input = screen.getByLabelText("Folder name");

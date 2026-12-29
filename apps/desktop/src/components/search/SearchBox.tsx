@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ClockIcon, SearchIcon, XIcon } from "@/components/icons";
-import { IconButton, Spinner } from "@/components/ui";
+import { IconButton, Spinner, Tooltip } from "@/components/ui";
 import { t } from "@/i18n";
 import { type DefaultOp, QUERY_SYNTAX_HELP, validateQuery } from "@/lib/search/query";
 import {
@@ -421,7 +421,7 @@ export function SearchBox() {
           label={t("search.recent.label")}
           tooltip={t("search.recent.label")}
           data-testid="recent-searches-button"
-          className="hidden xl:inline-flex"
+          wrapperClassName="hidden xl:inline-flex"
           onClick={() => setDropdownOpen((open) => !open)}
         >
           <ClockIcon size={12} />
@@ -432,39 +432,41 @@ export function SearchBox() {
           tooltip={t("search.help")}
           data-testid="search-help-button"
           active={helpOpen}
-          className="hidden 2xl:inline-flex"
+          wrapperClassName="hidden 2xl:inline-flex"
           onClick={() => setHelpOpen((open) => !open)}
         >
           <span className="text-[length:var(--text-xs)] font-semibold">?</span>
         </IconButton>
-        <button
-          type="button"
-          data-testid="search-match-toggle"
-          aria-label={`${t("search.match.label")}: ${
-            matchMode === "all" ? t("search.match.all") : t("search.match.any")
-          }`}
-          title={t("search.match.label")}
-          onClick={toggleMatchMode}
-          className="hidden h-7 min-w-7 shrink-0 cursor-pointer rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] 2xl:block"
-        >
-          {matchMode === "all" ? t("search.match.all") : t("search.match.any")}
-        </button>
+        <Tooltip content={t("search.match.label")}>
+          <button
+            type="button"
+            data-testid="search-match-toggle"
+            aria-label={`${t("search.match.label")}: ${
+              matchMode === "all" ? t("search.match.all") : t("search.match.any")
+            }`}
+            onClick={toggleMatchMode}
+            className="hidden h-7 min-w-7 shrink-0 cursor-pointer rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] 2xl:block"
+          >
+            {matchMode === "all" ? t("search.match.all") : t("search.match.any")}
+          </button>
+        </Tooltip>
       </div>
 
-      <select
-        aria-label={t("search.scope.label")}
-        data-testid="search-scope"
-        value={scopeKind}
-        onChange={(event) => changeScope(event.target.value as SearchScopeKind)}
-        title={t("search.scope.label")}
-        className="h-[var(--control-height)] w-[116px] max-w-[150px] shrink-0 cursor-pointer rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 text-[length:var(--text-xs)] text-[var(--text-secondary)] focus-visible:border-[var(--accent)]"
-      >
-        <option value="current">{t("search.scope.thisFolder")}</option>
-        <option value="current-and-subfolders">{t("search.scope.thisFolderSubfolders")}</option>
-        <option value="home">{t("search.scope.home")}</option>
-        <option value="all-indexed">{t("search.scope.allIndexed")}</option>
-        <option value="custom">{t("search.scope.custom")}</option>
-      </select>
+      <Tooltip content={t("search.scope.label")}>
+        <select
+          aria-label={t("search.scope.label")}
+          data-testid="search-scope"
+          value={scopeKind}
+          onChange={(event) => changeScope(event.target.value as SearchScopeKind)}
+          className="h-[var(--control-height)] w-[116px] max-w-[150px] shrink-0 cursor-pointer rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 text-[length:var(--text-xs)] text-[var(--text-secondary)] focus-visible:border-[var(--accent)]"
+        >
+          <option value="current">{t("search.scope.thisFolder")}</option>
+          <option value="current-and-subfolders">{t("search.scope.thisFolderSubfolders")}</option>
+          <option value="home">{t("search.scope.home")}</option>
+          <option value="all-indexed">{t("search.scope.allIndexed")}</option>
+          <option value="custom">{t("search.scope.custom")}</option>
+        </select>
+      </Tooltip>
 
       {showSuggestions ? (
         <div

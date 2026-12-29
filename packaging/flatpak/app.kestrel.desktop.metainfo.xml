@@ -34,6 +34,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="2.1.0" date="2026-12-29">
+      <description>
+        <p>Kestrel 2.1.0: clearer header and command bar at reduced window sizes with distinct toolbar icons and hover tooltips on every header control, plus read-only Git working-copy context, a dedicated administrator confirmation dialog, and flicker-free restored-window startup.</p>
+      </description>
+    </release>
     <release version="2.0.0" date="2026-12-26">
       <description>
         <p>Kestrel 2.0.0: major release with macOS universal support, dramatically faster indexed search and 100k-folder indexing (schema v2), Flatpak packaging, plugin providers and actions, folder sync apply with undo, WSL management, pinned and recent copy/move destinations, and the 2026-12-26 reliability and security follow-ups.</p>

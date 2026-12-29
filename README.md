@@ -133,7 +133,7 @@ Raw data: [`docs/qa/performance.md`](docs/qa/performance.md) · [`docs/qa/indexe
 
 ## Install
 
-Kestrel 2.0.0 is the current release line in this repository. Pick the download for your OS; every option ships the same features and settings.
+Kestrel 2.1.0 is the current release line in this repository. Pick the download for your OS; every option ships the same features and settings.
 
 ### Windows 11
 

@@ -868,6 +868,9 @@ export const api = {
   syncWindowTheme(dark: boolean, highContrast: boolean): Promise<null> {
     return invokeCommand("sync_window_theme", { dark, highContrast });
   },
+  showWindowReady(): Promise<null> {
+    return invokeCommand("show_window_ready", undefined);
+  },
   flashTaskbar(): Promise<boolean> {
     return invokeCommand("flash_taskbar", undefined);
   },

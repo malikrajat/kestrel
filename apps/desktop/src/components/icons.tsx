@@ -220,6 +220,95 @@ export const PanelRightIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const PreviewPaneIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+    <path d="M6.5 2.5v11" />
+    <path d="M8.4 8s1.1-1.6 2.3-1.6S13 8 13 8s-1.1 1.6-2.3 1.6S8.4 8 8.4 8Z" />
+    <circle cx="10.7" cy="8" r="0.55" fill="currentColor" stroke="none" />
+  </Icon>
+);
+
+export const DetailsPaneIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+    <path d="M8.5 2.5v11M10.5 6h1.5M10.5 8h1.5M10.5 10h1.5" />
+  </Icon>
+);
+
+export const SplitPanesIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2" y="2.5" width="5" height="11" rx="1.2" />
+    <rect x="9" y="2.5" width="5" height="11" rx="1.2" />
+  </Icon>
+);
+
+export const ViewMenuIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+    <path d="M2 6h12M6.5 6v7.5" />
+  </Icon>
+);
+
+export const LayoutGridIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1" />
+    <rect x="9" y="2.2" width="4.8" height="4.8" rx="1" />
+    <rect x="2.2" y="9" width="4.8" height="4.8" rx="1" />
+    <rect x="9" y="9" width="4.8" height="4.8" rx="1" />
+  </Icon>
+);
+
+export const SortIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2.5 4h6M2.5 8h4M2.5 12h2.5" />
+    <path d="M11 3.2v9.6M8.9 5.3 11 3.2l2.1 2.1M8.9 10.7 11 12.8l2.1-2.1" />
+  </Icon>
+);
+
+export const CompassIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="8" cy="8" r="5.8" />
+    <path d="m10.4 5.6-1.5 3.3-3.3 1.5 1.5-3.3 3.3-1.5Z" />
+  </Icon>
+);
+
+export const CommandIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M10 4v8a2 2 0 1 0 2-2H4a2 2 0 1 0 2 2V4a2 2 0 1 0-2 2h8a2 2 0 1 0-2-2Z" />
+  </Icon>
+);
+
+export const BatchRenameIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2.5 4h5M2.5 7.5h3.5M2.5 11h2.5" />
+    <path d="m10.2 3.2 2.6 2.6-5.4 5.4-3.1.5.5-3.1 5.4-5.4Z" />
+  </Icon>
+);
+
+export const CopyPathIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2 5c0-.5.4-.9.9-.9h3l1.2 1.4h5.9c.5 0 .9.4.9.9v1.2" />
+    <path d="M2 5v6.6c0 .5.4.9.9.9h4.1" />
+    <rect x="8" y="7.8" width="6" height="6" rx="1.1" />
+    <path d="M10 10h2M10 11.7h1.4" />
+  </Icon>
+);
+
+export const ZapIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M9.2 1.8 3.2 9h4l-.6 5.2L12.8 7h-4l.4-5.2Z" />
+  </Icon>
+);
+
+export const HistoryIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 8a5 5 0 1 0 1.5-3.6" />
+    <path d="M3 3.2v2.6h2.6" />
+    <path d="M8 5.2V8l2.1 1.2" />
+  </Icon>
+);
+
 export const InfoIcon = (p: IconProps) => (
   <Icon {...p}>
     <circle cx="8" cy="8" r="5.8" />

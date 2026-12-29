@@ -103,6 +103,7 @@ export function AppShell() {
   const [detailsDraft, setDetailsDraft] = useState<number | null>(null);
   const [recoveryDismissed, setRecoveryDismissed] = useState(false);
   const updatesAutoChecked = useRef(false);
+  const windowRevealed = useRef(false);
   const platformAppearance = usePlatformStore((state) => state.appearance);
 
   useEffect(() => {
@@ -172,6 +173,21 @@ export function AppShell() {
         .catch(() => {});
     }
   }, [settings, platformAppearance?.dark, platformAppearance?.highContrast]);
+
+  // Native startup windows are created hidden so the saved position, size and
+  // maximized state are restored before anything is visible. Reveal the window
+  // once the shell (or its load-error screen) has real content to paint, so it
+  // appears directly on its restored monitor without a white box or a jump.
+  useEffect(() => {
+    if (windowRevealed.current) return;
+    const shellReady = settings !== null && appInfo !== null;
+    const loadFailed = status === "error" || loadError !== null;
+    if (!shellReady && !loadFailed) return;
+    windowRevealed.current = true;
+    void api.showWindowReady().catch((error) => {
+      console.warn("showWindowReady failed", error);
+    });
+  }, [settings, appInfo, status, loadError]);
 
   // Re-resolve system theme when the OS switches light/dark.
   useEffect(() => {

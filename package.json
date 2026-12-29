@@ -1,7 +1,7 @@
 {
   "name": "kestrel",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Kestrel — Windows power. Finder flow. Kestrel speed. Monorepo: Tauri 2 + Rust + React + TypeScript (Windows, Linux, macOS universal)",
   "license": "MIT",
   "packageManager": "pnpm@11.5.1",

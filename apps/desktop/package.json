@@ -1,7 +1,7 @@
 {
   "name": "@kestrel/desktop",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.1.0",
   "type": "module",
   "description": "Kestrel desktop UI (React + TypeScript + Vite inside Tauri 2) — Windows power. Finder flow. Kestrel speed. Windows, Linux and macOS universal.",
   "license": "MIT",

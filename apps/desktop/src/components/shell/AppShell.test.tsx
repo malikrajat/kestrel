@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "@/App";
+import { api } from "@/lib/ipc/client";
 import { createDefaultSettings, mockGetOpenedUrls, resetMockState } from "@/lib/ipc/mock";
 import { useSettingsStore } from "@/stores/settings";
 import { useToastStore } from "@/stores/toast";
@@ -33,6 +34,16 @@ describe("AppShell", () => {
     resetAll();
   });
 
+  it("signals native window readiness once after the shell renders", async () => {
+    const showWindowReady = vi.spyOn(api, "showWindowReady");
+    try {
+      await renderApp();
+      await waitFor(() => expect(showWindowReady).toHaveBeenCalledTimes(1));
+    } finally {
+      showWindowReady.mockRestore();
+    }
+  });
+
   it("renders title bar, command bar, sidebar, content and status bar", async () => {
     await renderApp();
     expect(screen.getByTestId("title-bar")).toBeInTheDocument();
@@ -46,6 +57,63 @@ describe("AppShell", () => {
     // Skip links and semantic landmarks exist for keyboard/screen-reader users.
     expect(screen.getByRole("button", { name: "Skip to main content" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Navigation sidebar" })).toBeInTheDocument();
+  });
+
+  it("uses distinct icons across header controls and explains disabled actions on hover", async () => {
+    const user = userEvent.setup();
+    await renderApp();
+    const controlIds = [
+      "toolbar-command-cut",
+      "toolbar-command-copy",
+      "toolbar-command-paste",
+      "toolbar-command-rename",
+      "toolbar-command-delete",
+      "toolbar-command-copy-path",
+      "toolbar-view-menu",
+      "toolbar-sort-menu",
+      "view-switcher",
+      "toolbar-command-split",
+      "toolbar-command-palette",
+      "toolbar-command-batch-rename",
+      "toolbar-command-power-tools",
+      "commandbar-quicklook",
+      "toolbar-command-sidebar",
+      "toolbar-command-preview",
+      "toolbar-command-details",
+      "toolbar-command-settings",
+    ];
+    const seen = new Map<string, string>();
+    for (const id of controlIds) {
+      const control = screen.getByTestId(id);
+      const icon = control.querySelector("svg")?.innerHTML ?? "";
+      expect(icon, `${id} renders an icon`).not.toBe("");
+      expect(seen.get(icon), `${id} duplicates the icon used by ${seen.get(icon)}`).toBeUndefined();
+      seen.set(icon, id);
+    }
+
+    // Disabled toolbar actions still show their explanation and shortcut on hover.
+    await user.hover(screen.getByTestId("toolbar-command-cut"));
+    const tooltip = await screen.findByRole("tooltip", {}, { timeout: 3000 });
+    expect(tooltip).toHaveTextContent("Cut");
+    expect(tooltip).toHaveTextContent("Ctrl+X");
+
+    // Header menu triggers and window controls expose accessible names too.
+    for (const name of [
+      /^Go$/,
+      /^New$/,
+      /^View$/,
+      /^Sort by$/,
+      /^View options$/,
+      /^Toggle sidebar/,
+      /^Toggle Preview pane/,
+      /^Toggle Details pane/,
+      /^Settings$/,
+      /^More actions$/,
+      /^New tab$/,
+      /^Minimize$/,
+    ]) {
+      expect(screen.getAllByRole("button", { name }).length).toBeGreaterThan(0);
+    }
   });
 
   it("shows Sponsor buttons in the title bar and Home and opens GitHub Sponsors", async () => {

@@ -3,7 +3,7 @@
   "specVersion": "1.5",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-26T17:50:52.115Z",
+    "timestamp": "2026-12-29T03:23:55Z",
     "tools": {
       "components": [
         {
@@ -20,9 +20,9 @@
     ],
     "component": {
       "type": "application",
-      "bom-ref": "pkg:generic/kestrel@2.0.0",
+      "bom-ref": "pkg:generic/kestrel@2.1.0",
       "name": "Kestrel",
-      "version": "2.0.0",
+      "version": "2.1.0",
       "licenses": [
         {
           "license": {
@@ -30,7 +30,7 @@
           }
         }
       ],
-      "purl": "pkg:generic/kestrel@2.0.0",
+      "purl": "pkg:generic/kestrel@2.1.0",
       "externalReferences": [
         {
           "type": "website",

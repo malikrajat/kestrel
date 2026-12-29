@@ -95,6 +95,15 @@ submission, privacy policy hosting and the Store validation checklist. Direct de
 NSIS setup; CI/release builds all three Windows artifacts, with the default Tauri config targeting MSI
 and explicit CLI flags adding NSIS/MSIX.
 
+**2026-12-29 v2.1.0 rebuild (minor version bump + header/command-bar fixes):** `pnpm build:exe` built
+`target/release/kestrel.exe` **16,638,976 bytes** (FileVersion/ProductVersion **2.1.0**) and `pnpm dist:win`
+(`tauri build --bundles nsis`) produced `target/release/bundle/nsis/Kestrel_2.1.0_x64-setup.exe`
+**6,360,469 bytes (6.07 MiB)** SHA-256
+`01806dda6d02d92afe71d9ab1b3245680dad8f7dc6447eff5827c73340028918` (FileVersion/ProductVersion 2.1.0),
+copied with `.sha256` to `artifacts/windows/Kestrel_2.1.0_x64-setup.exe`. `docs/release/sbom.cdx.json`
+regenerated for 2.1.0 (654 components: rust=592, npm=62, unknown=0). MSIX/MSI/Linux bundles were not rebuilt
+in this step.
+
 **2026-12-26 v2.0.0 rebuild (major version bump):** `pnpm --filter @kestrel/desktop tauri build --bundles nsis`
 was run with `CARGO_TARGET_DIR=target/rebuild-release` (Tauri resolves it under
 `apps/desktop/src-tauri/target/rebuild-release`, avoiding the then-running PID 17512 on

@@ -35,7 +35,20 @@ mod view_memory;
 use commands::AppState;
 use kestrel_core::AppPaths;
 use settings_store::SettingsStore;
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Manager, WebviewWindow};
+use tauri_plugin_window_state::StateFlags;
+
+/// How long a hidden startup window waits for the frontend readiness signal
+/// before it is revealed anyway so the app can never stay invisible.
+const WINDOW_REVEAL_FALLBACK: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Position, size, maximized/fullscreen and decoration state are restored while
+/// the window is still hidden. The VISIBLE flag is deliberately excluded: the
+/// window-state plugin would otherwise call `show()` and `set_focus()` before
+/// the webview has painted, causing the initial white flash and monitor jump.
+fn window_state_flags() -> StateFlags {
+    StateFlags::all() & !StateFlags::VISIBLE
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -122,8 +135,15 @@ pub fn run() {
         }));
     }
 
+    // Startup windows are created hidden and revealed by the frontend once the
+    // shell has painted. Do not let the window-state plugin save/restore the
+    // VISIBLE flag (restoring it calls show() before the webview is ready).
     let result = builder
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(window_state_flags())
+                .build(),
+        )
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             commands::get_app_info,
@@ -273,6 +293,7 @@ pub fn run() {
             commands::resolve_wsl_path,
             commands::open_wsl_terminal,
             commands::sync_window_theme,
+            commands::show_window_ready,
             commands::flash_taskbar,
             commands::list_recent_documents,
             commands::get_desktop_entry_status,
@@ -398,6 +419,7 @@ pub fn run() {
             schedule_trash_auto_purge(app.handle());
             schedule_automatic_maintenance(app.handle());
             commands::restore_saved_windows(app.handle());
+            reveal_hidden_main_window_fallback(app.handle());
             // Keep shell setup non-blocking: process spawning, COM and registry
             // work must not hold the main thread while the webview paints.
             let _ = std::thread::Builder::new()
@@ -753,6 +775,31 @@ fn schedule_automatic_maintenance(app: &tauri::AppHandle) {
     });
 }
 
+/// Reveals a still-hidden Kestrel window after a grace period. Windows are
+/// normally shown by `show_window_ready` once the shell has painted; this guard
+/// keeps the app reachable if the webview fails to load or the command is never
+/// called.
+pub(crate) fn schedule_window_reveal_fallback(window: WebviewWindow) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(WINDOW_REVEAL_FALLBACK).await;
+        if matches!(window.is_visible(), Ok(false)) {
+            tracing::warn!(
+                window = %window.label(),
+                "shell did not signal readiness; revealing hidden window"
+            );
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    });
+}
+
+/// Schedules the readiness fallback for the configured main window.
+fn reveal_hidden_main_window_fallback(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        schedule_window_reveal_fallback(window);
+    }
+}
+
 /// Runs Trash auto-purge on launch and periodically while the app is open.
 fn schedule_trash_auto_purge(app: &tauri::AppHandle) {
     use tauri::Manager;
@@ -784,4 +831,19 @@ fn schedule_trash_auto_purge(app: &tauri::AppHandle) {
             tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
         }
     });
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn window_state_restore_never_reveals_hidden_startup_windows() {
+        let flags = window_state_flags();
+        assert!(!flags.contains(StateFlags::VISIBLE));
+        assert!(flags.contains(StateFlags::POSITION));
+        assert!(flags.contains(StateFlags::SIZE));
+        assert!(flags.contains(StateFlags::MAXIMIZED));
+        assert!(flags.contains(StateFlags::FULLSCREEN));
+    }
 }

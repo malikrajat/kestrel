@@ -1298,7 +1298,7 @@ export async function mockInvoke(
       const repositoryUrl = githubRepo ? `https://github.com/${githubRepo}` : null;
       const info: AppInfo = {
         name: "Kestrel",
-        version: "2.0.0",
+        version: "2.1.0",
         bundleId: "app.kestrel.desktop",
         os: isWindowsUa() ? "windows" : "linux",
         arch: "x86_64",
@@ -1875,6 +1875,8 @@ export async function mockInvoke(
         path: args?.linuxPath ?? "/",
       });
       return null;
+    case "show_window_ready":
+      return null;
     case "sync_window_theme":
     case "flash_taskbar":
       return false;
@@ -2331,7 +2333,7 @@ export async function mockInvoke(
       if (!repository) {
         return {
           status: "not_configured",
-          currentVersion: "2.0.0",
+          currentVersion: "2.1.0",
           channel: settings.updates.channel,
           repository: "",
           checkedAtMs: Date.now(),
@@ -2340,7 +2342,7 @@ export async function mockInvoke(
       }
       return {
         status: "up_to_date",
-        currentVersion: "2.0.0",
+        currentVersion: "2.1.0",
         channel: settings.updates.channel,
         repository,
         checkedAtMs: Date.now(),

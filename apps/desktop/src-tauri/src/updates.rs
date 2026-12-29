@@ -1745,11 +1745,11 @@ mod tests {
         assert_eq!(err.code, ErrorCode::NetworkUnavailable);
 
         let body = release_json(
-            "v2.1.0",
+            "v2.2.0",
             false,
             &[(
-                "Kestrel_2.1.0_x64.msix",
-                "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_x64.msix",
+                "Kestrel_2.2.0_x64.msix",
+                "https://github.com/malikrajat/kestrel/releases/download/v2.2.0/Kestrel_2.2.0_x64.msix",
                 100,
                 None,
             )],
@@ -1838,24 +1838,24 @@ mod tests {
     #[test]
     fn chooses_universal_macos_dmg_asset() {
         let json = release_json(
-            "v2.1.0",
+            "v2.2.0",
             false,
             &[
                 (
-                    "Kestrel_2.1.0_x64.dmg",
-                    "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_x64.dmg",
+                    "Kestrel_2.2.0_x64.dmg",
+                    "https://github.com/malikrajat/kestrel/releases/download/v2.2.0/Kestrel_2.2.0_x64.dmg",
                     5_000_000,
                     None,
                 ),
                 (
-                    "Kestrel_2.1.0_universal.dmg",
-                    "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_universal.dmg",
+                    "Kestrel_2.2.0_universal.dmg",
+                    "https://github.com/malikrajat/kestrel/releases/download/v2.2.0/Kestrel_2.2.0_universal.dmg",
                     6_000_000,
                     None,
                 ),
                 (
-                    "Kestrel_2.1.0_aarch64.pkg",
-                    "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_aarch64.pkg",
+                    "Kestrel_2.2.0_aarch64.pkg",
+                    "https://github.com/malikrajat/kestrel/releases/download/v2.2.0/Kestrel_2.2.0_aarch64.pkg",
                     6_500_000,
                     None,
                 ),
@@ -1875,7 +1875,7 @@ mod tests {
             .unwrap();
             let asset = result.update.unwrap().asset.unwrap();
             assert_eq!(asset.kind, "dmg");
-            assert_eq!(asset.name, "Kestrel_2.1.0_universal.dmg", "arch {arch}");
+            assert_eq!(asset.name, "Kestrel_2.2.0_universal.dmg", "arch {arch}");
         }
     }
 
@@ -2049,12 +2049,12 @@ mod tests {
     ) -> (serde_json::Value, String) {
         let digest = sha256_hex(payload);
         let asset_url =
-            "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_x64-setup.exe";
+            "https://github.com/malikrajat/kestrel/releases/download/v2.2.0/Kestrel_2.2.0_x64-setup.exe";
         let artifact_signature =
             crate::update_signing::sign_bytes(keypair, &hex::decode(&digest).expect("digest hex"));
         let body = serde_json::json!({
             "schemaVersion": 1,
-            "version": "2.1.0",
+            "version": "2.2.0",
             "channel": "stable",
             "publishedAt": "2026-12-26T12:00:00Z",
             "notes": "Signed release notes",
@@ -2085,16 +2085,16 @@ mod tests {
         let (keypair, public_key) = crate::update_signing::test_keypair();
         let payload = b"signed-installer-payload";
         let manifest_url =
-            "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/update-manifest.json";
+            "https://github.com/malikrajat/kestrel/releases/download/v2.2.0/update-manifest.json";
         let (manifest, signature) = signed_manifest_fixture(&keypair, payload, manifest_url);
         let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
         let release = release_json(
-            "v2.1.0",
+            "v2.2.0",
             false,
             &[
                 (
-                    "Kestrel_2.1.0_x64-setup.exe",
-                    "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_x64-setup.exe",
+                    "Kestrel_2.2.0_x64-setup.exe",
+                    "https://github.com/malikrajat/kestrel/releases/download/v2.2.0/Kestrel_2.2.0_x64-setup.exe",
                     payload.len() as u64,
                     Some("sha256:1111111111111111111111111111111111111111111111111111111111111111"),
                 ),
@@ -2140,7 +2140,7 @@ mod tests {
         .unwrap();
         let update = result.update.unwrap();
         let asset = update.asset.unwrap();
-        assert_eq!(asset.name, "Kestrel_2.1.0_x64-setup.exe");
+        assert_eq!(asset.name, "Kestrel_2.2.0_x64-setup.exe");
         assert_eq!(asset.sha256.as_deref(), Some(sha256_hex(payload).as_str()));
         assert_eq!(asset.signature.as_deref(), Some(signature.as_str()));
         assert!(asset.recommended);
@@ -2170,11 +2170,11 @@ mod tests {
     fn signed_manifest_requires_manifest_asset_when_key_configured() {
         let (_keypair, public_key) = crate::update_signing::test_keypair();
         let release = release_json(
-            "v2.1.0",
+            "v2.2.0",
             false,
             &[(
-                "Kestrel_2.1.0_x64-setup.exe",
-                "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_x64-setup.exe",
+                "Kestrel_2.2.0_x64-setup.exe",
+                "https://github.com/malikrajat/kestrel/releases/download/v2.2.0/Kestrel_2.2.0_x64-setup.exe",
                 100,
                 None,
             )],
@@ -2203,10 +2203,10 @@ mod tests {
         let digest = sha256_hex(payload);
         let signature = crate::update_signing::sign_bytes(&keypair, &hex::decode(&digest).unwrap());
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("Kestrel_2.1.0_x64-setup.exe");
+        let file = dir.path().join("Kestrel_2.2.0_x64-setup.exe");
         let signed_asset = UpdateAsset {
-            name: "Kestrel_2.1.0_x64-setup.exe".into(),
-            url: "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_x64-setup.exe".into(),
+            name: "Kestrel_2.2.0_x64-setup.exe".into(),
+            url: "https://github.com/malikrajat/kestrel/releases/download/v2.2.0/Kestrel_2.2.0_x64-setup.exe".into(),
             size_bytes: payload.len() as u64,
             sha256: Some(digest.clone()),
             kind: "exe".into(),

@@ -2402,7 +2402,7 @@
     "whatsNew1": "Kestrel 2.0.0: dramatically faster indexed search and large-folder indexing (100k entries index ~8x faster, typical queries now well under 200 ms) with automatic index schema migration.",
     "whatsNew2": "Native macOS universal app (Apple Silicon + Intel) alongside Windows and Linux, plus local Flatpak packaging and an expanded platform toolkit.",
     "whatsNew3": "Plugin actions and providers in context menus, Quick Look, Details columns and archive browsing; two-way folder sync apply with Undo; WSL distro create/import/export/unregister; pinned and recent Copy/Move destinations.",
-    "whatsNew4": "Major release 2.0.0 with refreshed version metadata, onboarding notes, SBOM and a new Windows executable/installer.",
+    "whatsNew4": "Kestrel 2.1.0: distinct icons and hover tooltips across the title bar, command bar and toolbar at every window width, plus read-only Git working-copy context, administrator confirmation, and flicker-free restored-window startup.",
     "skip": "Skip for now",
     "finish": "Finish setup",
     "tourTitle": "Quick tour (optional)",
