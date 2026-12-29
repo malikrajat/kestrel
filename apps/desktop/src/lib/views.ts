@@ -1,5 +1,6 @@
 // Phase 3 view architecture: shared types, defaults and metadata (item 3.01/3.15).
 
+import type { MessageKey } from "@/i18n";
 import type {
   ColumnConfig,
   FolderViewPrefs,
@@ -10,6 +11,7 @@ import type {
   Settings,
   TextSizeKey,
   ViewMode,
+  ViewPreset,
 } from "@/lib/ipc/types";
 
 export type {
@@ -57,11 +59,12 @@ export interface TabViewPrefs {
   columnWidth: number;
   columnWidths: Record<string, number>;
   galleryZoom: number;
+  presetId: string | null;
 }
 
 export interface ViewDefinition {
   id: ViewMode;
-  labelKey: string;
+  labelKey: MessageKey;
   supportsGrouping: boolean;
   supportsStacks: boolean;
 }
@@ -130,7 +133,7 @@ export function viewDefinition(mode: ViewMode): ViewDefinition {
   return VIEW_DEFINITIONS.find((view) => view.id === mode) ?? DEFAULT_VIEW_DEFINITION;
 }
 
-export const SORT_KEYS: { key: SortKey; labelKey: string }[] = [
+export const SORT_KEYS: { key: SortKey; labelKey: MessageKey }[] = [
   { key: "name", labelKey: "browser.sort.name" },
   { key: "modified", labelKey: "browser.sort.modified" },
   { key: "created", labelKey: "browser.sort.created" },
@@ -146,7 +149,7 @@ export const SORT_KEYS: { key: SortKey; labelKey: string }[] = [
   { key: "ratio", labelKey: "browser.sort.ratio" },
 ];
 
-export const GROUP_KEYS: { key: GroupKey; labelKey: string }[] = [
+export const GROUP_KEYS: { key: GroupKey; labelKey: MessageKey }[] = [
   { key: "none", labelKey: "browser.group.none" },
   { key: "kind", labelKey: "browser.group.kind" },
   { key: "modified", labelKey: "browser.group.modified" },
@@ -157,7 +160,7 @@ export const GROUP_KEYS: { key: GroupKey; labelKey: string }[] = [
   { key: "location", labelKey: "browser.group.location" },
 ];
 
-export const ICON_SIZES: Record<IconSizeKey, { px: number; labelKey: string }> = {
+export const ICON_SIZES: Record<IconSizeKey, { px: number; labelKey: MessageKey }> = {
   small: { px: 16, labelKey: "browser.iconSize.small" },
   medium: { px: 48, labelKey: "browser.iconSize.medium" },
   large: { px: 96, labelKey: "browser.iconSize.large" },
@@ -166,26 +169,29 @@ export const ICON_SIZES: Record<IconSizeKey, { px: number; labelKey: string }> =
 
 export const ICON_SIZE_ORDER: IconSizeKey[] = ["small", "medium", "large", "xlarge"];
 
-export const TEXT_SIZES: Record<TextSizeKey, { px: number; lines: number; labelKey: string }> = {
-  small: { px: 11, lines: 2, labelKey: "browser.textSize.small" },
-  medium: { px: 12, lines: 2, labelKey: "browser.textSize.medium" },
-  large: { px: 14, lines: 3, labelKey: "browser.textSize.large" },
-};
+export const TEXT_SIZES: Record<TextSizeKey, { px: number; lines: number; labelKey: MessageKey }> =
+  {
+    small: { px: 11, lines: 2, labelKey: "browser.textSize.small" },
+    medium: { px: 12, lines: 2, labelKey: "browser.textSize.medium" },
+    large: { px: 14, lines: 3, labelKey: "browser.textSize.large" },
+  };
 
 export const TEXT_SIZE_ORDER: TextSizeKey[] = ["small", "medium", "large"];
 
-export const GRID_SPACING: Record<GridSpacingKey, { gap: number; pad: number; labelKey: string }> =
-  {
-    compact: { gap: 4, pad: 8, labelKey: "browser.spacing.compact" },
-    normal: { gap: 12, pad: 16, labelKey: "browser.spacing.normal" },
-    wide: { gap: 24, pad: 24, labelKey: "browser.spacing.wide" },
-  };
+export const GRID_SPACING: Record<
+  GridSpacingKey,
+  { gap: number; pad: number; labelKey: MessageKey }
+> = {
+  compact: { gap: 4, pad: 8, labelKey: "browser.spacing.compact" },
+  normal: { gap: 12, pad: 16, labelKey: "browser.spacing.normal" },
+  wide: { gap: 24, pad: 24, labelKey: "browser.spacing.wide" },
+};
 
 export const GRID_SPACING_ORDER: GridSpacingKey[] = ["compact", "normal", "wide"];
 
 export interface ColumnDefinition {
   id: string;
-  labelKey: string;
+  labelKey?: MessageKey;
   defaultWidth: number;
   minWidth: number;
   align: "left" | "right";
@@ -361,8 +367,8 @@ export const TEXT_SIZE_SET = new Set(TEXT_SIZE_ORDER);
 export const GRID_SPACING_SET = new Set(GRID_SPACING_ORDER);
 export const VIEW_ID_SET = new Set<ViewMode>(VIEW_IDS);
 
-export function defaultColumns(): ColumnConfig[] {
-  return COLUMN_DEFINITIONS.map((definition) => ({
+export function defaultColumns(extraDefinitions: ColumnDefinition[] = []): ColumnConfig[] {
+  return [...COLUMN_DEFINITIONS, ...extraDefinitions].map((definition) => ({
     id: definition.id,
     width: definition.defaultWidth,
     visible: definition.defaultVisible,
@@ -373,20 +379,39 @@ export function columnDefinition(id: string): ColumnDefinition | undefined {
   return COLUMN_DEFINITIONS.find((definition) => definition.id === id);
 }
 
-export function normalizeColumns(input: unknown): ColumnConfig[] {
-  const defaults = defaultColumns();
+const FALLBACK_PLUGIN_COLUMN: Pick<ColumnDefinition, "defaultWidth" | "minWidth"> = {
+  defaultWidth: 150,
+  minWidth: 80,
+};
+
+export function normalizeColumns(
+  input: unknown,
+  extraDefinitions: ColumnDefinition[] = [],
+): ColumnConfig[] {
+  const extraById = new Map(extraDefinitions.map((definition) => [definition.id, definition]));
+  const defaults = defaultColumns(extraDefinitions);
   if (!Array.isArray(input)) return defaults;
   const byId = new Map<string, ColumnConfig>();
   for (const raw of input) {
     if (!raw || typeof raw !== "object") continue;
     const item = raw as Partial<ColumnConfig>;
     if (typeof item.id !== "string") continue;
-    const definition = columnDefinition(item.id);
-    if (!definition) continue;
+    const definition = columnDefinition(item.id) ?? extraById.get(item.id);
+    const fallback =
+      definition ??
+      (item.id.startsWith("plugin:")
+        ? {
+            ...FALLBACK_PLUGIN_COLUMN,
+            id: item.id,
+            align: "left" as const,
+            defaultVisible: false,
+          }
+        : undefined);
+    if (!fallback) continue;
     const width =
       typeof item.width === "number" && Number.isFinite(item.width)
-        ? Math.max(definition.minWidth, Math.min(900, Math.round(item.width)))
-        : definition.defaultWidth;
+        ? Math.max(fallback.minWidth, Math.min(900, Math.round(item.width)))
+        : fallback.defaultWidth;
     byId.set(item.id, { id: item.id, width, visible: item.visible !== false });
   }
   // Preserve stored order and append any newly introduced columns at the end.
@@ -428,6 +453,7 @@ export function defaultTabViewPrefs(settings: Settings | null | undefined): TabV
     columnWidth: 240,
     columnWidths: {},
     galleryZoom: 1,
+    presetId: null,
   };
 }
 
@@ -486,6 +512,11 @@ export function applyFolderPrefs(
   if (typeof prefs.galleryZoom === "number" && Number.isFinite(prefs.galleryZoom)) {
     next.galleryZoom = Math.max(0.5, Math.min(4, prefs.galleryZoom));
   }
+  if (prefs.presetId === null) {
+    next.presetId = null;
+  } else if (typeof prefs.presetId === "string" && prefs.presetId.trim()) {
+    next.presetId = prefs.presetId;
+  }
   return next;
 }
 
@@ -509,6 +540,21 @@ export function prefsToFolderMemory(prefs: TabViewPrefs): FolderViewPrefs {
     columnWidth: prefs.columnWidth,
     columnWidths: prefs.columnWidths,
     galleryZoom: prefs.galleryZoom,
+    presetId: prefs.presetId,
+  };
+}
+
+/** Patch fields for applying a named view preset to the active tab. */
+export function viewPresetFields(preset: ViewPreset): Partial<TabViewPrefs> {
+  return {
+    viewMode: preset.viewMode,
+    iconSize: preset.iconSize,
+    textSize: preset.textSize,
+    gridSpacing: preset.gridSpacing,
+    sortKey: SORT_KEYS_SET.has(preset.sortKey as SortKey) ? (preset.sortKey as SortKey) : "name",
+    sortDir: preset.sortDir === "desc" ? "desc" : "asc",
+    groupBy: GROUP_KEYS_SET.has(preset.groupBy as GroupKey) ? preset.groupBy : "none",
+    stacks: preset.stacks === true,
   };
 }
 

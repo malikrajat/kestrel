@@ -8,6 +8,7 @@ import {
   FolderIcon,
   GitHubIcon,
   GlobeIcon,
+  HeartIcon,
   KestrelLogo,
   MailIcon,
   RefreshIcon,
@@ -18,6 +19,7 @@ import { formatBytes, formatDate, t } from "@/i18n";
 import { DEVELOPER_PROFILE } from "@/lib/developerProfile";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import type { AppInfo, Settings, UpdateInfo } from "@/lib/ipc/types";
+import { openSponsorPage } from "@/lib/sponsor";
 import { useSettingsStore } from "@/stores/settings";
 import { useToastStore } from "@/stores/toast";
 import { useUpdatesStore } from "@/stores/updates";
@@ -354,6 +356,38 @@ export function AboutPanel() {
               {t("settings.about.reportBug")}
             </Button>
           ) : null}
+        </div>
+      </section>
+
+      <section
+        data-testid="about-sponsor"
+        className="flex flex-wrap items-start gap-3 rounded-[var(--radius-lg)] border border-[var(--sponsor-border)] bg-[var(--sponsor-soft)] p-4"
+      >
+        <span
+          aria-hidden="true"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--sponsor-ink)] shadow-[var(--shadow-sm)]"
+        >
+          <HeartIcon size={17} />
+        </span>
+        <div className="min-w-[220px] flex-1">
+          <h3 className="text-[length:var(--text-md)] font-semibold text-[var(--text-primary)]">
+            {t("settings.about.sponsorHeading")}
+          </h3>
+          <p className="mt-1 text-[length:var(--text-xs)] leading-4 text-[var(--text-secondary)]">
+            {t("settings.about.sponsorNote")}
+          </p>
+          <div className="mt-2.5">
+            <Button
+              size="sm"
+              variant="sponsor"
+              data-testid="about-sponsor-button"
+              onClick={() => void openSponsorPage()}
+            >
+              <HeartIcon size={13} />
+              {t("settings.about.sponsorButton")}
+              <ExternalLinkIcon size={11} />
+            </Button>
+          </div>
         </div>
       </section>
 

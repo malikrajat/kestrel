@@ -1,6 +1,7 @@
 // Drag preview, right-button drag menu and Trash confirmation dialog
 // (Phase 4, items 4.07/4.10/4.13/4.15).
 
+import { type KeyboardEvent, useEffect, useRef } from "react";
 import { FileIcon, FolderIcon, ScissorsIcon, TrashIcon } from "@/components/icons";
 import { Button, Dialog, DialogContent, DialogFooter } from "@/components/ui";
 import { t } from "@/i18n";
@@ -26,6 +27,43 @@ export function DragOverlay() {
   const springStack = useDragStore((state) => state.springStack);
   const rightDropMenu = useDragStore((state) => state.rightDropMenu);
   const pendingTrash = useDragStore((state) => state.pendingTrash);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!rightDropMenu) return;
+    menuRef.current?.querySelector<HTMLButtonElement>("button[role='menuitem']")?.focus();
+  }, [rightDropMenu]);
+
+  const handleMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>(
+        "button[role='menuitem']:not(:disabled)",
+      ) ?? [],
+    );
+    if (items.length === 0) return;
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "Escape") {
+      event.preventDefault();
+      cancelRightDrop();
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      const next =
+        current < 0
+          ? delta > 0
+            ? 0
+            : items.length - 1
+          : (current + delta + items.length) % items.length;
+      items[next]?.focus();
+      return;
+    }
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      items[event.key === "Home" ? 0 : items.length - 1]?.focus();
+    }
+  };
 
   return (
     <>
@@ -76,7 +114,10 @@ export function DragOverlay() {
 
       {rightDropMenu ? (
         <div
+          ref={menuRef}
           role="menu"
+          aria-label={t("browser.drag.menuLabel")}
+          onKeyDown={handleMenuKeyDown}
           data-testid="right-drag-menu"
           className="surface-popover fixed z-[var(--z-dropdown)] min-w-[220px] animate-pop-in p-1"
           style={{ left: Math.min(rightDropMenu.x, window.innerWidth - 236), top: rightDropMenu.y }}

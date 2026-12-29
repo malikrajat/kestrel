@@ -9,6 +9,7 @@ import {
   ShieldCheckIcon,
   TrashIcon,
 } from "@/components/icons";
+import { ElevationConfirmDialog } from "@/components/operations/ElevationConfirmDialog";
 import { Button, Checkbox, Dialog, DialogContent, DialogFooter } from "@/components/ui";
 import { formatBytes, formatDate, t } from "@/i18n";
 import type { ConflictAction, ErrorAction, OperationJob } from "@/lib/ipc/types";
@@ -182,10 +183,9 @@ function ConflictDialog({ job }: { job: OperationJob }) {
 function ErrorDialog({ job }: { job: OperationJob }) {
   const prompt = job.pendingError;
   const resolveError = useOperationsStore((state) => state.resolveError);
-  const [elevateConfirm, setElevateConfirm] = useState(false);
+  const requestRetryElevated = useOperationsStore((state) => state.requestRetryElevated);
   if (!prompt) return null;
   const choose = (action: ErrorAction) => {
-    setElevateConfirm(false);
     void resolveError(job.id, { errorId: prompt.id, action });
   };
   return (
@@ -225,43 +225,6 @@ function ErrorDialog({ job }: { job: OperationJob }) {
               </pre>
             ) : null}
           </div>
-          {elevateConfirm ? (
-            <div
-              className="animate-pop-in mt-3 rounded-[var(--radius-lg)] border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-3.5 shadow-[var(--shadow-sm)]"
-              data-testid="elevate-confirm"
-            >
-              <div className="flex items-start gap-3">
-                <span
-                  aria-hidden="true"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--warning)]/15 text-[var(--warning)]"
-                >
-                  <ShieldCheckIcon size={17} />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[length:var(--text-md)] font-semibold leading-5 text-[var(--text-primary)]">
-                    {t("operations.error.elevateConfirmTitle")}
-                  </p>
-                  <p className="mt-1 text-[length:var(--text-sm)] leading-5 text-[var(--text-secondary)] [overflow-wrap:anywhere]">
-                    {t("operations.error.elevateConfirmBody", { path: prompt.path })}
-                  </p>
-                  <div className="mt-3 flex items-center justify-end gap-2">
-                    <Button variant="secondary" size="sm" onClick={() => setElevateConfirm(false)}>
-                      {t("operations.error.back")}
-                    </Button>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      data-testid="elevate-confirm-button"
-                      onClick={() => choose("retryElevated")}
-                    >
-                      <ShieldCheckIcon size={14} />
-                      {t("operations.error.continueElevated")}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : null}
         </div>
         <DialogFooter>
           <Button
@@ -293,7 +256,7 @@ function ErrorDialog({ job }: { job: OperationJob }) {
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => setElevateConfirm(true)}
+              onClick={() => requestRetryElevated(job.id, prompt.id)}
               data-testid="error-retry-elevated"
             >
               <ShieldCheckIcon size={14} />
@@ -392,6 +355,51 @@ function PermanentDeleteDialog() {
   );
 }
 
+function VolumeDeleteDialog() {
+  const pending = useOperationsStore((state) => state.pendingVolumeDelete);
+  const confirm = useOperationsStore((state) => state.confirmVolumeDelete);
+  const cancel = useOperationsStore((state) => state.cancelVolumeDelete);
+  if (!pending) return null;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) cancel();
+      }}
+    >
+      <DialogContent
+        size="sm"
+        title={t("phase15.volumeBrowser.deleteConfirmTitle")}
+        description={t("phase15.volumeBrowser.deleteConfirmBody", {
+          count: pending.entries.length,
+          size: formatBytes(pending.totalSize),
+        })}
+        tone="danger"
+        icon={<TrashIcon size={18} />}
+        data-testid="volume-delete-dialog"
+      >
+        <div className="px-5 pb-2 text-[length:var(--text-xs)] text-[var(--text-secondary)]">
+          {pending.entries.slice(0, 8).join(", ")}
+          {pending.entries.length > 8 ? `… (+${pending.entries.length - 8})` : ""}
+        </div>
+        <DialogFooter>
+          <Button variant="secondary" size="sm" onClick={cancel} data-testid="volume-delete-cancel">
+            {t("common.cancel")}
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            data-testid="volume-delete-confirm"
+            onClick={() => void confirm()}
+          >
+            {t("phase15.volumeBrowser.deleteConfirmAction")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function RecoveryDialog() {
   const recovery = useOperationsStore((state) => state.recovery);
   const dismiss = useOperationsStore((state) => state.dismissRecovery);
@@ -471,7 +479,9 @@ export function OperationOverlays() {
         <ErrorDialog key={errorJob.pendingError?.id} job={errorJob} />
       ) : null}
       <PermanentDeleteDialog />
+      <VolumeDeleteDialog />
       <CancelConfirmDialog />
+      <ElevationConfirmDialog />
     </>
   );
 }

@@ -33,6 +33,15 @@ fn default_slideshow_ms() -> u32 {
     3000
 }
 
+/// Native-style keymap default: macOS-style on Macs, Windows/PC elsewhere.
+pub fn default_keyboard_preset() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos-style"
+    } else {
+        "windows"
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GeneralSettings {
@@ -310,6 +319,15 @@ impl Default for BookmarkDefinition {
     }
 }
 
+/// A pinned folder shown in the Copy to…/Move to… destination picker.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DestinationPin {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ViewPreset {
@@ -353,6 +371,8 @@ pub struct ExtrasSettings {
     pub workspaces: Vec<WorkspaceDefinition>,
     pub bookmarks: Vec<BookmarkDefinition>,
     pub view_presets: Vec<ViewPreset>,
+    pub pinned_destinations: Vec<DestinationPin>,
+    pub recent_destinations: Vec<String>,
 }
 
 impl Default for ExtrasSettings {
@@ -363,6 +383,8 @@ impl Default for ExtrasSettings {
             workspaces: Vec::new(),
             bookmarks: Vec::new(),
             view_presets: Vec::new(),
+            pinned_destinations: Vec::new(),
+            recent_destinations: Vec::new(),
         }
     }
 }
@@ -398,7 +420,7 @@ impl Default for GeneralSettings {
             open_folders_in_tabs: true,
             restore_session: true,
             single_instance: true,
-            keyboard_preset: "windows".into(),
+            keyboard_preset: default_keyboard_preset().into(),
             single_click_open: false,
             spring_loaded_folders: true,
             spring_load_delay_ms: default_spring_delay(),
@@ -749,6 +771,27 @@ impl Settings {
         if !(32..=10_240).contains(&self.preview.thumbnail_cache_limit_mb) {
             errors.push("preview.thumbnailCacheLimitMb must be within 32..=10240".into());
         }
+        // Executable paths later passed to Command::new must be single, bounded
+        // paths without control characters (no arguments or newline injection).
+        for (field, value) in [
+            (
+                "preview.libreofficePath",
+                self.preview.libreoffice_path.as_str(),
+            ),
+            (
+                "integrations.terminalOverride",
+                self.integrations.terminal_override.as_str(),
+            ),
+        ] {
+            if value.len() > 1024
+                || value.chars().any(|ch| ch.is_control())
+                || value.trim() != value
+            {
+                errors.push(format!(
+                    "{field} must be a single program path (at most 1024 characters, no control characters or surrounding whitespace)"
+                ));
+            }
+        }
 
         check_enum!(
             "search.defaultScope",
@@ -940,6 +983,39 @@ impl Settings {
                 || !["asc", "desc"].contains(&preset.sort_dir.as_str())
             {
                 errors.push("extras.viewPresets has an invalid viewMode or sortDir".into());
+                break;
+            }
+        }
+        if self.extras.pinned_destinations.len() > 30 {
+            errors.push("extras.pinnedDestinations supports at most 30 folders".into());
+        }
+        let mut destination_ids = std::collections::BTreeSet::new();
+        for pin in &self.extras.pinned_destinations {
+            if pin.id.trim().is_empty()
+                || pin.id.len() > 60
+                || !destination_ids.insert(pin.id.as_str())
+            {
+                errors.push("extras.pinnedDestinations contains an invalid or duplicate id".into());
+                break;
+            }
+            if pin.name.trim().is_empty() || pin.name.chars().count() > 120 {
+                errors.push("extras.pinnedDestinations name must be 1..=120 characters".into());
+                break;
+            }
+            if pin.path.trim().is_empty()
+                || pin.path.chars().count() > 1024
+                || pin.path.contains('\0')
+            {
+                errors.push("extras.pinnedDestinations contains an invalid path".into());
+                break;
+            }
+        }
+        if self.extras.recent_destinations.len() > 12 {
+            errors.push("extras.recentDestinations supports at most 12 folders".into());
+        }
+        for path in &self.extras.recent_destinations {
+            if path.trim().is_empty() || path.chars().count() > 1024 || path.contains('\0') {
+                errors.push("extras.recentDestinations contains an invalid path".into());
                 break;
             }
         }
@@ -1174,7 +1250,7 @@ mod tests {
     fn defaults_match_catalogue_and_validate() {
         let s = Settings::default();
         assert_eq!(s.schema_version, 1);
-        assert_eq!(s.general.keyboard_preset, "windows");
+        assert_eq!(s.general.keyboard_preset, default_keyboard_preset());
         assert_eq!(s.general.spring_load_delay_ms, 600);
         assert_eq!(s.general.trash_auto_purge_days, 30);
         assert_eq!(s.appearance.theme, "system");
@@ -1254,7 +1330,7 @@ mod tests {
         assert_eq!(s.appearance.theme, "dark");
         assert_eq!(s.shell.sidebar_width, 300);
         // Untouched fields fall back to defaults.
-        assert_eq!(s.general.keyboard_preset, "windows");
+        assert_eq!(s.general.keyboard_preset, default_keyboard_preset());
         assert_eq!(s.appearance.density, "comfortable");
     }
 
@@ -1287,7 +1363,7 @@ mod tests {
         let mut s = Settings::default();
         s.preview.libreoffice_path = r"C:\Program Files\LibreOffice\soffice.exe".into();
         s.integrations.terminal_override = "wt.exe".into();
-        s.search.indexed_locations = vec![r"C:\Users\Rajat".into()];
+        s.search.indexed_locations = vec![r"C:\Users\Alex".into()];
         let r = s.redacted_for_export();
         assert_eq!(r.preview.libreoffice_path, "<redacted>");
         assert_eq!(r.integrations.terminal_override, "<redacted>");
@@ -1354,6 +1430,80 @@ mod tests {
             s.updates.repository = invalid.into();
             assert!(s.validate().is_err(), "{invalid} should be rejected");
         }
+    }
+
+    #[test]
+    fn validates_executable_path_settings() {
+        let mut s = Settings::default();
+        s.preview.libreoffice_path = r"C:\Program Files\LibreOffice\soffice.exe".into();
+        s.integrations.terminal_override = "/usr/bin/kitty".into();
+        s.validate().unwrap();
+        s.integrations.terminal_override.clear();
+        s.validate().unwrap();
+
+        for bad in [
+            "notepad.exe\n--flag",
+            "  /usr/bin/kitty  ",
+            &"a".repeat(1025),
+            "tool\0name",
+        ] {
+            let mut candidate = Settings::default();
+            candidate.integrations.terminal_override = bad.into();
+            assert!(
+                candidate.validate().is_err(),
+                "terminalOverride {bad:?} should be rejected"
+            );
+            let mut candidate = Settings::default();
+            candidate.preview.libreoffice_path = bad.into();
+            assert!(
+                candidate.validate().is_err(),
+                "libreofficePath {bad:?} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn validates_pinned_and_recent_destinations() {
+        let mut s = Settings::default();
+        s.extras.pinned_destinations.push(DestinationPin {
+            id: "pin-1".into(),
+            name: "Archive".into(),
+            path: "/home/user/Archive".into(),
+        });
+        s.extras
+            .recent_destinations
+            .push("/home/user/Projects".into());
+        s.validate().unwrap();
+
+        let mut bad_pin = s.clone();
+        bad_pin.extras.pinned_destinations[0].name = "   ".into();
+        assert!(bad_pin.validate().is_err());
+
+        let mut duplicate = s.clone();
+        duplicate
+            .extras
+            .pinned_destinations
+            .push(s.extras.pinned_destinations[0].clone());
+        assert!(duplicate.validate().is_err());
+
+        let mut too_many_recent = s.clone();
+        too_many_recent.extras.recent_destinations =
+            (0..13).map(|index| format!("/tmp/{index}")).collect();
+        assert!(too_many_recent.validate().is_err());
+
+        // Older settings without the new fields deserialize with defaults.
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        value["extras"]
+            .as_object_mut()
+            .unwrap()
+            .remove("pinnedDestinations");
+        value["extras"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recentDestinations");
+        let parsed: Settings = serde_json::from_value(value).unwrap();
+        assert!(parsed.extras.pinned_destinations.is_empty());
+        assert!(parsed.extras.recent_destinations.is_empty());
     }
 
     #[test]

@@ -33,7 +33,7 @@ import {
   Switch,
 } from "@/components/ui";
 import { DEFAULT_ACCENT_COLOR } from "@/config/colors";
-import { formatBytes, formatNumber, formatRelativeTime, t } from "@/i18n";
+import { formatBytes, formatNumber, formatRelativeTime, type MessageKey, t } from "@/i18n";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import type {
   DensitySetting,
@@ -99,7 +99,16 @@ type SectionId =
   | "advanced"
   | "about";
 
-const SECTIONS: { id: SectionId; labelKey: string; icon: ReactNode; keywords: string }[] = [
+const INDEX_LOCATION_STATUS_KEYS: Record<string, MessageKey> = {
+  indexed: "settings.search.locationStatus.indexed",
+  paused: "settings.search.locationStatus.paused",
+  offline: "settings.search.locationStatus.offline",
+  disabled: "settings.search.locationStatus.disabled",
+  scanning: "settings.search.locationStatus.scanning",
+  never: "settings.search.locationStatus.never",
+};
+
+const SECTIONS: { id: SectionId; labelKey: MessageKey; icon: ReactNode; keywords: string }[] = [
   {
     id: "appearance",
     labelKey: "settings.sections.appearance",
@@ -327,7 +336,8 @@ export function SettingsDialog() {
         `${t(section.labelKey)} ${section.keywords}`.toLowerCase().includes(filterQuery),
       )
     : SECTIONS;
-  const sectionTitle = SECTIONS.find((section) => section.id === active)?.labelKey ?? "";
+  const sectionTitle: MessageKey =
+    SECTIONS.find((section) => section.id === active)?.labelKey ?? "settings.sections.general";
 
   const handleExportSettings = async () => {
     setSettingsBusy(true);
@@ -1347,7 +1357,10 @@ export function SettingsDialog() {
                             data-testid={`index-location-status-${location.status}`}
                             className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[var(--text-secondary)]"
                           >
-                            {t(`settings.search.locationStatus.${location.status}`)}
+                            {t(
+                              INDEX_LOCATION_STATUS_KEYS[location.status] ??
+                                "settings.search.locationStatus.never",
+                            )}
                           </span>
                           <span className="text-[var(--text-tertiary)]">
                             {formatNumber(location.fileCount)}

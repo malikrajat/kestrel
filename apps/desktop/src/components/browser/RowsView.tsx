@@ -1,8 +1,3 @@
-// biome-ignore-all lint/a11y/noNoninteractiveTabindex: keyboard focus lives on the view region; inner tree rows use roving selection
-// biome-ignore-all lint/a11y/noStaticElementInteractions: rows are pointer targets; keyboard navigation lives on the focusable tree container
-// biome-ignore-all lint/a11y/useSemanticElements: virtualized WAI-ARIA tree rows cannot use native table/tree widget markup
-// biome-ignore-all lint/a11y/useFocusableInteractive: the focusable tree container owns roving keyboard focus
-// biome-ignore-all lint/a11y/useKeyWithClickEvents: keyboard navigation lives on the focusable tree container; row clicks are pointer conveniences
 // Tree view (internal id "rows"): folders are rows that expand inline into nested, indented rows —
 // the vertical counterpart of Miller Columns, with lazy child loading.
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -16,6 +11,7 @@ import {
   useState,
 } from "react";
 import { EntryCheckbox, EntryVisual } from "@/components/browser/EntryVisual";
+import { VcsEntryMark } from "@/components/browser/VcsEntryMark";
 import {
   currentDropTargetProps,
   dragSourcePointerDown,
@@ -29,6 +25,7 @@ import {
   useMarqueeSelection,
   useTypeAhead,
   useViewScroll,
+  viewEntryDomId,
 } from "@/components/browser/viewShared";
 import { ChevronDownIcon, ChevronRightIcon } from "@/components/icons";
 import { EntryTagDots } from "@/components/tags/TagChecklist";
@@ -312,7 +309,7 @@ export function RowsView({ tab }: { tab: TabState }) {
     });
   }, [tab.id]);
 
-  const { contextTarget, setContextTarget, handleContextMenu } = useEntryContextMenu(
+  const { contextTarget, handleContextMenu, menuOpen, handleOpenChange } = useEntryContextMenu(
     tab,
     resolveEntry,
   );
@@ -502,11 +499,7 @@ export function RowsView({ tab }: { tab: TabState }) {
   };
 
   return (
-    <ContextMenu
-      onOpenChange={(open) => {
-        if (!open) setContextTarget(null);
-      }}
-    >
+    <ContextMenu onOpenChange={handleOpenChange}>
       <ContextMenuTrigger asChild>
         <div
           ref={scrollRef}
@@ -516,6 +509,11 @@ export function RowsView({ tab }: { tab: TabState }) {
           tabIndex={0}
           aria-label={tab.title}
           aria-multiselectable="true"
+          aria-activedescendant={
+            activeTabId === tab.id && tab.activeId
+              ? viewEntryDomId(tab.id, tab.activeId)
+              : undefined
+          }
           onKeyDown={handleKeyDown}
           onContextMenu={handleContextMenu}
           onScroll={onScroll}
@@ -550,6 +548,7 @@ export function RowsView({ tab }: { tab: TabState }) {
               const paddingLeft = 8 + row.depth * INDENT_STEP;
               if (row.kind === "status") {
                 return (
+                  // biome-ignore lint/a11y/useFocusableInteractive: focusable container owns keyboard navigation
                   <div
                     key={row.key}
                     role="treeitem"
@@ -594,8 +593,10 @@ export function RowsView({ tab }: { tab: TabState }) {
               const active = activeTabId === tab.id && tab.activeId === entry.id;
               const isFolder = entry.kind === "folder";
               return (
+                // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useKeyWithClickEvents: focusable container owns keyboard navigation; keyboard navigation lives on the container
                 <div
                   key={row.key}
+                  id={viewEntryDomId(tab.id, entry.id)}
                   role="treeitem"
                   aria-level={depth + 1}
                   aria-expanded={isFolder ? isExpanded : undefined}
@@ -659,6 +660,7 @@ export function RowsView({ tab }: { tab: TabState }) {
                   <span data-entry-label="true" className="truncate-1">
                     {displayNameFor(entry, showExtensions)}
                   </span>
+                  <VcsEntryMark folderPath={tab.location.path} entryName={entry.name} iconOnly />
                   <EntryTagDots names={entry.tags} />
                 </div>
               );
@@ -668,7 +670,7 @@ export function RowsView({ tab }: { tab: TabState }) {
           {marqueeOverlay}
         </div>
       </ContextMenuTrigger>
-      <EntryMenuContent tab={tab} contextTarget={contextTarget} />
+      <EntryMenuContent tab={tab} contextTarget={contextTarget} open={menuOpen} />
     </ContextMenu>
   );
 }

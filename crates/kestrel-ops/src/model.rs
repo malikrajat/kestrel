@@ -138,6 +138,12 @@ pub struct OperationRequest {
     /// Phase 11 extract: allow internal symlinks (default false = safe skip).
     #[serde(default)]
     pub allow_symlinks: Option<bool>,
+    /// Phase 15: volume folder location path (`<stable-id>/<partition>/<inner>`)
+    /// for copy-out, copy-in/move-in, create, rename and delete operations.
+    /// For copy-out `entries` are relative names inside this folder; for
+    /// copy-in/move-in `sources` are local paths and `volume` is the target folder.
+    #[serde(default)]
+    pub volume: Option<String>,
 }
 
 impl Default for OperationRequest {
@@ -156,6 +162,7 @@ impl Default for OperationRequest {
             level: None,
             password: None,
             allow_symlinks: None,
+            volume: None,
         }
     }
 }

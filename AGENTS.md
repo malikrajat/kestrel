@@ -8,8 +8,8 @@ This file is read by every implementation agent/session before touching the repo
   the current conversation.** This rule applies to past, present and future work on this project.
 - Leave every change in the working tree (`git status` may show modified/untracked files). Do not reset, discard or
   clean up the owner's working tree either.
-- The repository has no commits on purpose (the owner asked for the earlier commits to be uncommitted, keeping all
-  files in the working tree). Do not "helpfully" initialize a commit history.
+- The repository has existing commit history, but recent work is intentionally left uncommitted in the working tree.
+  Do not "helpfully" create commits, amend history, or clean up the working tree.
 
 ## Project rules (summary; the full plan is `KESTREL-PLAN.md`)
 

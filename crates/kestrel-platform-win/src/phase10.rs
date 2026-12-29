@@ -9,7 +9,7 @@
 use kestrel_core::phase10::{
     cloud_root_for_path, cloud_root_id, cloud_status_from_windows_attributes, dedupe_cloud_roots,
     normalize_drive_letter, parse_dropbox_info_json, parse_nextcloud_config, smb_uri_to_unc,
-    unc_to_smb_uri, CloudFileStatus, CloudRoot, DriveInfo, DriveToolInfo, NetworkConnection,
+    CloudFileStatus, CloudRoot, DriveInfo, DriveToolInfo, NetworkConnection,
     NetworkConnectionRequest, NetworkDiscovery, NetworkResource,
 };
 use kestrel_core::{path_rules, KestrelError};
@@ -815,11 +815,10 @@ pub fn mount_disk_image_impl(path: &Path) -> Result<(), KestrelError> {
     if output.status.success() {
         Ok(())
     } else {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         Err(KestrelError::internal(
             "Windows could not mount the disc image. The image may be corrupt, in use or unsupported by this Windows build.",
         )
-        .with_detail(stderr)
+        .with_detail("windows-mount-disk-image-failed")
         .with_location(path.display().to_string()))
     }
 }
@@ -1556,14 +1555,14 @@ pub fn open_system_file_manager_impl(path: Option<&Path>) -> Result<(), KestrelE
 }
 
 /// Exported for unit tests: converts an SMB URI for validation parity.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn debug_network_normalize(input: &str) -> Result<String, KestrelError> {
     normalize_network_input(input)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn debug_unc_to_smb(input: &str) -> Option<String> {
-    unc_to_smb_uri(input)
+    kestrel_core::phase10::unc_to_smb_uri(input)
 }
 
 #[cfg(test)]

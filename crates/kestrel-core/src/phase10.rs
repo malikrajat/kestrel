@@ -594,6 +594,24 @@ pub fn uri_username(input: &str) -> Option<String> {
     (!username.is_empty()).then(|| username.to_string())
 }
 
+/// Removes any password component from URI userinfo:
+/// `smb://alice:secret@host/share` becomes `smb://alice@host/share`.
+/// Non-URI inputs (UNC paths, drive paths) are returned unchanged.
+pub fn strip_uri_password(uri: &str) -> String {
+    let Some((scheme, rest)) = uri.split_once("://") else {
+        return uri.to_string();
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    let Some((userinfo, host)) = authority.rsplit_once('@') else {
+        return uri.to_string();
+    };
+    let Some((username, _password)) = userinfo.split_once(':') else {
+        return uri.to_string();
+    };
+    format!("{scheme}://{username}@{host}{}", &rest[authority_end..])
+}
+
 /// Returns a copy of `uri` with `username` inserted as URI userinfo when no
 /// userinfo is already present. Never includes passwords.
 pub fn insert_uri_username(uri: &str, username: &str) -> String {
@@ -852,6 +870,21 @@ mod tests {
             "smb://bob@host/share"
         );
         assert_eq!(uri_username("smb://bob@host/share").as_deref(), Some("bob"));
+        assert_eq!(
+            strip_uri_password("smb://alice:secret@host/share"),
+            "smb://alice@host/share"
+        );
+        assert_eq!(
+            strip_uri_password("sftp://alice:p%40ss@host:22/dir?x=1"),
+            "sftp://alice@host:22/dir?x=1"
+        );
+        // No password / no userinfo / non-URI inputs are unchanged.
+        assert_eq!(
+            strip_uri_password("smb://alice@host/share"),
+            "smb://alice@host/share"
+        );
+        assert_eq!(strip_uri_password("smb://host/share"), "smb://host/share");
+        assert_eq!(strip_uri_password(r"\\host\share"), r"\\host\share");
     }
 
     #[test]

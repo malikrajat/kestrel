@@ -176,7 +176,7 @@ fn decode_text(bytes: &[u8]) -> String {
             .iter()
             .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
             .collect();
-        return String::from_utf16_lossy(&units);
+        return neutralize_controls(&String::from_utf16_lossy(&units));
     }
     if bytes.starts_with(&[0xFE, 0xFF]) {
         let body = &bytes[2..];
@@ -185,7 +185,7 @@ fn decode_text(bytes: &[u8]) -> String {
             .iter()
             .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
             .collect();
-        return String::from_utf16_lossy(&units);
+        return neutralize_controls(&String::from_utf16_lossy(&units));
     }
     let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     let decoded = String::from_utf8_lossy(body).to_string();
@@ -203,6 +203,7 @@ fn neutralize_controls(text: &str) -> String {
 }
 
 fn cap_text(mut text: String) -> (String, bool) {
+    text = neutralize_controls(&text);
     if text.chars().count() <= MAX_CONTENT_CHARS {
         return (text, false);
     }
@@ -253,7 +254,9 @@ pub fn strip_html(input: &str) -> String {
                 i += end_tag.len();
                 skip_until = None;
             } else {
-                i += 1;
+                // Advance by a whole UTF-8 character so `i` always stays on a
+                // char boundary (non-ASCII text inside <script>/<style> is common).
+                i += input[i..].chars().next().map(char::len_utf8).unwrap_or(1);
             }
             continue;
         }
@@ -332,13 +335,19 @@ fn extract_pdf(path: &Path, started: Instant) -> ContentExtraction {
     let Ok(file) = File::open(path) else {
         return ContentExtraction::skipped("unreadable");
     };
-    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-    if len > MAX_PDF_BYTES {
+    // Read from the already-open handle with a hard cap so a file growing or
+    // being swapped after the size check cannot bypass MAX_PDF_BYTES.
+    let mut bytes = Vec::new();
+    if file
+        .take(MAX_PDF_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return ContentExtraction::skipped("unreadable");
+    }
+    if bytes.len() as u64 > MAX_PDF_BYTES {
         return ContentExtraction::skipped("too-large");
     }
-    let Ok(bytes) = fs::read(path) else {
-        return ContentExtraction::skipped("unreadable");
-    };
     if !bytes.starts_with(b"%PDF-") {
         return ContentExtraction::skipped("not-pdf");
     }
@@ -747,6 +756,18 @@ mod tests {
     }
 
     #[test]
+    fn utf16_control_characters_are_neutralized() {
+        let mut bytes = vec![0xFF, 0xFE];
+        for unit in "A\u{0007}B\u{0000}C".encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        let (_dir, path) = temp_file("controls.txt", &bytes);
+        let text = extract_content(&path).text.unwrap();
+        assert!(!text.chars().any(char::is_control));
+        assert_eq!(text, "A B C");
+    }
+
+    #[test]
     fn strips_html_and_scripts() {
         let (_dir, path) = temp_file(
             "page.html",
@@ -757,6 +778,22 @@ mod tests {
         assert!(text.contains("Body text"));
         assert!(!text.contains("alert"));
         assert!(!text.contains("color:red"));
+    }
+
+    #[test]
+    fn strips_html_with_non_ascii_inside_script_and_style() {
+        let (_dir, path) = temp_file(
+            "unicode.html",
+            "<html><head><style>/* naïve — café */</style><script>// café ☕</script></head><body><p>Héllo wörld</p></body></html>".as_bytes(),
+        );
+        let text = extract_content(&path).text.unwrap();
+        assert!(text.contains("Héllo wörld"));
+        assert!(!text.contains("café"));
+        assert!(!text.contains("naïve"));
+        // Direct helper call must also handle non-ASCII script content.
+        let stripped = strip_html("<p>À</p><script>é</script><p>B</p>");
+        assert!(stripped.contains('À'));
+        assert!(stripped.contains('B'));
     }
 
     #[test]

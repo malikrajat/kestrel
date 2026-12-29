@@ -1,7 +1,7 @@
 // Formatting and visibility helpers shared across all Phase 3 views.
 
-import { formatBytes, formatDate, formatNumber, formatRelativeTime, t } from "@/i18n";
-import type { Entry, GroupKey, IconSizeKey } from "@/lib/ipc/types";
+import { formatBytes, formatDate, formatRelativeTime, t } from "@/i18n";
+import type { Entry, GroupKey } from "@/lib/ipc/types";
 import type { SortKey } from "@/lib/views";
 
 const IMAGE_EXTENSIONS = new Set([
@@ -47,11 +47,6 @@ export function browserEntryVisible(
   return true;
 }
 
-/** Protected OS entries stay hidden until both hidden items and the OS toggle are on. */
-export function isProtectedOsEntry(entry: Entry, platform: string): boolean {
-  return platform === "windows" && entry.isSystem;
-}
-
 export function isImageEntry(entry: Entry): boolean {
   return (
     entry.kind === "file" &&
@@ -82,11 +77,6 @@ export function isPreviewableEntry(entry: Entry): boolean {
   if (entry.kind !== "file" || !entry.extension) return false;
   const ext = entry.extension.toLowerCase();
   return IMAGE_EXTENSIONS.has(ext) || VIDEO_EXTENSIONS.has(ext) || OFFICE_EXTENSIONS.has(ext);
-}
-
-/** Whether an entry has an inline gallery/full preview renderer available now. */
-export function isGalleryPreviewable(entry: Entry): boolean {
-  return isImageEntry(entry) || isVideoEntry(entry);
 }
 
 /** Raster image formats that Quick Actions v1 can rotate in place. */
@@ -226,10 +216,6 @@ export function formatColumnValue(
   }
 }
 
-export function formatCountLabel(count: number): string {
-  return formatNumber(count);
-}
-
 export function sortKeyLabel(sortKey: SortKey): string {
   switch (sortKey) {
     case "name":
@@ -281,19 +267,6 @@ export function groupKeyLabel(groupBy: GroupKey): string {
       return t("browser.group.location");
     default:
       return "";
-  }
-}
-
-export function iconSizePx(key: IconSizeKey): number {
-  switch (key) {
-    case "small":
-      return 16;
-    case "medium":
-      return 48;
-    case "large":
-      return 96;
-    case "xlarge":
-      return 256;
   }
 }
 

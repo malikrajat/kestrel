@@ -2,8 +2,8 @@
 //! STREAMINFO/Vorbis comments (dependency-free, bounded parsing).
 
 use crate::{
-    decode_text_with_encoding, file_len, find_metadata_case_insensitive, find_subslice,
-    read_file_limited, ExtractedMetadata, MAX_HEADER_READ,
+    decode_text_with_encoding, file_len, find_metadata_case_insensitive, read_file_limited,
+    ExtractedMetadata, MAX_HEADER_READ,
 };
 use std::collections::HashMap;
 use std::path::Path;
@@ -19,7 +19,8 @@ pub fn extract_audio(path: &Path, mime: &str, header: &[u8]) -> ExtractedMetadat
         if let Some(total_ms) = meta.duration_ms {
             if total_ms > 0 {
                 if let Some(len) = file_len(path) {
-                    meta.bitrate_kbps = Some(((len * 8) / total_ms.max(1)) as u32);
+                    let bits_per_sec = len.saturating_mul(8) / total_ms.max(1);
+                    meta.bitrate_kbps = Some(u32::try_from(bits_per_sec).unwrap_or(u32::MAX));
                 }
             }
         }
@@ -228,7 +229,8 @@ pub fn parse_mp3(bytes: &[u8], file_size: u64) -> ExtractedMetadata {
         let audio_bytes = file_size.saturating_sub(audio_start as u64);
         if bitrate > 0 {
             // Duration = audio bytes * 8 / bitrate (bits per second). Assumes CBR.
-            let duration_ms = (audio_bytes * 8 * 1000) / (bitrate as u64 * 1000);
+            // Saturating multiply keeps hostile/huge sizes from overflowing.
+            let duration_ms = audio_bytes.saturating_mul(8 * 1000) / (u64::from(bitrate) * 1000);
             if duration_ms > 0 {
                 meta.duration_ms = Some(duration_ms);
             }
@@ -589,6 +591,10 @@ pub fn extract_id3_apic(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
                 };
                 // Picture type byte.
                 cursor += 1;
+                if cursor >= payload.len() {
+                    offset = data_end;
+                    continue;
+                }
                 // Description: terminator depends on text encoding.
                 if encoding == 0 || encoding == 3 {
                     if let Some(pos) = payload[cursor..].iter().position(|b| *b == 0) {
@@ -689,11 +695,6 @@ pub fn extract_flac_picture(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
     None
 }
 
-#[allow(dead_code)]
-fn _unused_find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    find_subslice(haystack, needle)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -707,6 +708,20 @@ mod tests {
         let tags = parse_id3v2(&bytes);
         assert_eq!(tags.get("TITLE").map(String::as_str), Some("Hello"));
         assert_eq!(tags.get("ARTIST").map(String::as_str), Some("Band"));
+    }
+
+    #[test]
+    fn id3_apic_truncated_mime_terminator_does_not_panic() {
+        let payload = [3u8, b'a', b'b', b'c', 0];
+        let mut frame = b"APIC".to_vec();
+        frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        frame.extend_from_slice(&[0u8, 0u8]);
+        frame.extend_from_slice(&payload);
+        let tag_size = frame.len();
+        let mut bytes = b"ID3\x03\x00\x00\x00\x00\x00".to_vec();
+        bytes.push(tag_size as u8);
+        bytes.extend_from_slice(&frame);
+        assert_eq!(extract_id3_apic(&bytes), None);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Path safety, name validation, conflict naming and filesystem preflight
 //! helpers (Phase 5, item 5.02).
 
-use kestrel_core::{ErrorCode, KestrelError};
+use kestrel_core::KestrelError;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -205,75 +205,9 @@ pub fn is_case_only_rename(source: &Path, destination: &Path) -> bool {
 }
 
 /// Validates a single file/folder name against the rules of the target
-/// platform. `is_windows` is parameterized so Windows rules are unit-tested on
-/// Linux CI too.
+/// platform. Delegates to the shared core validator so all layers agree.
 pub fn validate_name_for(name: &str, is_windows: bool) -> Result<(), KestrelError> {
-    if name.is_empty() {
-        return Err(KestrelError::new(
-            ErrorCode::NameInvalid,
-            "The name cannot be empty.",
-        ));
-    }
-    if name == "." || name == ".." {
-        return Err(KestrelError::new(
-            ErrorCode::NameInvalid,
-            "The name is reserved.",
-        ));
-    }
-    if name.contains('\0') {
-        return Err(KestrelError::new(
-            ErrorCode::NameInvalid,
-            "The name contains an invalid character.",
-        ));
-    }
-    if is_windows {
-        if name.chars().any(|ch| {
-            ch < '\u{20}' || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
-        }) {
-            return Err(KestrelError::new(
-                ErrorCode::NameInvalid,
-                "The name contains characters that are not allowed on Windows.",
-            ));
-        }
-        if name.ends_with(' ') || name.ends_with('.') {
-            return Err(KestrelError::new(
-                ErrorCode::NameInvalid,
-                "Windows names cannot end with a space or a period.",
-            ));
-        }
-        let stem = name.split('.').next().unwrap_or(name).to_uppercase();
-        let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-            || ((stem.starts_with("COM") || stem.starts_with("LPT"))
-                && stem.len() == 4
-                && stem.as_bytes()[3].is_ascii_digit()
-                && stem.as_bytes()[3] != b'0');
-        if reserved {
-            return Err(KestrelError::new(
-                ErrorCode::NameInvalid,
-                "The name is reserved on Windows.",
-            ));
-        }
-        if name.encode_utf16().count() > 255 {
-            return Err(KestrelError::new(
-                ErrorCode::NameTooLong,
-                "The name is too long.",
-            ));
-        }
-    } else {
-        if name.contains('/') {
-            return Err(KestrelError::new(
-                ErrorCode::NameInvalid,
-                "The name cannot contain a slash.",
-            ));
-        }
-        if name.len() > 255 {
-            return Err(KestrelError::new(
-                ErrorCode::NameTooLong,
-                "The name is too long.",
-            ));
-        }
-    }
-    Ok(())
+    kestrel_core::path_rules::validate_name_for(name, is_windows)
 }
 
 /// Picks the next free `name (N).ext` / `name (N)` path for "Keep Both".
@@ -472,7 +406,7 @@ pub fn scan_tree_size(path: &Path, cancel: &dyn Fn() -> bool) -> Result<TreeStat
 
 /// Returns available bytes on the filesystem containing `path` when known.
 pub fn free_space_available(path: &Path) -> Option<u64> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
@@ -521,7 +455,7 @@ pub fn free_space_available(path: &Path) -> Option<u64> {
         };
         ok.ok().map(|_| available)
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = path;
         None
@@ -536,6 +470,7 @@ pub fn require_existing(path: &Path) -> Result<fs::Metadata, KestrelError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kestrel_core::ErrorCode;
 
     #[test]
     fn validates_windows_and_linux_names() {
@@ -634,7 +569,7 @@ mod tests {
     fn free_space_probe_returns_a_number_for_existing_temp_dir() {
         let temp = tempfile::tempdir().unwrap();
         let available = free_space_available(temp.path());
-        if cfg!(any(windows, target_os = "linux")) {
+        if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
             assert!(available.is_some());
             assert!(available.unwrap() > 0);
         }

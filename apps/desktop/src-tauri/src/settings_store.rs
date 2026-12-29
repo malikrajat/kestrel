@@ -2,12 +2,15 @@
 //! recovery (plan item 1.08).
 
 use kestrel_core::{AppPaths, KestrelError, Settings};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Details about a non-standard load (recovered from backup or defaults).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +25,8 @@ pub struct RecoveryNote {
 pub struct SettingsStore {
     paths: AppPaths,
     current: RwLock<Settings>,
+    /// Serializes read-modify-write updates and disk writes.
+    write_lock: Mutex<()>,
     first_run: bool,
 }
 
@@ -81,6 +86,7 @@ impl SettingsStore {
         let store = Self {
             paths,
             current: RwLock::new(settings.clone()),
+            write_lock: Mutex::new(()),
             first_run,
         };
         // Persist the resolved state (creates a fresh main file, replaces a
@@ -102,26 +108,44 @@ impl SettingsStore {
 
     /// Validates and persists a full settings document.
     pub fn update(&self, candidate: Settings) -> Result<Settings, KestrelError> {
+        let _guard = self.write_lock.lock();
+        let saved = self.persist_validated(candidate)?;
+        tracing::info!("settings updated and persisted");
+        Ok(saved)
+    }
+
+    /// Atomically modifies the current settings under the write lock so
+    /// concurrent updates cannot overwrite each other.
+    pub fn modify<F: FnOnce(&mut Settings)>(&self, mutate: F) -> Result<Settings, KestrelError> {
+        let _guard = self.write_lock.lock();
+        let mut next = self.current.read().clone();
+        mutate(&mut next);
+        let saved = self.persist_validated(next)?;
+        tracing::info!("settings updated and persisted");
+        Ok(saved)
+    }
+
+    /// Resets one section (or everything when `section` is `None`).
+    pub fn reset(&self, section: Option<String>) -> Result<Settings, KestrelError> {
+        let _guard = self.write_lock.lock();
+        let mut next = self.current.read().clone();
+        let section_name = section.unwrap_or_else(|| "all".to_string());
+        next.reset_section(&section_name).map_err(|msg| {
+            KestrelError::invalid_input("Unknown settings section.").with_detail(msg)
+        })?;
+        let saved = self.persist_validated(next)?;
+        tracing::info!(section = %section_name, "settings section reset");
+        Ok(saved)
+    }
+
+    /// Caller must hold `write_lock`.
+    fn persist_validated(&self, candidate: Settings) -> Result<Settings, KestrelError> {
         candidate.validate().map_err(|msg| {
             KestrelError::invalid_input("Settings validation failed.").with_detail(msg)
         })?;
         self.write_to_disk(&candidate)?;
         *self.current.write() = candidate.clone();
-        tracing::info!("settings updated and persisted");
         Ok(candidate)
-    }
-
-    /// Resets one section (or everything when `section` is `None`).
-    pub fn reset(&self, section: Option<String>) -> Result<Settings, KestrelError> {
-        let mut next = self.get();
-        let section_name = section.unwrap_or_else(|| "all".to_string());
-        next.reset_section(&section_name).map_err(|msg| {
-            KestrelError::invalid_input("Unknown settings section.").with_detail(msg)
-        })?;
-        self.write_to_disk(&next)?;
-        *self.current.write() = next.clone();
-        tracing::info!(section = %section_name, "settings section reset");
-        Ok(next)
     }
 
     fn write_to_disk(&self, settings: &Settings) -> Result<(), KestrelError> {
@@ -134,10 +158,18 @@ impl SettingsStore {
             .to_json_pretty()
             .map_err(|e| KestrelError::internal("Failed to serialize settings.").with_detail(e))?;
 
-        // 1. Write complete temp file and flush it to disk.
+        // 1. Write complete temp file with O_EXCL semantics and flush it to disk.
         {
-            let mut file =
-                fs::File::create(&temp).map_err(|e| KestrelError::from_io(&e, Some(&temp)))?;
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options
+                .open(&temp)
+                .map_err(|e| KestrelError::from_io(&e, Some(&temp)))?;
             let _ = kestrel_core::restrict_file_permissions(&temp);
             file.write_all(json.as_bytes())
                 .map_err(|e| KestrelError::from_io(&e, Some(&temp)))?;
@@ -149,10 +181,13 @@ impl SettingsStore {
         //    but a failure to write the backup is not fatal for saving).
         if target.exists() {
             let backup_temp = temp_path_for(&backup);
-            let _ = kestrel_core::restrict_file_permissions(&backup_temp);
             match fs::copy(&target, &backup_temp).and_then(|_| {
                 let _ = kestrel_core::restrict_file_permissions(&backup_temp);
-                fs::rename(&backup_temp, &backup)
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(&backup_temp)
+                    .and_then(|file| file.sync_all())
+                    .and_then(|()| fs::rename(&backup_temp, &backup))
             }) {
                 Ok(_) => {}
                 Err(e) => {
@@ -167,6 +202,13 @@ impl SettingsStore {
         if let Err(e) = fs::rename(&temp, &target) {
             let _ = fs::remove_file(&temp);
             return Err(KestrelError::from_io(&e, Some(&target)));
+        }
+        // 4. Persist the directory entry on POSIX so the rename survives a crash.
+        #[cfg(unix)]
+        {
+            if let Ok(dir) = fs::File::open(config_dir) {
+                let _ = dir.sync_all();
+            }
         }
         Ok(())
     }
@@ -203,7 +245,8 @@ fn temp_path_for(target: &Path) -> PathBuf {
         .file_name()
         .map(|n| n.to_os_string())
         .unwrap_or_default();
-    name.push(".tmp");
+    let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    name.push(format!(".{}.{seq}.tmp", std::process::id()));
     target.with_file_name(name)
 }
 
@@ -349,6 +392,40 @@ mod tests {
 
         let (reloaded, _) = SettingsStore::load(paths);
         assert_eq!(reloaded.get(), Settings::default());
+    }
+
+    #[test]
+    fn concurrent_modifications_are_serialized_and_leave_no_temp_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = test_paths(dir.path());
+        let (store, _) = SettingsStore::load(paths.clone());
+        let store = std::sync::Arc::new(store);
+        let handles: Vec<_> = (0..6)
+            .map(|worker| {
+                let store = std::sync::Arc::clone(&store);
+                std::thread::spawn(move || {
+                    for step in 0..8 {
+                        let width = 300 + ((worker * 8 + step) % 100) as u32;
+                        store
+                            .modify(|settings| settings.shell.sidebar_width = width)
+                            .unwrap();
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let persisted =
+            Settings::from_json_str(&fs::read_to_string(paths.settings_file()).unwrap()).unwrap();
+        assert!((300..=399).contains(&persisted.shell.sidebar_width));
+        assert_eq!(persisted, store.get());
+        let leftovers: Vec<_> = fs::read_dir(&paths.config_dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "no temp files should remain");
     }
 
     #[test]

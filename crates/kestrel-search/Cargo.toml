@@ -15,10 +15,9 @@ rusqlite.workspace = true
 parking_lot.workspace = true
 uuid.workspace = true
 zip.workspace = true
-flate2 = "1.1.11"
+flate2.workspace = true
 time = { version = "0.3.55", features = ["local-offset"] }
 libc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-kestrel-metadata.workspace = true

@@ -11,8 +11,10 @@ import {
   mockSetPlatformOverride,
   resetMockState,
 } from "@/lib/ipc/mock";
+import { mockCreatePath, mockFsHome, mockSetNodeContent } from "@/lib/ipc/mock_fs";
 import { useBrowserStore } from "@/stores/browser";
 import { resetOperationsState, useOperationsStore } from "@/stores/operations";
+import { resetPluginsState, usePluginsStore } from "@/stores/plugins";
 import { useSettingsStore } from "@/stores/settings";
 import { resetTagsState } from "@/stores/tags";
 import { useToastStore } from "@/stores/toast";
@@ -21,6 +23,7 @@ import { useUiStore } from "@/stores/ui";
 function resetAll() {
   mockSetPlatformOverride(null);
   resetMockState();
+  resetPluginsState();
   useBrowserStore.setState({
     windowLabel: "main",
     platform: "windows",
@@ -381,6 +384,17 @@ describe("Phase 14 post-1.0 power features", () => {
     expect(within(dialog).getByTestId("compare-row-1").getAttribute("data-state")).toBe(
       "different",
     );
+    // Apply sync: mock applies 1 copy + 1 overwrite, then undo is available.
+    await user.click(within(dialog).getByTestId("compare-apply"));
+    await user.click(await within(dialog).findByTestId("compare-apply-confirm"));
+    const syncResult = await within(dialog).findByTestId("compare-sync-result");
+    expect(syncResult.textContent).toContain("1 copied");
+    expect(syncResult.textContent).toContain("1 overwritten");
+    expect(mockGetPhase14Log().some((entry) => entry.command === "apply_folder_sync")).toBe(true);
+    await user.click(within(dialog).getByTestId("compare-sync-undo"));
+    await waitFor(() =>
+      expect(within(dialog).queryByTestId("compare-sync-result")).not.toBeInTheDocument(),
+    );
 
     // Disk usage
     await user.click(within(dialog).getByTestId("power-tab-disk"));
@@ -572,8 +586,32 @@ describe("Phase 14 post-1.0 power features", () => {
         (within(dialog).getByTestId("copy-move-destination") as HTMLInputElement).value,
       ).toContain("Documents"),
     );
+    const destinationValue = (
+      within(dialog).getByTestId("copy-move-destination") as HTMLInputElement
+    ).value;
+    // Pin the destination, switch away, and pick it from the pinned list.
+    await user.click(within(dialog).getByTestId("copy-move-pin"));
+    await waitFor(() =>
+      expect(
+        useSettingsStore
+          .getState()
+          .settings?.extras.pinnedDestinations.some((pin) => pin.path === destinationValue),
+      ).toBe(true),
+    );
+    fireEvent.change(within(dialog).getByTestId("copy-move-destination"), {
+      target: { value: `${destinationValue}-elsewhere` },
+    });
+    await user.click(within(dialog).getByTestId("copy-move-pinned-Documents"));
+    expect((within(dialog).getByTestId("copy-move-destination") as HTMLInputElement).value).toBe(
+      destinationValue,
+    );
     await user.click(within(dialog).getByTestId("copy-move-submit"));
     await waitFor(() => expect(screen.queryByTestId("copy-move-dialog")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(useSettingsStore.getState().settings?.extras.recentDestinations[0]).toBe(
+        destinationValue,
+      ),
+    );
     await waitFor(() =>
       expect(
         useOperationsStore
@@ -583,6 +621,29 @@ describe("Phase 14 post-1.0 power features", () => {
           ),
       ).toBe(true),
     );
+    // Reopen: recent destination is listed and removable.
+    fireEvent.contextMenu(rowFor(view(), "notes.txt"), { clientX: 20, clientY: 20 });
+    await screen.findByTestId("item-context-menu");
+    await user.click(await screen.findByTestId("context-move-to"));
+    dialog = await screen.findByTestId("copy-move-dialog");
+    await screen.findByTestId("copy-move-recent-list");
+    fireEvent.change(within(dialog).getByTestId("copy-move-destination"), {
+      target: { value: "" },
+    });
+    await user.click(within(dialog).getByTestId("copy-move-recent-Documents"));
+    expect((within(dialog).getByTestId("copy-move-destination") as HTMLInputElement).value).toBe(
+      destinationValue,
+    );
+    await user.click(within(dialog).getByTestId("copy-move-remove-recent-Documents"));
+    await waitFor(() =>
+      expect(useSettingsStore.getState().settings?.extras.recentDestinations).toEqual([]),
+    );
+    // Unpin from the picker and close.
+    await user.click(within(dialog).getByTestId("copy-move-pin"));
+    await waitFor(() =>
+      expect(useSettingsStore.getState().settings?.extras.pinnedDestinations).toEqual([]),
+    );
+    expect(screen.queryByTestId("copy-move-pinned-list")).not.toBeInTheDocument();
 
     // Address bar edit suggestions include shell aliases and env vars
     const addressBar = screen.getByTestId("address-bar");
@@ -594,6 +655,149 @@ describe("Phase 14 post-1.0 power features", () => {
     fireEvent.change(addressInput, { target: { value: "%" } });
     suggestions = await screen.findByTestId("address-suggestions");
     expect(suggestions.textContent).toContain("%USERPROFILE%");
+  });
+
+  it("wires plugin actions, preview and column providers and archive browsing into the UI", async () => {
+    const user = userEvent.setup();
+    mockSetPlatformOverride("windows");
+    const home = mockFsHome();
+    const sep = home.includes("\\") ? "\\" : "/";
+    const notePath = `${home}${sep}Documents${sep}note.kestrelnote`;
+    const bundlePath = `${home}${sep}Documents${sep}bundle.knote`;
+    mockCreatePath(notePath, "file");
+    mockSetNodeContent(notePath, "== Notes ==\nhello note", 24);
+    mockCreatePath(bundlePath, "file");
+    mockSetNodeContent(bundlePath, "== readme.txt ==\nhello bundle", 28);
+    await openDocuments();
+    await act(async () => {
+      await api.installSamplePlugins();
+      await usePluginsStore.getState().loadCatalog(true);
+    });
+    const view = screen.getByTestId("details-view");
+    // Column provider column appears in Details view and resolves values.
+    await waitFor(() => expect(within(view).getByText("File summary")).toBeInTheDocument());
+    const columnValues = await within(view).findAllByTestId("plugin-column-value");
+    expect(columnValues.some((node) => node.textContent?.includes("notes.txt"))).toBe(true);
+
+    // Context menu plugin action requires confirmation.
+    fireEvent.contextMenu(rowFor(view, "notes.txt"), { clientX: 20, clientY: 20 });
+    await screen.findByTestId("item-context-menu");
+    await clickSubmenu("context-plugin-actions");
+    await user.click(await screen.findByTestId("context-plugin-action-sample.hello-echo-info"));
+    const confirm = await screen.findByTestId("plugin-action-confirm-dialog");
+    await user.click(within(confirm).getByTestId("plugin-action-confirm-run"));
+    await waitFor(() => expect(mockGetPluginRunLog()).toHaveLength(1));
+
+    // Preview provider renders in Quick Look for .kestrelnote.
+    fireEvent.click(rowFor(view, "note.kestrelnote"));
+    fireEvent.contextMenu(rowFor(view, "note.kestrelnote"), { clientX: 20, clientY: 20 });
+    await screen.findByTestId("item-context-menu");
+    await user.click(await screen.findByTestId("context-quick-look"));
+    const quickLook = await screen.findByTestId("quicklook");
+    expect(await within(quickLook).findByTestId("plugin-preview-output")).toHaveTextContent(
+      "Mock note preview line one",
+    );
+    fireEvent.keyDown(window, { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("quicklook")).not.toBeInTheDocument());
+
+    // Archive provider browser dialog lists provider entries.
+    fireEvent.contextMenu(rowFor(view, "bundle.knote"), { clientX: 20, clientY: 20 });
+    await screen.findByTestId("item-context-menu");
+    await clickSubmenu("context-plugin-actions");
+    await user.click(
+      await screen.findByTestId("context-plugin-archive-sample.hello-knote-archive"),
+    );
+    const archiveDialog = await screen.findByTestId("plugin-archive-dialog");
+    expect(await within(archiveDialog).findByTestId("plugin-archive-table")).toHaveTextContent(
+      "notes/readme.txt",
+    );
+  });
+
+  it("binds a default view preset per folder and applies it on navigation", async () => {
+    const user = userEvent.setup();
+    await openDocuments();
+    const browser = useBrowserStore.getState();
+    const tabId = browser.activeTabId!;
+    browser.updateViewPrefs(tabId, { viewMode: "details", iconSize: "medium" });
+    await act(async () => {
+      await useSettingsStore.getState().mutate((current) => ({
+        ...current,
+        extras: {
+          ...current.extras,
+          viewPresets: [
+            {
+              id: "vp-test",
+              name: "Big icons",
+              viewMode: "icons",
+              iconSize: "xlarge",
+              textSize: "large",
+              gridSpacing: "wide",
+              sortKey: "modified",
+              sortDir: "desc",
+              groupBy: "kind",
+              stacks: true,
+            },
+          ],
+        },
+      }));
+    });
+    useBrowserStore.getState().updateViewPrefs(tabId, {
+      viewMode: "icons",
+      iconSize: "xlarge",
+      textSize: "large",
+      gridSpacing: "wide",
+      sortKey: "modified",
+      sortDir: "desc",
+      groupBy: "kind",
+      stacks: true,
+      presetId: "vp-test",
+    });
+    expect(useBrowserStore.getState().tabs.find((tab) => tab.id === tabId)?.presetId).toBe(
+      "vp-test",
+    );
+    // Reset local state and re-enter the folder: bound preset applies again.
+    const documentsPath = useBrowserStore.getState().tabs.find((tab) => tab.id === tabId)!
+      .location.path;
+    useBrowserStore.getState().updateViewPrefs(tabId, { presetId: null, viewMode: "details" });
+    await act(async () => {
+      await useBrowserStore.getState().navigate(tabId, {
+        provider: "local",
+        path: documentsPath,
+        display: documentsPath,
+      });
+    });
+    // Rebind (the manual update cleared it) and navigate away/back.
+    useBrowserStore.getState().updateViewPrefs(tabId, {
+      ...{
+        viewMode: "icons",
+        iconSize: "xlarge",
+        textSize: "large",
+        gridSpacing: "wide",
+        sortKey: "modified",
+        sortDir: "desc",
+        groupBy: "kind",
+        stacks: true,
+      },
+      presetId: "vp-test",
+    });
+    await act(async () => {
+      await useBrowserStore.getState().navigate(tabId, {
+        provider: "local",
+        path: documentsPath,
+        display: documentsPath,
+      });
+    });
+    // Manual view change clears binding so custom tweaks persist.
+    useBrowserStore.getState().updateViewPrefs(tabId, { iconSize: "small" });
+    expect(useBrowserStore.getState().tabs.find((tab) => tab.id === tabId)?.presetId).toBeNull();
+    // Settings Extras exposes a bind button for presets.
+    const dialog = await openSettingsSection(user, "Extras");
+    await user.click(await within(dialog).findByTestId("view-preset-bind-vp-test"));
+    await waitFor(() =>
+      expect(useBrowserStore.getState().tabs.find((tab) => tab.id === tabId)?.presetId).toBe(
+        "vp-test",
+      ),
+    );
   });
 
   it("manages plugins, extras, keybindings, bookmarks, view presets and providers", async () => {
@@ -697,6 +901,30 @@ describe("Phase 14 post-1.0 power features", () => {
     );
     expect(await within(dialog).findByTestId(/^provider-device-open-/)).toBeTruthy();
     expect(within(dialog).getByTestId("provider-connect-sftp")).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByTestId("provider-wsl-create-name"), {
+      target: { value: "Ubuntu-Test" },
+    });
+    await user.click(within(dialog).getByTestId("provider-wsl-create"));
+    await waitFor(() =>
+      expect(localStorage.getItem("kestrel.mock.terminalCalls") ?? "").toContain(
+        '"action":"create"',
+      ),
+    );
+    fireEvent.change(within(dialog).getByTestId("provider-wsl-import-name"), {
+      target: { value: "Ubuntu-Import" },
+    });
+    fireEvent.change(within(dialog).getByTestId("provider-wsl-import-location"), {
+      target: { value: "C:\\WSL\\Ubuntu-Import" },
+    });
+    fireEvent.change(within(dialog).getByTestId("provider-wsl-import-tar"), {
+      target: { value: "C:\\Temp\\ubuntu.tar" },
+    });
+    await user.click(within(dialog).getByTestId("provider-wsl-import"));
+    await waitFor(() =>
+      expect(localStorage.getItem("kestrel.mock.terminalCalls") ?? "").toContain(
+        '"action":"import"',
+      ),
+    );
     const indexQuery = within(dialog).getByTestId("provider-index-query");
     fireEvent.change(indexQuery, { target: { value: "roadmap" } });
     await user.click(within(dialog).getByTestId("provider-index-search"));

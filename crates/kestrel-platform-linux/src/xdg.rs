@@ -92,7 +92,7 @@ pub fn xdg_dirs() -> XdgDirs {
 }
 
 /// Parses `~/.config/user-dirs.dirs` overriding the XDG user directories.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn parse_user_dirs(text: &str, home: &Path) -> HashMap<String, PathBuf> {
     let home_text = home.to_string_lossy();
     let mut map = HashMap::new();
@@ -119,29 +119,6 @@ pub fn parse_user_dirs(text: &str, home: &Path) -> HashMap<String, PathBuf> {
         }
     }
     map
-}
-
-/// Returns the user directory (e.g. `XDG_DOCUMENTS_DIR`) honoring user-dirs.dirs.
-#[allow(dead_code)]
-pub fn user_dir(key: &str, dirs: &XdgDirs) -> Option<PathBuf> {
-    let text = fs::read_to_string(dirs.config_home.join("user-dirs.dirs")).ok();
-    if let Some(text) = text {
-        if let Some(path) = parse_user_dirs(&text, &dirs.home).remove(key) {
-            return Some(path);
-        }
-    }
-    let fallback = match key {
-        "XDG_DESKTOP_DIR" => "Desktop",
-        "XDG_DOWNLOAD_DIR" => "Downloads",
-        "XDG_DOCUMENTS_DIR" => "Documents",
-        "XDG_MUSIC_DIR" => "Music",
-        "XDG_PICTURES_DIR" => "Pictures",
-        "XDG_VIDEOS_DIR" => "Videos",
-        "XDG_TEMPLATES_DIR" => "Templates",
-        "XDG_PUBLICSHARE_DIR" => "Public",
-        _ => return None,
-    };
-    Some(dirs.home.join(fallback))
 }
 
 /// Finds an executable on an explicit list of directories.
@@ -1525,26 +1502,6 @@ pub fn secret_delete(key: &str) -> Result<(), KestrelError> {
             "Secret Service keyring refused to delete the secret.",
         ))
     }
-}
-
-// ---------------------------------------------------------------------------
-// Lua-free helpers for tests
-// ---------------------------------------------------------------------------
-
-#[allow(dead_code)]
-pub fn sample_recent_for_tests() -> Vec<RecentDocument> {
-    parse_recent_xbel(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<xbel version="1.0">
-  <bookmark href="file:///home/user/My%20Notes.txt" added="2026-01-01T10:00:00Z" modified="2026-01-02T11:30:00.250Z" visited="2026-01-02T11:30:00Z">
-    <title>My Notes</title>
-    <info><metadata owner="http://freedesktop.org">
-      <mime:mime-type type="text/plain"/>
-      <bookmark:applications><bookmark:application name="Text Editor" exec="&apos;gedit %u&apos;"/></bookmark:applications>
-    </metadata></info>
-  </bookmark>
-</xbel>"#,
-    )
 }
 
 #[cfg(test)]

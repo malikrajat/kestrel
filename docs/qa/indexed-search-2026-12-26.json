@@ -1,0 +1,72 @@
+{
+  "measuredAt": "2026-12-26T17:32:53.492Z",
+  "exe": "D:\\project\\kestrel\\target\\rebuild-release\\release\\kestrel.exe",
+  "fixture": {
+    "files": 100000,
+    "folders": 100,
+    "createMs": 11848
+  },
+  "index": {
+    "fileCount": 100100,
+    "ftsAvailable": true,
+    "indexMs": 97229
+  },
+  "ipc": {
+    "name:invoice": {
+      "samplesMs": [6, 6, 6, 7, 7],
+      "p50Ms": 6,
+      "p95Ms": 7,
+      "response": {
+        "total": 100,
+        "tookMs": 2.0133,
+        "source": "indexed",
+        "items": 100
+      }
+    },
+    "kind:image": {
+      "samplesMs": [3, 3, 3, 2, 2],
+      "p50Ms": 3,
+      "p95Ms": 3,
+      "response": {
+        "total": 0,
+        "tookMs": 0.2553,
+        "source": "indexed",
+        "items": 0
+      }
+    },
+    "modified:today": {
+      "samplesMs": [116, 146, 116, 119, 112],
+      "p50Ms": 116,
+      "p95Ms": 146,
+      "response": {
+        "total": 100100,
+        "tookMs": 108.87819999999999,
+        "source": "indexed",
+        "items": 200
+      }
+    }
+  },
+  "queries": {
+    "name:invoice": {
+      "samplesMs": [71, 61, 55, 56, 54],
+      "p50Ms": 56,
+      "p95Ms": 71,
+      "renderedRows": 26,
+      "resultCountText": "100 results"
+    },
+    "kind:image": {
+      "samplesMs": [50, 44, 44, 31, 42],
+      "p50Ms": 44,
+      "p95Ms": 50,
+      "renderedRows": 0,
+      "resultCountText": "0 results"
+    },
+    "modified:today": {
+      "samplesMs": [186, 167, 183, 175, 184],
+      "p50Ms": 183,
+      "p95Ms": 186,
+      "renderedRows": 26,
+      "resultCountText": "100,100 results · showing the first results"
+    }
+  }
+}

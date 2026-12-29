@@ -1,6 +1,8 @@
 //! Folder, font and shortcut summary previews (item 7.03).
 
-use crate::handlers::{decode_text_bytes, extension_of, modified_ms, MAX_FONT_BYTES};
+use crate::handlers::{
+    decode_text_bytes, exceeds_size_limit, extension_of, modified_ms, MAX_FONT_BYTES,
+};
 use crate::types::{FolderChild, PreviewContent, PreviewDocument, PreviewStatus};
 use base64::Engine;
 use kestrel_metadata::ExtractedMetadata;
@@ -208,7 +210,7 @@ pub fn parse_font_names(data: &[u8]) -> (Option<String>, Option<String>) {
 }
 
 pub fn font_preview(path: &Path, doc: &mut PreviewDocument) -> PreviewDocument {
-    if doc.size.unwrap_or(0) > MAX_FONT_BYTES {
+    if exceeds_size_limit(path, doc, MAX_FONT_BYTES) {
         return PreviewDocument {
             status: PreviewStatus::TooLarge,
             message: Some("This font file is too large to preview safely.".into()),

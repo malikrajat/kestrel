@@ -50,7 +50,8 @@
   matrix, remote GitHub Actions run, and physical two-machine LAN Nearby Transfer / interactive
   screen-reader and GNOME/KDE desktop checks remain owner/release QA items.
 - MTP/portable devices deferred (system file manager fallback); RAR read requires optional 7-Zip and
-  creation is unsupported; Extract PDF pages and advanced media editing deferred to Phase 14.04;
+  creation is unsupported; PDF page extraction/merge/split/watermark and image markup/crop/resize/convert
+  were delivered in Phase 14.04; non-WAV audio/video trim/convert requires optional ffmpeg;
   English-only locale with RTL mirroring deferred.
 - Windows Arm64 is best-effort, Linux Arm64 is source-only.
 

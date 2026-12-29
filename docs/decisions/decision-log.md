@@ -217,10 +217,12 @@ See `docs/qa/reference-machines.md`. Summary: Windows 11 x64 is Tier 1; Linux Ti
   368 tests (+2 ignored). Linux-only fixes: `phase11` module gated `#[cfg(windows)]` in
   `kestrel-platform-win`, `strip_prefix` in Linux provider code, deterministic mtime test in
   folder compare.
-- **14.09 partial / Open follow-ups:** Flatpak/Snap templates added under `packaging/` but not built
-  (tools unavailable); ARM64 guidance + `build-msix.mjs --arch arm64` target support added but not
-  hardware-tested; translations remain deferred per D-17; memory-below-100 MB stretch unmet; plugin
+- **14.09 partial / Open follow-ups:** Flatpak/Snap templates added under `packaging/`; **2026-12-26
+  second follow-up:** Flatpak was built/bundled/installed/launch-checked locally in WSL2 Ubuntu 24.04
+  (GNOME 50 / 25.08 runtime; 9,834,152 B bundle, `Kestrel shell ready`), while Snap remains unbuilt and
+  Flathub/store publishing/ARM64 hardware remain open; ARM64 guidance +
+  `build-msix.mjs --arch arm64` target support added but not hardware-tested; translations remain deferred per D-17; memory-below-100 MB stretch unmet; plugin
   actions/providers not yet wired into main context menus/Quick Look/columns/archive browsing; folder
-  compare is preview-only; view presets are not per-folder defaults. These and performance candidates
+  compare apply/sync and per-folder view presets were added in the 2026-12-26 follow-up. These and performance candidates
   (Details 10k@125% column virtualization, FTS tuning) are recorded in plan item 14.10. Repository remains
   uncommitted/unpushed per owner/AGENTS.

@@ -2,36 +2,10 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAnnouncer } from "@/components/a11y/LiveRegion";
 import { SkipLinks } from "@/components/a11y/SkipLinks";
-import { ActionConfirmDialog } from "@/components/browser/ActionConfirmDialog";
 import { PathBar } from "@/components/browser/AddressBar";
-import { AdvancedQuickActionsDialog } from "@/components/browser/AdvancedQuickActionsDialog";
-import { CompressDialog, ExtractDialog } from "@/components/browser/ArchiveDialogs";
-import { BatchRenameDialog } from "@/components/browser/BatchRenameDialog";
-import { CopyMoveDialog } from "@/components/browser/CopyMoveDialog";
 import { DragOverlay } from "@/components/browser/DragOverlay";
-import { DrivePropertiesDialog } from "@/components/browser/DrivePropertiesDialog";
-import { FolderAppearanceDialog } from "@/components/browser/FolderAppearanceDialog";
-import { GetInfoDialog } from "@/components/browser/GetInfoDialog";
-import { HashResultDialog } from "@/components/browser/HashResultDialog";
 import { InlineRenameOverlay } from "@/components/browser/InlineRenameOverlay";
-import {
-  AliasInArchiveDialog,
-  BrokenLinkDialog,
-  ExternalLinkDialog,
-  NewShortcutDialog,
-} from "@/components/browser/LinkDialogs";
-import { NearbyTransferDialog } from "@/components/browser/NearbyTransfer";
-import { NetworkConnectDialog } from "@/components/browser/NetworkConnectDialog";
-import { OpenWithDialog } from "@/components/browser/OpenWithDialog";
-import { PowerToolsDialog } from "@/components/browser/PowerToolsDialog";
-import { QuickActionsDialog } from "@/components/browser/QuickActionsDialog";
 import { KestrelLogo } from "@/components/icons";
-import { JobCenterDialog } from "@/components/operations/JobCenter";
-import { OperationOverlays } from "@/components/operations/OperationOverlays";
-import { QuickLook } from "@/components/preview/QuickLook";
-import { CommandPalette } from "@/components/SearchCommandPalette";
-import { SmartFolderDialog } from "@/components/search/SmartFolderDialog";
-import { TagEditorDialog } from "@/components/tags/TagEditorDialog";
 import { Banner, Button, ResizablePanel, Spinner, ToastViewport } from "@/components/ui";
 import { t } from "@/i18n";
 import { api, isTauriRuntime, toErrorEnvelope } from "@/lib/ipc/client";
@@ -40,6 +14,7 @@ import type { UpdateDownloadProgress } from "@/lib/ipc/types";
 import { comboMatchesEvent, resolveConfiguredAction } from "@/lib/keymap";
 import { galleryLocation } from "@/lib/search/searchTab";
 import { applyTheme, resolveTheme, watchSystemTheme } from "@/lib/theme";
+import { viewDefinition } from "@/lib/views";
 import { toggleFullscreen } from "@/lib/window";
 import { useActionsStore } from "@/stores/actions";
 import {
@@ -47,6 +22,7 @@ import {
   localLocation,
   recentsLocation,
   resolveTabEntry,
+  resolveTabSelectionEntries,
   useBrowserStore,
 } from "@/stores/browser";
 import { copySelection, cutSelection, useClipboardStore } from "@/stores/clipboard";
@@ -77,16 +53,11 @@ import { useUiStore } from "@/stores/ui";
 import { useUpdatesStore } from "@/stores/updates";
 import { CommandBar } from "./CommandBar";
 import { ContentHost } from "./ContentHost";
-import { HelpDialog } from "./HelpDialog";
-import { OnboardingDialog } from "./OnboardingDialog";
+import { DialogHost } from "./DialogHost";
 import { RightPane } from "./RightPane";
-import { SettingsDialog } from "./SettingsDialog";
 import { Sidebar, SidebarRail } from "./Sidebar";
 import { StatusBar } from "./StatusBar";
 import { TitleBar } from "./TitleBar";
-import { ToolbarCustomizeDialog } from "./ToolbarCustomizeDialog";
-import { UpdateAvailableDialog } from "./UpdateAvailableDialog";
-import { ViewOptionsDialog } from "./ViewOptionsDialog";
 
 const SIDEBAR_MIN = 180;
 const SIDEBAR_MAX = 520;
@@ -145,17 +116,25 @@ export function AppShell() {
     if (useSettingsStore.getState().status === "idle") void load();
   }, [load]);
 
-  // Startup release check: automatically ask GitHub once the shell is ready
-  // and surface a toast (owner request) when a newer release is published.
+  // Startup release check: ask GitHub once the shell has painted and idle
+  // work begins, so the network request never competes with the first folder
+  // render, then surface a toast (owner request) when a newer release exists.
   useEffect(() => {
     if (!settings || !appInfo || updatesAutoChecked.current) return;
-    updatesAutoChecked.current = true;
-    // Unit tests drive the updates store explicitly and keep the shell
-    // deterministic; the real app and Playwright e2e exercise startup checks.
-    if (import.meta.env.MODE === "test") return;
-    if (settings.updates.autoCheck && settings.updates.updateChecksEnabled) {
-      void useUpdatesStore.getState().check({ manual: false });
+    if (import.meta.env.MODE === "test") {
+      updatesAutoChecked.current = true;
+      return;
     }
+    if (!(settings.updates.autoCheck && settings.updates.updateChecksEnabled)) {
+      updatesAutoChecked.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (updatesAutoChecked.current) return;
+      updatesAutoChecked.current = true;
+      void useUpdatesStore.getState().check({ manual: false });
+    }, 600);
+    return () => window.clearTimeout(timer);
   }, [settings, appInfo]);
 
   // Download progress events from the update downloader.
@@ -470,7 +449,12 @@ export function AppShell() {
       const currentSettings = useSettingsStore.getState().settings;
       const activeTab = browser.tabs.find((tab) => tab.id === browser.activeTabId) ?? null;
       const isShell = useUiStore.getState().devView === "shell";
-      const activeLocal = isShell && activeTab && activeTab.location.provider === "local";
+      const activeLocal =
+        isShell &&
+        activeTab &&
+        (activeTab.location.provider === "local" ||
+          activeTab.location.provider === "volume" ||
+          activeTab.location.provider === "archive");
       const previewEnabled = currentSettings?.preview.quickLookEnabled !== false;
 
       if (
@@ -653,7 +637,11 @@ export function AppShell() {
         }
         if (keyAction === "newTextDocument") {
           event.preventDefault();
-          if (activeTab.location.provider === "local" && !useRenameStore.getState().session) {
+          const canCreate =
+            activeTab.location.provider === "local" ||
+            (activeTab.location.provider === "volume" &&
+              activeTab.volumeInfo?.writeEnabled === true);
+          if (canCreate && !useRenameStore.getState().session) {
             void useRenameStore.getState().createNewItem(activeTab.id, "textDocument");
           }
           return;
@@ -773,7 +761,11 @@ export function AppShell() {
         }
         if (keyAction === "newFolder") {
           event.preventDefault();
-          if (activeTab.location.provider === "local" && !useRenameStore.getState().session) {
+          const canCreate =
+            activeTab.location.provider === "local" ||
+            (activeTab.location.provider === "volume" &&
+              activeTab.volumeInfo?.writeEnabled === true);
+          if (canCreate && !useRenameStore.getState().session) {
             void useRenameStore.getState().createNewItem(activeTab.id, "folder");
           }
           return;
@@ -847,6 +839,23 @@ export function AppShell() {
           if (realFileProvider && activeTab.selection.length > 0) {
             event.preventDefault();
             requestTrashForPaths(activeTab.selection);
+          } else if (
+            activeTab.location.provider === "volume" &&
+            activeTab.volumeInfo?.writeEnabled === true &&
+            activeTab.selection.length > 0
+          ) {
+            event.preventDefault();
+            const entries = resolveTabSelectionEntries(activeTab.id, activeTab.selection);
+            const selectionSet = new Set(activeTab.selection);
+            const selected =
+              entries.length > 0
+                ? entries
+                : activeTab.entries.filter((entry) => selectionSet.has(entry.id));
+            void useOperationsStore.getState().requestVolumeDelete({
+              volume: activeTab.location.path,
+              entries: selected.map((entry) => entry.name),
+              totalSize: selected.reduce((sum, entry) => sum + (entry.size ?? 0), 0),
+            });
           }
           return;
         }
@@ -854,6 +863,23 @@ export function AppShell() {
           if (realFileProvider && activeTab.selection.length > 0) {
             event.preventDefault();
             void useOperationsStore.getState().requestPermanentDelete(activeTab.selection);
+          } else if (
+            activeTab.location.provider === "volume" &&
+            activeTab.volumeInfo?.writeEnabled === true &&
+            activeTab.selection.length > 0
+          ) {
+            event.preventDefault();
+            const entries = resolveTabSelectionEntries(activeTab.id, activeTab.selection);
+            const selectionSet = new Set(activeTab.selection);
+            const selected =
+              entries.length > 0
+                ? entries
+                : activeTab.entries.filter((entry) => selectionSet.has(entry.id));
+            void useOperationsStore.getState().requestVolumeDelete({
+              volume: activeTab.location.path,
+              entries: selected.map((entry) => entry.name),
+              totalSize: selected.reduce((sum, entry) => sum + (entry.size ?? 0), 0),
+            });
           }
           return;
         }
@@ -968,9 +994,7 @@ export function AppShell() {
           });
           announce(
             t("browser.announce.viewChanged", {
-              view: t(
-                `settings.views.view${target.viewMode.charAt(0).toUpperCase()}${target.viewMode.slice(1)}`,
-              ),
+              view: t(viewDefinition(target.viewMode).labelKey),
             }),
           );
         }
@@ -1343,38 +1367,8 @@ export function AppShell() {
 
       {devView === "shell" && settings.sidebar.pathBarEnabled ? <PathBar /> : null}
       {settings.sidebar.showStatusBar !== false ? <StatusBar /> : null}
-      <SettingsDialog />
-      <CommandPalette />
-      <BatchRenameDialog />
-      <PowerToolsDialog />
-      <AdvancedQuickActionsDialog />
-      <FolderAppearanceDialog />
-      <CopyMoveDialog />
-      <ToolbarCustomizeDialog />
-      <HelpDialog />
-      <OnboardingDialog />
-      <UpdateAvailableDialog />
-      <QuickActionsDialog />
-      <HashResultDialog />
-      <ActionConfirmDialog />
-      <NearbyTransferDialog />
-      <QuickLook />
-      <ViewOptionsDialog />
+      <DialogHost />
       <DragOverlay />
-      <JobCenterDialog />
-      <OperationOverlays />
-      <TagEditorDialog />
-      <SmartFolderDialog />
-      <GetInfoDialog />
-      <OpenWithDialog />
-      <DrivePropertiesDialog />
-      <NetworkConnectDialog />
-      <ExtractDialog />
-      <CompressDialog />
-      <BrokenLinkDialog />
-      <ExternalLinkDialog />
-      <NewShortcutDialog />
-      <AliasInArchiveDialog />
       <InlineRenameOverlay />
       <ToastViewport />
 

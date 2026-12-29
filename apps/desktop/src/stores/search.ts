@@ -2,7 +2,7 @@
 // Gallery sources and live index-change notifications.
 
 import { create } from "zustand";
-import { t } from "@/i18n";
+import { type MessageKey, t } from "@/i18n";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import { subscribeIpcEvent } from "@/lib/ipc/events";
 import type {
@@ -57,8 +57,9 @@ interface SearchState {
 }
 
 let listenersBound = false;
+const eventUnsubscribes: Array<() => void> = [];
 
-function reportError(error: unknown, fallbackKey = "search.errors.generic"): void {
+function reportError(error: unknown, fallbackKey: MessageKey = "search.errors.generic"): void {
   const envelope = toErrorEnvelope(error);
   useToastStore.getState().pushError(envelope, t(fallbackKey));
 }
@@ -83,25 +84,31 @@ export const useSearchStore = create<SearchState>((set, get) => ({
     ]);
     if (listenersBound) return;
     listenersBound = true;
-    subscribeIpcEvent<IndexProgressEvent>({
-      tauriEvent: "index-progress",
-      onPayload: (progress) => get().applyIndexProgress(progress),
-    });
-    subscribeIpcEvent<{ kind?: string }>({
-      tauriEvent: "index-updated",
-      mockEvent: "kestrel-mock-index-updated",
-      onPayload: () => {
-        get().bumpIndexVersion();
-        void get().loadIndexStatus();
-      },
-    });
-    subscribeIpcEvent<SearchProgressEvent>({
-      tauriEvent: "search-progress",
-      mockEvent: "kestrel-mock-search-progress",
-      onPayload: (detail) => {
-        if (detail) get().applySearchProgress(detail);
-      },
-    });
+    eventUnsubscribes.push(
+      subscribeIpcEvent<IndexProgressEvent>({
+        tauriEvent: "index-progress",
+        onPayload: (progress) => get().applyIndexProgress(progress),
+      }),
+    );
+    eventUnsubscribes.push(
+      subscribeIpcEvent<{ kind?: string }>({
+        tauriEvent: "index-updated",
+        mockEvent: "kestrel-mock-index-updated",
+        onPayload: () => {
+          get().bumpIndexVersion();
+          void get().loadIndexStatus();
+        },
+      }),
+    );
+    eventUnsubscribes.push(
+      subscribeIpcEvent<SearchProgressEvent>({
+        tauriEvent: "search-progress",
+        mockEvent: "kestrel-mock-search-progress",
+        onPayload: (detail) => {
+          if (detail) get().applySearchProgress(detail);
+        },
+      }),
+    );
   },
 
   loadIndexStatus: async () => {
@@ -352,6 +359,7 @@ export const useSearchStore = create<SearchState>((set, get) => ({
   },
 
   reset: () => {
+    for (const unsubscribe of eventUnsubscribes.splice(0)) unsubscribe();
     listenersBound = false;
     set({
       initialized: false,

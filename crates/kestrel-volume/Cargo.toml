@@ -1,14 +1,40 @@
 [package]
 name = "kestrel-volume"
-description = "Tauri-free volume discovery: partition tables, filesystem detection and read-only image scanning (Phase 15.1)"
+description = "Tauri-free universal volume access: partition/filesystem discovery, userspace filesystem drivers, helper protocols and the on-demand raw volume broker (Phase 15)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
 [dependencies]
+kestrel-core.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+parking_lot.workspace = true
+uuid.workspace = true
+ext4-view = "1.0.0"
+hadris-ntfs = { workspace = true, features = ["std", "sync", "alloc"] }
+hadris-fs = { workspace = true, features = ["std", "sync", "alloc"] }
+hadris-storage = { workspace = true, features = ["std", "sync", "alloc"] }
+hadris-io = { workspace = true, features = ["std", "sync", "alloc"] }
+hadris-fat = { workspace = true, features = ["std", "sync", "alloc", "write"] }
+hadris-iso = { workspace = true, features = ["std", "sync"] }
+hadris-udf = { workspace = true, features = ["std", "sync"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 serde_json.workspace = true
 tempfile.workspace = true
+flate2.workspace = true
+hadris-udf = { workspace = true, features = ["std", "sync", "alloc", "write"] }

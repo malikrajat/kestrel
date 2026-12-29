@@ -160,6 +160,24 @@ export const NetworkIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const GitBranchIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="4.5" cy="3.5" r="1.5" />
+    <circle cx="4.5" cy="12.5" r="1.5" />
+    <circle cx="11.5" cy="5" r="1.5" />
+    <path d="M4.5 5v6M11.5 6.5c0 2.4-2 3.8-5.2 3.8" />
+  </Icon>
+);
+
+export const GitMergeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="4.5" cy="3.5" r="1.5" />
+    <circle cx="4.5" cy="12.5" r="1.5" />
+    <circle cx="11.5" cy="12.5" r="1.5" />
+    <path d="M4.5 5v6M4.5 8.2c0-2.2 1.9-3.4 4.3-3.4 1.5 0 2.7.9 2.7 2.4v3.8" />
+  </Icon>
+);
+
 export const SearchIcon = (p: IconProps) => (
   <Icon {...p}>
     <circle cx="7" cy="7" r="4.2" />
@@ -520,6 +538,20 @@ export const GitHubIcon = ({ size = 16, ...rest }: IconProps) => (
     {...rest}
   >
     <path d="M8 .5a7.5 7.5 0 0 0-2.37 14.62c.38.07.52-.16.52-.36v-1.28c-2.1.46-2.54-1.01-2.54-1.01-.34-.87-.84-1.1-.84-1.1-.69-.47.05-.46.05-.46.76.05 1.16.78 1.16.78.68 1.16 1.78.83 2.21.63.07-.49.27-.83.48-1.02-1.68-.19-3.44-.84-3.44-3.74 0-.83.29-1.5.78-2.03-.08-.19-.34-.96.07-2 0 0 .63-.2 2.07.77a7.2 7.2 0 0 1 3.77 0c1.44-.97 2.07-.77 2.07-.77.41 1.04.15 1.81.07 2 .49.53.78 1.2.78 2.03 0 2.91-1.77 3.55-3.45 3.74.27.23.51.69.51 1.4v2.07c0 .2.14.44.52.36A7.5 7.5 0 0 0 8 .5Z" />
+  </svg>
+);
+
+export const HeartIcon = ({ size = 16, ...rest }: IconProps) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+    <path d="M8 13.7 2.9 8.9C1.2 7.2 1.4 4.5 3.3 3.2a3.1 3.1 0 0 1 4.1.6l.6.7.6-.7a3.1 3.1 0 0 1 4.1-.6c1.9 1.3 2.1 4 .4 5.7L8 13.7Z" />
   </svg>
 );
 

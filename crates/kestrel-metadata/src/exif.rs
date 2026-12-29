@@ -219,11 +219,11 @@ pub fn parse_exif_tiff(data: &[u8]) -> ExtractedMetadata {
 
 /// Extracts EXIF metadata from a JPEG file (bounded prefix + APP1 scan).
 pub fn extract_jpeg_exif(path: &Path) -> ExtractedMetadata {
-    let Ok(bytes) = std::fs::read(path) else {
+    // Read at most the 1 MiB inspection prefix; never load a whole large JPEG.
+    let Ok(bytes) = crate::read_file_limited(path, 1024 * 1024) else {
         return ExtractedMetadata::default();
     };
-    let limit = bytes.len().min(1024 * 1024);
-    let data = &bytes[..limit];
+    let data = &bytes[..];
     if data.len() < 4 || data[0] != 0xff || data[1] != 0xd8 {
         return ExtractedMetadata::default();
     }

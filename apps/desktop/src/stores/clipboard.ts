@@ -45,10 +45,18 @@ interface ArchiveClipboardInternal {
   entries: string[];
 }
 
-function parseInternal(internal: string | null): ArchiveClipboardInternal | null {
+interface VolumeClipboardInternal {
+  mode: "volume";
+  volume: string;
+  entries: string[];
+}
+
+type VirtualClipboardInternal = ArchiveClipboardInternal | VolumeClipboardInternal;
+
+function parseInternal(internal: string | null): VirtualClipboardInternal | null {
   if (!internal) return null;
   try {
-    const parsed = JSON.parse(internal) as Partial<ArchiveClipboardInternal>;
+    const parsed = JSON.parse(internal) as Partial<VirtualClipboardInternal>;
     if (
       parsed.mode === "archive" &&
       typeof parsed.archive === "string" &&
@@ -60,6 +68,17 @@ function parseInternal(internal: string | null): ArchiveClipboardInternal | null
         entries: parsed.entries.filter((item): item is string => typeof item === "string"),
       };
     }
+    if (
+      parsed.mode === "volume" &&
+      typeof parsed.volume === "string" &&
+      Array.isArray(parsed.entries)
+    ) {
+      return {
+        mode: "volume",
+        volume: parsed.volume,
+        entries: parsed.entries.filter((item): item is string => typeof item === "string"),
+      };
+    }
   } catch {
     // non-JSON internal payloads belong to local clipboard entries
   }
@@ -67,7 +86,39 @@ function parseInternal(internal: string | null): ArchiveClipboardInternal | null
 }
 
 export const useClipboardStore = create<ClipboardState>((set, get) => {
-  const write = async (mode: ClipboardMode, entries: Entry[]): Promise<boolean> => {
+  const write = async (mode: ClipboardMode, entries: Entry[], tabId?: string): Promise<boolean> => {
+    const volumeEntries = entries.filter(
+      (entry) => entry.location.provider === "volume" && entry.id,
+    );
+    if (volumeEntries.length > 0) {
+      // Volume entries are read-only copy-out sources; cutting from a volume
+      // is never supported in v1.
+      if (mode === "cut") return false;
+      const browser = useBrowserStore.getState();
+      const tab = tabId ? browser.tabs.find((item) => item.id === tabId) : undefined;
+      const volumeLocation =
+        tab?.location.provider === "volume" ? tab.location.path : volumeEntries[0]?.location.path;
+      if (!volumeLocation) return false;
+      const internal: VolumeClipboardInternal = {
+        mode: "volume",
+        volume: volumeLocation,
+        entries: volumeEntries.map((entry) => entry.name),
+      };
+      const payload: ClipboardPayload = {
+        paths: volumeEntries.map((entry) => entry.id),
+        cut: false,
+        internal: JSON.stringify(internal),
+      };
+      set({
+        mode: "copy",
+        paths: payload.paths,
+        internal: payload.internal ?? null,
+        hasFiles: true,
+        lastWrittenSignature: signature(payload),
+      });
+      announceGlobal(t("browser.clipboard.copyCount", { count: volumeEntries.length }));
+      return true;
+    }
     const archiveEntries = entries.filter(
       (entry) => entry.location.provider === "archive" && entry.id,
     );
@@ -138,8 +189,8 @@ export const useClipboardStore = create<ClipboardState>((set, get) => {
     hasFiles: false,
     lastWrittenSignature: "",
 
-    copy: async (_tabId, entries) => write("copy", entries),
-    cut: async (_tabId, entries) => write("cut", entries),
+    copy: async (tabId, entries) => write("copy", entries, tabId),
+    cut: async (tabId, entries) => write("cut", entries, tabId),
 
     refreshFromOs: async (options) => {
       try {
@@ -168,34 +219,81 @@ export const useClipboardStore = create<ClipboardState>((set, get) => {
     paste: async (tabId, targetFolder, options) => {
       const state = useBrowserStore.getState();
       const tab = state.tabs.find((item) => item.id === tabId);
-      if (tab?.location.provider !== "local") return false;
-      // Adopt external clipboard changes before pasting (archive virtual clips
-      // are kept in memory and are not affected by OS clipboard contents).
+      if (!tab) return false;
+      if (tab.location.provider !== "local" && tab.location.provider !== "volume") {
+        return false;
+      }
+      // Adopt external clipboard changes before pasting (virtual archive/volume
+      // clips are kept in memory and are not affected by OS clipboard contents).
       const before = get();
-      const archiveClip = parseInternal(before.internal);
-      if (!archiveClip) await get().refreshFromOs();
+      const beforeClip = parseInternal(before.internal);
+      if (!beforeClip) await get().refreshFromOs();
       const current = get();
       if (!current.hasFiles || current.paths.length === 0) return false;
+      const clip = parseInternal(current.internal);
+      const settings = useSettingsStore.getState().settings;
+      if (tab.location.provider === "volume") {
+        // Paste local files/folders into a writable volume (copy or move-in).
+        if (clip) return false;
+        if (!tab.volumeInfo?.writeEnabled) return false;
+        const sources = current.paths.filter((path) => !path.startsWith("volume-entry:"));
+        if (sources.length === 0) return false;
+        const destination = targetFolder ?? tab.location.path;
+        const moveMode = current.mode === "cut" || options?.move === true;
+        const job = await startOperation({
+          kind: moveMode ? "move" : "copy",
+          sources,
+          volume: destination,
+          preserveTimestamps: settings?.operations.preserveTimestamps ?? true,
+          verifyCopy: settings?.operations.verifyCopy ?? false,
+        });
+        if (!job) return false;
+        if (moveMode) {
+          const empty: ClipboardPayload = { paths: [], cut: false, internal: null };
+          set({
+            mode: null,
+            paths: [],
+            internal: null,
+            hasFiles: false,
+            lastWrittenSignature: signature(empty),
+          });
+          void api.setClipboardFiles(empty).catch(() => {});
+        }
+        return true;
+      }
       const destination = targetFolder ?? tab.location.path;
-      if (archiveClip) {
-        if (archiveClip.entries.length === 0) return false;
-        const settings = useSettingsStore.getState().settings;
+      if (clip?.mode === "volume") {
+        if (clip.entries.length === 0) return false;
+        const job = await startOperation({
+          kind: "copy",
+          sources: [],
+          volume: clip.volume,
+          entries: clip.entries,
+          destination,
+          preserveTimestamps: settings?.operations.preserveTimestamps ?? true,
+          verifyCopy: settings?.operations.verifyCopy ?? false,
+        });
+        return Boolean(job);
+      }
+      if (clip?.mode === "archive") {
+        if (clip.entries.length === 0) return false;
         const job = await startOperation({
           kind: "extract",
           sources: [],
-          archive: archiveClip.archive,
-          entries: archiveClip.entries,
+          archive: clip.archive,
+          entries: clip.entries,
           destination,
           preserveTimestamps: settings?.operations.preserveTimestamps ?? true,
         });
         return Boolean(job);
       }
+      const sources = current.paths.filter((path) => !path.startsWith("volume-entry:"));
+      if (sources.length === 0) return false;
       const moveMode = current.mode === "cut" || options?.move === true;
       const kind = moveMode ? "move" : "copy";
-      const settings = useSettingsStore.getState().settings;
       const job = await startOperation({
         kind,
-        sources: current.paths,
+        sources,
         destination,
         preserveTimestamps: settings?.operations.preserveTimestamps ?? true,
         verifyCopy: settings?.operations.verifyCopy ?? false,
@@ -280,7 +378,8 @@ function entriesForSelection(tab: {
   selection: string[];
   activeId: string | null;
 }): Entry[] {
-  const selected = tab.entries.filter((entry) => tab.selection.includes(entry.id));
+  const selectionSet = tab.selection.length > 0 ? new Set(tab.selection) : null;
+  const selected = selectionSet ? tab.entries.filter((entry) => selectionSet.has(entry.id)) : [];
   if (selected.length > 0) return selected;
   const active = tab.activeId ? tab.entries.find((entry) => entry.id === tab.activeId) : null;
   return active ? [active] : [];

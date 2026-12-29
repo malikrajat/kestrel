@@ -62,4 +62,4 @@
 - Password-protected ZIP browsing shows entries (central directory readable) and asks for the password when extracting/previewing; encrypted-header 7z prompts for unlock immediately (verified real UI). Passwords are never persisted/logged and are remembered per session in memory.
 - Archive extract/compress jobs are not undoable by design; split volumes and adding to existing archives are unsupported with clear disabled reasons; archive search is out of scope for v1.0.
 - Existing `kestrel-ops` Recycle Bin/undo `engine_tests` occasionally hit their 15 s wait guard during a cold/loaded `cargo test --workspace` run (trash COM operations); the rerun completed cleanly at 293 passed and the Phase 11 archive-engine tests are deterministic.
-- Remote GitHub Actions run remains pending push (local reproduction only).
+- Local CI reproduction passed; remote GitHub Actions has not yet validated the current uncommitted working tree (history through 1.7.0 is on origin/main).

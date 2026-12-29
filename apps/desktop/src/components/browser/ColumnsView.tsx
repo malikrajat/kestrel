@@ -1,8 +1,3 @@
-// biome-ignore-all lint/a11y/noNoninteractiveTabindex: keyboard focus lives on the view region; inner rows use roving selection
-// biome-ignore-all lint/a11y/noStaticElementInteractions: column drop targets are pointer drag-and-drop affordances; navigation is keyboard accessible
-// biome-ignore-all lint/a11y/useSemanticElements: virtualized WAI-ARIA grids/rows cannot use native table semantics
-// biome-ignore-all lint/a11y/useFocusableInteractive: the focusable view container owns keyboard navigation; items are pointer conveniences
-// biome-ignore-all lint/a11y/useKeyWithClickEvents: keyboard navigation lives on the focusable container; item clicks are pointer conveniences
 // Phase 3 Columns view (item 3.09): Finder-style Miller columns with horizontal
 // virtualization, lazy ancestor loading, per-column resizing and a preview pane.
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -16,6 +11,7 @@ import {
   useState,
 } from "react";
 import { EntryCheckbox, EntryVisual } from "@/components/browser/EntryVisual";
+import { VcsEntryMark } from "@/components/browser/VcsEntryMark";
 import {
   clearSelectionOnEmptyPointerDown,
   currentDropTargetProps,
@@ -29,6 +25,7 @@ import {
   useEntryContextMenu,
   useTypeAhead,
   useViewScroll,
+  viewEntryDomId,
 } from "@/components/browser/viewShared";
 import { ChevronDownIcon, CopyIcon, FolderIcon, HardDriveIcon } from "@/components/icons";
 import { PreviewRenderer } from "@/components/preview/PreviewRenderer";
@@ -52,6 +49,7 @@ import { isImeComposing } from "@/lib/keymap";
 import { firstDroppedPath, type PathSegment, splitPathSegments } from "@/lib/pathDisplay";
 import { entryDetailRows } from "@/lib/preview/entryMetadata";
 import { previewTargetForEntry, usePreviewDocument } from "@/lib/preview/usePreview";
+import { useWindowPointerDrag } from "@/lib/useWindowPointerDrag";
 import {
   browserEntryVisible,
   displayNameFor,
@@ -202,6 +200,7 @@ function ColumnHeader({
           )}
         </MenuContent>
       </Menu>
+      {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
       <div
         role="separator"
         aria-orientation="vertical"
@@ -256,6 +255,7 @@ function ColumnEntryList({
   const openEntry = useBrowserStore((state) => state.openEntry);
   const selectOnly = useBrowserStore((state) => state.selectOnly);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const selectionSet = useMemo(() => new Set(tab.selection), [tab.selection]);
 
   useEffect(() => {
     if (!isCurrent) onNeedLoad(path);
@@ -320,6 +320,7 @@ function ColumnEntryList({
         role="listbox"
         aria-label={path}
         aria-multiselectable={isCurrent ? true : undefined}
+        aria-activedescendant={activeId ? viewEntryDomId(tab.id, activeId) : undefined}
         tabIndex={0}
         data-loading={busy ? "true" : undefined}
         className="scroll-area relative min-h-0 flex-1 overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]"
@@ -364,11 +365,13 @@ function ColumnEntryList({
             {virtualizer.getVirtualItems().map((virtualRow) => {
               const entry = visible[virtualRow.index];
               if (!entry) return null;
-              const selected = selectedId === entry.id || tab.selection.includes(entry.id);
+              const selected = selectedId === entry.id || selectionSet.has(entry.id);
               const active = isCurrent && tab.activeId === entry.id;
               return (
+                // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useKeyWithClickEvents: focusable container owns keyboard navigation; keyboard navigation lives on the container
                 <div
                   key={entry.id}
+                  id={viewEntryDomId(tab.id, entry.id)}
                   role="option"
                   aria-selected={selected}
                   data-entry-id={entry.id}
@@ -430,6 +433,7 @@ function ColumnEntryList({
                   <span data-entry-label="true" className="truncate-1">
                     {displayNameFor(entry, showExtensions)}
                   </span>
+                  <VcsEntryMark folderPath={tab.location.path} entryName={entry.name} iconOnly />
                   <EntryTagDots names={entry.tags} />
                   {entry.kind === "folder" ? (
                     <span className="ml-auto text-[var(--text-tertiary)]">›</span>
@@ -505,6 +509,10 @@ export function ColumnsView({ tab }: { tab: TabState }) {
     startWidth: number;
     width: number;
   } | null>(null);
+  const resizingRef = useRef(resizing);
+  resizingRef.current = resizing;
+  const isResizing = resizing !== null;
+  const { start: startPointerDrag, stop: stopPointerDrag } = useWindowPointerDrag();
 
   const segments = useMemo(
     () => (tab.location.provider === "local" ? splitPathSegments(tab.location.path, platform) : []),
@@ -656,7 +664,7 @@ export function ColumnsView({ tab }: { tab: TabState }) {
       entries: () => visibleCurrentRef.current,
     });
   }, [tab.id]);
-  const { contextTarget, setContextTarget, handleContextMenu } = useEntryContextMenu(
+  const { contextTarget, handleContextMenu, menuOpen, handleOpenChange } = useEntryContextMenu(
     tab,
     resolveEntry,
   );
@@ -731,11 +739,13 @@ export function ColumnsView({ tab }: { tab: TabState }) {
 
   // Pointer resize lifecycle.
   useEffect(() => {
-    if (!resizing) return;
+    if (!isResizing) return;
     const handleMove = (event: PointerEvent) => {
-      const delta = event.clientX - resizing.startX;
-      const width = Math.max(140, Math.min(640, Math.round(resizing.startWidth + delta)));
-      setResizing((current) => (current ? { ...current, width } : current));
+      const current = resizingRef.current;
+      if (!current) return;
+      const delta = event.clientX - current.startX;
+      const width = Math.max(140, Math.min(640, Math.round(current.startWidth + delta)));
+      setResizing((state) => (state ? { ...state, width } : state));
     };
     const handleUp = () => {
       setResizing((current) => {
@@ -745,14 +755,11 @@ export function ColumnsView({ tab }: { tab: TabState }) {
         return null;
       });
     };
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp);
-    return () => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
-    };
-  }, [resizing, tab.id, tab.columnWidths, updateViewPrefs]);
+    startPointerDrag({ onMove: handleMove, onEnd: handleUp });
+    return stopPointerDrag;
+  }, [isResizing, startPointerDrag, stopPointerDrag, tab.id, tab.columnWidths, updateViewPrefs]);
 
+  const selectionSet = useMemo(() => new Set(tab.selection), [tab.selection]);
   const selectedEntry = useMemo(() => {
     const id = tab.activeId ?? tab.selection[0] ?? null;
     if (!id) return null;
@@ -1014,17 +1021,15 @@ export function ColumnsView({ tab }: { tab: TabState }) {
   };
 
   return (
-    <ContextMenu
-      onOpenChange={(open) => {
-        if (!open) setContextTarget(null);
-      }}
-    >
+    <ContextMenu onOpenChange={handleOpenChange}>
       <ContextMenuTrigger asChild>
+        {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
         <div
           ref={scrollRef}
           data-testid="columns-view"
           data-view-root="true"
           role="region"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: focusable view region owns keyboard navigation
           tabIndex={0}
           aria-label={tab.title}
           onKeyDown={handleKeyDown}
@@ -1084,7 +1089,7 @@ export function ColumnsView({ tab }: { tab: TabState }) {
                     browserEntryVisible(entry, showHidden, showProtectedOsFiles, platform),
                   );
               const segmentSelectedCount = isCurrentSegment
-                ? segmentEntries.filter((entry) => tab.selection.includes(entry.id)).length
+                ? segmentEntries.filter((entry) => selectionSet.has(entry.id)).length
                 : selectedId && segmentEntries.some((entry) => entry.id === selectedId)
                   ? 1
                   : 0;
@@ -1092,6 +1097,7 @@ export function ColumnsView({ tab }: { tab: TabState }) {
                 ? !tab.loading || segmentEntries.length > 0
                 : columnData[segment.path]?.status === "ready" || segmentEntries.length > 0;
               return (
+                // biome-ignore lint/a11y/noStaticElementInteractions: pointer interaction; keyboard equivalent is provided elsewhere
                 <div
                   key={segment.path}
                   data-testid={`column-${segmentIndexInAll}`}
@@ -1169,7 +1175,7 @@ export function ColumnsView({ tab }: { tab: TabState }) {
           ) : null}
         </div>
       </ContextMenuTrigger>
-      <EntryMenuContent tab={tab} contextTarget={contextTarget} />
+      <EntryMenuContent tab={tab} contextTarget={contextTarget} open={menuOpen} />
     </ContextMenu>
   );
 }

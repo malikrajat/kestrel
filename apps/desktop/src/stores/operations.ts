@@ -17,9 +17,14 @@ import type {
   OperationRecoveryInfo,
   OperationRequest,
 } from "@/lib/ipc/types";
-import { useBrowserStore } from "@/stores/browser";
 import { useSettingsStore } from "@/stores/settings";
 import { useToastStore } from "@/stores/toast";
+
+let operationCompletedHandler: ((job: OperationJob) => void) | null = null;
+
+export function setOperationCompletedHandler(handler: ((job: OperationJob) => void) | null): void {
+  operationCompletedHandler = handler;
+}
 
 const TERMINAL_STATUSES: JobStatus[] = ["completed", "completedWithErrors", "cancelled", "failed"];
 
@@ -71,6 +76,17 @@ interface OperationsState {
   statusPopoverOpen: boolean;
   pendingCancelJobId: string | null;
   pendingPermanentDelete: { sources: string[] } | null;
+  pendingElevation: { jobId: string; errorId: string | null } | null;
+  pendingVolumeDelete: {
+    volume: string;
+    entries: string[];
+    totalSize: number;
+  } | null;
+  /** Opens the administrator confirmation dialog for an error or finished job. */
+  requestRetryElevated: (jobId: string, errorId?: string | null) => void;
+  cancelRetryElevated: () => void;
+  /** Confirms the dialog: retries the prompt's failed item or the job's failures elevated. */
+  confirmRetryElevated: () => Promise<void>;
   loadOperations: () => Promise<void>;
   handleJobUpdate: (job: OperationJob) => void;
   refreshHistory: () => Promise<void>;
@@ -87,6 +103,14 @@ interface OperationsState {
   requestPermanentDelete: (sources: string[]) => Promise<void>;
   confirmPermanentDelete: () => Promise<void>;
   cancelPermanentDelete: () => void;
+  /** Phase 15: explicit permanent-delete confirmation for writable volumes. */
+  requestVolumeDelete: (input: {
+    volume: string;
+    entries: string[];
+    totalSize: number;
+  }) => Promise<void>;
+  confirmVolumeDelete: () => Promise<void>;
+  cancelVolumeDelete: () => void;
   resolveConflict: (jobId: string, resolution: ConflictResolution) => Promise<void>;
   resolveError: (jobId: string, resolution: ErrorResolution) => Promise<void>;
   undo: () => Promise<OperationJob | null>;
@@ -144,6 +168,8 @@ export const useOperationsStore = create<OperationsState>((set, get) => ({
   statusPopoverOpen: false,
   pendingCancelJobId: null,
   pendingPermanentDelete: null,
+  pendingVolumeDelete: null,
+  pendingElevation: null,
 
   loadOperations: async () => {
     try {
@@ -200,7 +226,7 @@ export const useOperationsStore = create<OperationsState>((set, get) => ({
       void get().refreshHistory();
     }
     if (becameTerminal) {
-      useBrowserStore.getState().handleOperationCompleted(job);
+      operationCompletedHandler?.(job);
       announceCompletion(job);
       void get().refreshHistory();
     }
@@ -289,6 +315,33 @@ export const useOperationsStore = create<OperationsState>((set, get) => ({
 
   cancelPermanentDelete: () => set({ pendingPermanentDelete: null }),
 
+  requestVolumeDelete: async (input) => {
+    if (input.entries.length === 0) return;
+    // Volumes have no Trash and permanent deletion cannot be undone, so the
+    // confirmation summary is always shown.
+    set({
+      pendingVolumeDelete: {
+        volume: input.volume,
+        entries: [...input.entries],
+        totalSize: Math.max(0, input.totalSize),
+      },
+    });
+  },
+
+  confirmVolumeDelete: async () => {
+    const pending = get().pendingVolumeDelete;
+    if (!pending) return;
+    set({ pendingVolumeDelete: null });
+    await get().startOperation({
+      kind: "delete",
+      sources: [],
+      volume: pending.volume,
+      entries: pending.entries,
+    });
+  },
+
+  cancelVolumeDelete: () => set({ pendingVolumeDelete: null }),
+
   resolveConflict: async (jobId, resolution) => {
     try {
       const job = await api.resolveOperationConflict(jobId, resolution);
@@ -342,6 +395,22 @@ export const useOperationsStore = create<OperationsState>((set, get) => ({
     } catch (error) {
       useToastStore.getState().pushError(toErrorEnvelope(error));
     }
+  },
+
+  requestRetryElevated: (jobId, errorId = null) => set({ pendingElevation: { jobId, errorId } }),
+  cancelRetryElevated: () => set({ pendingElevation: null }),
+  confirmRetryElevated: async () => {
+    const pending = get().pendingElevation;
+    if (!pending) return;
+    set({ pendingElevation: null });
+    if (pending.errorId) {
+      await get().resolveError(pending.jobId, {
+        errorId: pending.errorId,
+        action: "retryElevated",
+      });
+      return;
+    }
+    await get().retryElevated(pending.jobId);
   },
 
   retryElevated: async (jobId) => {
@@ -418,6 +487,8 @@ export function resetOperationsState(): void {
     statusPopoverOpen: false,
     pendingCancelJobId: null,
     pendingPermanentDelete: null,
+    pendingVolumeDelete: null,
+    pendingElevation: null,
   });
 }
 

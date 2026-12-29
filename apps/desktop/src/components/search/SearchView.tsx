@@ -1,6 +1,3 @@
-// biome-ignore-all lint/a11y/useSemanticElements: virtualized WAI-ARIA grid rows; native table semantics are impractical with virtualization
-// biome-ignore-all lint/a11y/useFocusableInteractive: the focusable grid owns keyboard navigation; rows are pointer conveniences
-// biome-ignore-all lint/a11y/useKeyWithClickEvents: keyboard navigation lives on the grid container
 // Phase 8 search results / Smart Folder view: virtualized Details-style list
 // with matched snippet column, filter chips + filter builder, sort/group,
 // progress/cancel, empty/error states and live Smart Folder metadata.
@@ -15,6 +12,7 @@ import {
   openKeyboardContextMenu,
   useElementSize,
   useEntryContextMenu,
+  viewEntryDomId,
 } from "@/components/browser/viewShared";
 import {
   AlertTriangleIcon,
@@ -34,7 +32,7 @@ import {
   IconButton,
   Spinner,
 } from "@/components/ui";
-import { formatBytes, formatNumber, formatRelativeTime, t } from "@/i18n";
+import { formatBytes, formatNumber, formatRelativeTime, type MessageKey, t } from "@/i18n";
 import type { Entry, GroupKey } from "@/lib/ipc/types";
 import {
   appendToken,
@@ -73,7 +71,7 @@ const FILTER_FIELDS = [
   { value: "path", labelKey: "search.filters.path", hintKey: "search.placeholder" },
 ] as const;
 
-const SORT_OPTIONS: Array<{ value: SortKey; labelKey: string }> = [
+const SORT_OPTIONS: Array<{ value: SortKey; labelKey: MessageKey }> = [
   { value: "name", labelKey: "browser.sort.name" },
   { value: "path", labelKey: "browser.sort.path" },
   { value: "modified", labelKey: "browser.sort.modified" },
@@ -140,8 +138,9 @@ export function SearchView({ tab }: { tab: TabState }) {
   const [filterField, setFilterField] = useState<string>("kind");
   const [filterValue, setFilterValue] = useState("");
   const [filterError, setFilterError] = useState<string | null>(null);
-  const { contextTarget, setContextTarget, handleContextMenu } = useEntryContextMenu(tab);
+  const { contextTarget, handleContextMenu, menuOpen, handleOpenChange } = useEntryContextMenu(tab);
   const cutPaths = useCutPaths();
+  const selectionSet = useMemo(() => new Set(tab.selection), [tab.selection]);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const spec: SearchTabSpec | null = useMemo(() => {
@@ -267,13 +266,14 @@ export function SearchView({ tab }: { tab: TabState }) {
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const store = useBrowserStore.getState();
     const focusOnly = (event.ctrlKey || event.metaKey) && !event.shiftKey;
-    const visibleIds = tab.entries.map((entry) => entry.id);
-    const activeIndex = tab.activeId ? visibleIds.indexOf(tab.activeId) : -1;
+    const activeIndex = tab.activeId ? (rowIndexById.get(tab.activeId) ?? -1) : -1;
+    const entryIdAt = (index: number) =>
+      tab.entries[Math.min(tab.entries.length - 1, Math.max(0, index))]?.id;
     const page = Math.max(1, Math.floor(elementSize.height / rowHeight) - 1);
     if (event.key === "ArrowDown") {
       event.preventDefault();
       if (event.shiftKey || focusOnly) {
-        const next = visibleIds[Math.min(visibleIds.length - 1, Math.max(0, activeIndex + 1))];
+        const next = entryIdAt(activeIndex + 1);
         if (next) store.moveActiveTo(tab.id, next, event.shiftKey, focusOnly);
       } else {
         moveAndScroll("down", false);
@@ -283,7 +283,7 @@ export function SearchView({ tab }: { tab: TabState }) {
     if (event.key === "ArrowUp") {
       event.preventDefault();
       if (event.shiftKey || focusOnly) {
-        const next = visibleIds[Math.max(0, activeIndex < 0 ? 0 : activeIndex - 1)];
+        const next = entryIdAt(activeIndex < 0 ? 0 : activeIndex - 1);
         if (next) store.moveActiveTo(tab.id, next, event.shiftKey, focusOnly);
       } else {
         moveAndScroll("up", false);
@@ -546,6 +546,7 @@ export function SearchView({ tab }: { tab: TabState }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
           <span
             role="list"
             aria-label={t("search.chips.label")}
@@ -557,6 +558,7 @@ export function SearchView({ tab }: { tab: TabState }) {
               </span>
             ) : (
               chips.map((chip, index) => (
+                // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
                 <span
                   key={`${chip.start}:${chip.raw}`}
                   role="listitem"
@@ -780,12 +782,9 @@ export function SearchView({ tab }: { tab: TabState }) {
           )}
         </div>
       ) : (
-        <ContextMenu
-          onOpenChange={(open) => {
-            if (!open) setContextTarget(null);
-          }}
-        >
+        <ContextMenu onOpenChange={handleOpenChange}>
           <ContextMenuTrigger asChild>
+            {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
             <div
               ref={scrollRef}
               role="grid"
@@ -793,11 +792,15 @@ export function SearchView({ tab }: { tab: TabState }) {
               aria-label={t("search.title")}
               aria-rowcount={rows.length}
               aria-multiselectable="true"
+              aria-activedescendant={
+                tab.activeId ? viewEntryDomId(tab.id, tab.activeId) : undefined
+              }
               data-testid="search-results"
               onKeyDown={handleKeyDown}
               onContextMenu={handleContextMenu}
               className="relative min-h-0 flex-1 overflow-auto focus:outline-none"
             >
+              {/* biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation */}
               <div
                 role="row"
                 className="sticky top-0 z-10 grid h-7 items-center border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-[length:var(--text-xs)] font-semibold text-[var(--text-tertiary)]"
@@ -820,6 +823,7 @@ export function SearchView({ tab }: { tab: TabState }) {
                   if (!row) return null;
                   if (row.kind === "group") {
                     return (
+                      // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
                       <div
                         key={row.key}
                         role="row"
@@ -835,13 +839,15 @@ export function SearchView({ tab }: { tab: TabState }) {
                     );
                   }
                   const { entry } = row;
-                  const selected = tab.selection.includes(entry.id);
+                  const selected = selectionSet.has(entry.id);
                   const active = tab.activeId === entry.id;
                   const cut = cutPaths.has(entry.id);
                   const folder = entry.location.provider === "local" ? entry.location.path : "";
                   return (
+                    // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
                     <div
                       key={row.key}
+                      id={viewEntryDomId(tab.id, entry.id)}
                       role="row"
                       aria-selected={selected}
                       data-entry-id={entry.id}
@@ -925,7 +931,7 @@ export function SearchView({ tab }: { tab: TabState }) {
               </div>
             </div>
           </ContextMenuTrigger>
-          <EntryMenuContent tab={tab} contextTarget={contextTarget} />
+          <EntryMenuContent tab={tab} contextTarget={contextTarget} open={menuOpen} />
         </ContextMenu>
       )}
     </div>

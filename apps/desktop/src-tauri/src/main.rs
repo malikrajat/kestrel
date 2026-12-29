@@ -23,6 +23,20 @@ fn main() {
         let out_path = args.get(position + 1).map(String::as_str).unwrap_or("");
         std::process::exit(kestrel_desktop_lib::run_volume_scan_helper(out_path));
     }
+    // Phase 15.2 out-of-process volume read helper (APFS/HFS+ pure decoder
+    // over stdio block callbacks). Never opens device paths itself.
+    if args.iter().any(|arg| arg == "--volume-read-helper") {
+        std::process::exit(kestrel_desktop_lib::run_volume_read_helper());
+    }
+    // Phase 15.2 on-demand elevated broker helper: serves one bounded volume
+    // session over the app's private endpoint and exits when it closes.
+    if let Some(position) = args.iter().position(|arg| arg == "--volume-broker-helper") {
+        let endpoint = args.get(position + 1).map(String::as_str).unwrap_or("");
+        let token = args.get(position + 2).map(String::as_str).unwrap_or("");
+        std::process::exit(kestrel_desktop_lib::run_volume_broker_helper(
+            endpoint, token,
+        ));
+    }
     // Background shortcut helper: owns Win+Shift+E and launches the normal UI
     // without creating a window. It stays alive after the app window closes.
     if args.iter().any(|arg| arg == "--hotkey-daemon") {

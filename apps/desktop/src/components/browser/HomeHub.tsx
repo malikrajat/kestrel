@@ -4,10 +4,12 @@ import { DriveCapacityBar, DriveGlyph } from "@/components/browser/driveShared";
 import {
   ClockIcon,
   CloudIcon,
+  ExternalLinkIcon,
   EyeIcon,
   FileIcon,
   FolderIcon,
   HardDriveIcon,
+  HeartIcon,
   HomeIcon,
   ImageIcon,
   MonitorIcon,
@@ -28,9 +30,26 @@ import {
   IconButton,
   ScrollArea,
 } from "@/components/ui";
-import { formatBytes, formatNumber, formatRelativeTime, t } from "@/i18n";
+import { formatBytes, formatNumber, formatRelativeTime, type MessageKey, t } from "@/i18n";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import type { RecentItem, RootInfo, StandardLocation } from "@/lib/ipc/types";
+
+const STANDARD_LOCATION_LABEL_KEYS: Record<string, MessageKey> = {
+  home: "sidebar.home",
+  desktop: "sidebar.desktop",
+  documents: "sidebar.documents",
+  downloads: "sidebar.downloads",
+  pictures: "sidebar.pictures",
+  music: "sidebar.music",
+  videos: "sidebar.videos",
+};
+
+function standardLocationLabel(folder: StandardLocation): string {
+  const key = STANDARD_LOCATION_LABEL_KEYS[folder.id];
+  return key ? t(key) : folder.label;
+}
+
+import { openSponsorPage } from "@/lib/sponsor";
 import { computerLocation, localLocation, tagLocation, useBrowserStore } from "@/stores/browser";
 import { useNetworkStore } from "@/stores/network";
 import { usePreviewStore } from "@/stores/preview";
@@ -455,7 +474,7 @@ export function HomeHub() {
                         <Icon size={18} />
                       </span>
                       <span className="text-[length:var(--text-sm)] font-medium text-[var(--text-primary)]">
-                        {t(`sidebar.${folder.id}`)}
+                        {standardLocationLabel(folder)}
                       </span>
                     </button>
                   </ContextMenuTrigger>
@@ -477,7 +496,7 @@ export function HomeHub() {
                       onSelect={() =>
                         void toggleFavorite({
                           path: folder.path,
-                          name: t(`sidebar.${folder.id}`),
+                          name: standardLocationLabel(folder),
                           kind: "folder",
                         })
                       }
@@ -744,6 +763,35 @@ export function HomeHub() {
                     <span className="text-[var(--text-tertiary)]">{tag.count}</span>
                   </button>
                 ))}
+              </div>
+            </section>
+
+            <section
+              aria-labelledby="home-sponsor-heading"
+              data-testid="home-sponsor"
+              className="flex flex-col gap-2 rounded-[var(--radius-lg)] border border-[var(--sponsor-border)] bg-[var(--sponsor-soft)] p-4"
+            >
+              <h2
+                id="home-sponsor-heading"
+                className="flex items-center gap-1.5 text-[length:var(--text-sm)] font-semibold text-[var(--text-primary)]"
+              >
+                <HeartIcon size={14} className="text-[var(--sponsor-ink)]" />
+                {t("settings.about.sponsorHeading")}
+              </h2>
+              <p className="text-[length:var(--text-xs)] leading-4 text-[var(--text-secondary)]">
+                {t("settings.about.sponsorNote")}
+              </p>
+              <div>
+                <Button
+                  size="sm"
+                  variant="sponsor"
+                  data-testid="home-sponsor-button"
+                  onClick={() => void openSponsorPage()}
+                >
+                  <HeartIcon size={13} />
+                  {t("settings.about.sponsorButton")}
+                  <ExternalLinkIcon size={11} />
+                </Button>
               </div>
             </section>
 

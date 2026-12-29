@@ -1,6 +1,8 @@
 // Phase 12.06/12.07: toolbar item and sidebar section registries shared by
 // Settings, the command bar and the sidebar.
 
+import type { MessageKey } from "@/i18n";
+
 export const TOOLBAR_ITEM_IDS = [
   "new",
   "cut",
@@ -53,7 +55,7 @@ export function migrateLegacyToolbarItems(items: readonly string[]): string[] {
   return isLegacyDefault ? [...DEFAULT_TOOLBAR_ITEMS] : [...items];
 }
 
-export const TOOLBAR_ITEM_LABELS: Record<ToolbarItemId, string> = {
+export const TOOLBAR_ITEM_LABELS: Record<ToolbarItemId, MessageKey> = {
   new: "settings.toolbar.items.new",
   cut: "settings.toolbar.items.cut",
   copy: "settings.toolbar.items.copy",
@@ -87,9 +89,7 @@ export const SIDEBAR_SECTION_IDS = [
 
 export type SidebarSectionId = (typeof SIDEBAR_SECTION_IDS)[number];
 
-export const DEFAULT_SIDEBAR_SECTIONS: SidebarSectionId[] = [...SIDEBAR_SECTION_IDS];
-
-export const SIDEBAR_SECTION_LABELS: Record<SidebarSectionId, string> = {
+export const SIDEBAR_SECTION_LABELS: Record<SidebarSectionId, MessageKey> = {
   favorites: "settings.sidebar.sections.favorites",
   quick: "settings.sidebar.sections.quick",
   locations: "settings.sidebar.sections.locations",

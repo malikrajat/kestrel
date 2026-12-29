@@ -23,6 +23,8 @@ pub struct CrawlEnrichment {
     pub tags: Vec<String>,
     pub comment: String,
     pub metadata_json: String,
+    /// MIME type from metadata extraction (avoids re-parsing metadata_json).
+    pub mime: Option<String>,
     pub hidden: bool,
     pub system: bool,
     pub hidden_known: bool,
@@ -75,12 +77,23 @@ pub struct CrawlOutcome {
     pub scanned: u64,
     pub indexed: usize,
     pub skipped_errors: u64,
+    /// Index write batches that failed (e.g. disk full / busy); those files
+    /// were not silently marked as indexed.
+    pub index_errors: u64,
+    pub last_error: Option<String>,
     pub cancelled: bool,
     pub seen_keys: HashSet<String>,
 }
 
 /// Case-insensitive glob match supporting `*` and `?`.
 pub fn wildcard_match(pattern: &str, value: &str) -> bool {
+    // Common case: plain names like `.git` or `node_modules` have no wildcards.
+    if !pattern.contains(['*', '?']) {
+        if pattern.is_ascii() && value.is_ascii() {
+            return pattern.eq_ignore_ascii_case(value);
+        }
+        return pattern.to_lowercase() == value.to_lowercase();
+    }
     let pattern: Vec<char> = pattern.chars().flat_map(|c| c.to_lowercase()).collect();
     let value: Vec<char> = value.chars().flat_map(|c| c.to_lowercase()).collect();
     let (mut p, mut v) = (0usize, 0usize);
@@ -111,7 +124,7 @@ pub fn wildcard_match(pattern: &str, value: &str) -> bool {
 /// without path separators match any path component; patterns with separators
 /// match the normalized path (prefix for directories with wildcard support).
 pub fn is_excluded(path: &Path, name: &str, patterns: &[String]) -> bool {
-    let normalized_path = path.to_string_lossy().replace('\\', "/");
+    let mut normalized_path: Option<String> = None;
     for raw in patterns {
         let pattern = raw.trim();
         if pattern.is_empty() {
@@ -119,19 +132,21 @@ pub fn is_excluded(path: &Path, name: &str, patterns: &[String]) -> bool {
         }
         let pattern_norm = pattern.replace('\\', "/");
         if pattern_norm.contains('/') {
-            if wildcard_match(&pattern_norm, &normalized_path) {
+            let normalized =
+                normalized_path.get_or_insert_with(|| path.to_string_lossy().replace('\\', "/"));
+            if wildcard_match(&pattern_norm, normalized) {
                 return true;
             }
             // Treat plain directory patterns as prefixes too.
             let trimmed = pattern_norm.trim_end_matches('/');
-            if !trimmed.contains('*')
-                && !trimmed.contains('?')
-                && (normalized_path.eq_ignore_ascii_case(trimmed)
-                    || normalized_path
-                        .to_ascii_lowercase()
-                        .starts_with(&format!("{}/", trimmed.to_ascii_lowercase())))
-            {
-                return true;
+            if !trimmed.contains('*') && !trimmed.contains('?') {
+                let trimmed_lower = trimmed.to_ascii_lowercase();
+                let normalized_lower = normalized.to_ascii_lowercase();
+                if normalized_lower == trimmed_lower
+                    || normalized_lower.starts_with(&format!("{trimmed_lower}/"))
+                {
+                    return true;
+                }
             }
         } else if wildcard_match(pattern, name) {
             return true;
@@ -140,30 +155,31 @@ pub fn is_excluded(path: &Path, name: &str, patterns: &[String]) -> bool {
     false
 }
 
-fn is_app_dir(path: &Path, app_dirs: &[PathBuf]) -> bool {
-    if app_dirs.is_empty() {
-        return false;
-    }
-    let candidate = path_key(&path.to_string_lossy());
-    for dir in app_dirs {
-        let key = path_key(&dir.to_string_lossy());
-        if candidate == key || candidate.starts_with(&format!("{key}/")) {
-            return true;
-        }
-    }
-    false
+fn app_dir_keys(app_dirs: &[PathBuf]) -> Vec<(String, String)> {
+    app_dirs
+        .iter()
+        .map(|dir| {
+            let key = path_key(&dir.to_string_lossy());
+            let prefix = if key.ends_with('/') {
+                key.clone()
+            } else {
+                format!("{key}/")
+            };
+            (key, prefix)
+        })
+        .collect()
+}
+
+fn is_app_dir_key(candidate: &str, app_dir_keys: &[(String, String)]) -> bool {
+    app_dir_keys
+        .iter()
+        .any(|(key, prefix)| candidate == key || candidate.starts_with(prefix))
 }
 
 #[derive(Debug, Clone, Default)]
 struct RawFlags {
     hidden: bool,
     system: bool,
-}
-
-fn raw_flags(_path: &Path) -> RawFlags {
-    // Platform-specific hidden/system attribute checks are supplied by the
-    // desktop enrichment callback; dot-prefixed names are always hidden.
-    RawFlags::default()
 }
 
 /// Walks a root and upserts enriched entries into the index in batches.
@@ -179,6 +195,7 @@ pub fn crawl_and_index(
         return outcome;
     }
     let batch_size = options.batch_size.clamp(1, 2000);
+    let app_dir_keys = app_dir_keys(&options.app_dirs);
     let mut batch: Vec<IndexedFile> = Vec::with_capacity(batch_size);
     let mut canonical_seen: HashSet<PathBuf> = HashSet::new();
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.clone(), 0)];
@@ -194,8 +211,14 @@ pub fn crawl_and_index(
         if batch.is_empty() {
             return;
         }
-        if let Ok(count) = index.upsert_files(batch) {
-            outcome.indexed += count;
+        match index.upsert_files(batch) {
+            Ok(count) => outcome.indexed += count,
+            Err(error) => {
+                // Do not silently drop a failed batch: count it and keep the
+                // error so callers can surface it / retry the location.
+                outcome.index_errors += 1;
+                outcome.last_error = Some(error.message);
+            }
         }
         batch.clear();
     };
@@ -249,20 +272,18 @@ pub fn crawl_and_index(
             if !link_meta.is_file() && !is_dir {
                 continue;
             }
-            if is_excluded(&path, &name, &options.exclusions)
-                || is_app_dir(&path, &options.app_dirs)
-            {
+            if is_excluded(&path, &name, &options.exclusions) {
                 continue;
             }
-            let meta = match fs::metadata(&path) {
-                Ok(meta) => meta,
-                Err(_) => {
-                    outcome.skipped_errors += 1;
-                    continue;
-                }
-            };
-            let enrichment = (callbacks.enrich)(&path, &meta, is_dir);
-            let base_flags = raw_flags(&path);
+            let path_string = path.to_string_lossy().to_string();
+            let key = path_key(&path_string);
+            if is_app_dir_key(&key, &app_dir_keys) {
+                continue;
+            }
+            let enrichment = (callbacks.enrich)(&path, &link_meta, is_dir);
+            // Platform-specific hidden/system attribute checks are supplied by the
+            // desktop enrichment callback; dot-prefixed names are always hidden.
+            let base_flags = RawFlags::default();
             let dot_hidden = name.starts_with('.');
             let hidden = if enrichment.hidden_known {
                 enrichment.hidden
@@ -280,8 +301,6 @@ pub fn crawl_and_index(
             if is_dir && !options.include_system && system {
                 continue;
             }
-            let path_string = path.to_string_lossy().to_string();
-            let key = path_key(&path_string);
             outcome.seen_keys.insert(key.clone());
             outcome.scanned += 1;
             let extension = if is_dir {
@@ -289,15 +308,7 @@ pub fn crawl_and_index(
             } else {
                 extension_of(&name)
             };
-            let mime = serde_json::from_str::<serde_json::Value>(&enrichment.metadata_json)
-                .ok()
-                .and_then(|value| {
-                    value
-                        .get("mime")
-                        .and_then(|m| m.as_str())
-                        .map(ToString::to_string)
-                });
-            let kind = classify_kind(&name, mime.as_deref(), is_dir).to_string();
+            let kind = classify_kind(&name, enrichment.mime.as_deref(), is_dir).to_string();
             let (content, content_truncated) =
                 if options.content_indexing && !is_dir && content_kind_hint(&path) {
                     let extraction = extract_content(&path);
@@ -305,8 +316,8 @@ pub fn crawl_and_index(
                 } else {
                     (None, false)
                 };
-            let created_ms = meta.created().ok().and_then(system_time_ms);
-            let modified_ms = meta.modified().ok().and_then(system_time_ms);
+            let created_ms = link_meta.created().ok().and_then(system_time_ms);
+            let modified_ms = link_meta.modified().ok().and_then(system_time_ms);
             let folder = parent_folder(&path_string);
             let identity_key = if enrichment.identity_key.is_empty() {
                 key.clone()
@@ -321,7 +332,11 @@ pub fn crawl_and_index(
                 folder,
                 kind,
                 extension,
-                size: if is_dir { 0 } else { meta.len() as i64 },
+                size: if is_dir {
+                    0
+                } else {
+                    i64::try_from(link_meta.len()).unwrap_or(i64::MAX)
+                },
                 created_ms,
                 modified_ms,
                 metadata_json: if enrichment.metadata_json.is_empty() {

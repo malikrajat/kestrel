@@ -65,6 +65,26 @@ impl TlsIdentity {
         })?;
         let cert_der = certified.cert.der().to_vec();
         let key_der = certified.signing_key.serialize_der();
+        Self::from_parts(cert_der, key_der)
+    }
+
+    /// Rebuilds a TLS identity from persisted certificate/key DER bytes so the
+    /// device's certificate fingerprint (used to pin trusted devices) survives
+    /// app restarts.
+    pub(crate) fn from_parts(cert_der: Vec<u8>, key_der: Vec<u8>) -> Result<Self, KestrelError> {
+        const MAX_PART_BYTES: usize = 64 * 1024;
+        if cert_der.is_empty() || key_der.is_empty() {
+            return Err(internal_error(
+                "Nearby Transfer TLS identity is incomplete.",
+                "empty certificate or private key",
+            ));
+        }
+        if cert_der.len() > MAX_PART_BYTES || key_der.len() > MAX_PART_BYTES {
+            return Err(internal_error(
+                "Nearby Transfer TLS identity is too large.",
+                "certificate or private key exceeds size limit",
+            ));
+        }
         let fingerprint = sha256_hex(&cert_der);
         let code = crate::pairing_code(&fingerprint);
         Ok(Self {

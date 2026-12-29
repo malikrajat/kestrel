@@ -163,6 +163,8 @@ export interface FolderViewPrefs {
   columnWidth?: number;
   columnWidths?: Record<string, number>;
   galleryZoom?: number;
+  /** Phase 14.08: per-folder default view preset binding. */
+  presetId?: string | null;
 }
 
 export interface ClipboardPayload {
@@ -288,6 +290,8 @@ export interface UpdateAsset {
   sha256?: string | null;
   kind: string;
   recommended: boolean;
+  /** Detached Ed25519 signature over the artifact's raw SHA-256 digest (signed manifest releases). */
+  signature?: string | null;
 }
 
 export interface UpdateInfo {
@@ -318,6 +322,7 @@ export interface UpdateDownloadResult {
   bytes: number;
   sha256: string;
   digestVerified: boolean;
+  signatureVerified: boolean;
 }
 
 export interface UpdateDownloadProgress {
@@ -372,6 +377,12 @@ export interface BookmarkDefinition {
   location: TabLocation;
 }
 
+export interface DestinationPin {
+  id: string;
+  name: string;
+  path: string;
+}
+
 export interface ViewPreset {
   id: string;
   name: string;
@@ -391,6 +402,8 @@ export interface ExtrasSettings {
   workspaces: WorkspaceDefinition[];
   bookmarks: BookmarkDefinition[];
   viewPresets: ViewPreset[];
+  pinnedDestinations: DestinationPin[];
+  recentDestinations: string[];
 }
 
 export interface Settings {
@@ -538,6 +551,8 @@ export interface ScannedVolume {
   mountPoint?: string | null;
   mounted: boolean;
   osReadOnly: boolean;
+  /** Phase 15.2 opaque stable volume id (`vol-<hex>`), used by the volume provider. */
+  stableId?: string;
 }
 
 export interface VolumeDevice {
@@ -552,6 +567,7 @@ export interface VolumeDevice {
   warnings: string[];
   rawAccess: boolean;
   elevated: boolean;
+  serial?: string | null;
 }
 
 export interface VolumeDeviceList {
@@ -573,6 +589,94 @@ export interface VolumeImageScan {
   volumes: ScannedVolume[];
   warnings: string[];
 }
+
+// ---------------------------------------------------------------------------
+// Phase 15.2–15.05 — universal volume browser/write/helper flows
+// ---------------------------------------------------------------------------
+
+export interface FsCapabilities {
+  read: boolean;
+  write: boolean;
+  create: boolean;
+  rename: boolean;
+  delete: boolean;
+  caseInsensitive: boolean;
+  maxNameUtf16: number;
+  maxFileSize?: number | null;
+  helperRequired: boolean;
+}
+
+export interface VolumeInfo {
+  kind: FsKind;
+  label?: string | null;
+  uuid?: string | null;
+  capacity: number;
+  freeBytes?: number | null;
+  dirty: boolean;
+  journaled: boolean;
+  blockSize: number;
+  readOnlyReason?: string | null;
+}
+
+export interface OpenedVolume {
+  location: TabLocation;
+  info: VolumeInfo;
+  capabilities: FsCapabilities;
+  writeEnabled: boolean;
+  writeAvailable: boolean;
+  dirty: boolean;
+  note?: string | null;
+}
+
+export interface VolumeChoice {
+  stableId: string;
+  name: string;
+  uuid?: string | null;
+  index: number;
+  encrypted: boolean;
+  note?: string | null;
+}
+
+export type OpenVolumeResponse =
+  | { kind: "opened"; volume: OpenedVolume }
+  | {
+      kind: "choose";
+      containerLabel: string;
+      containerUuid?: string | null;
+      volumes: VolumeChoice[];
+    };
+
+export type HelperVolumeSelector =
+  | { kind: "index"; index: number }
+  | { kind: "uuid"; uuid: string }
+  | { kind: "name"; name: string };
+
+export interface HelperCapabilities {
+  apfs: boolean;
+  hfsplus: boolean;
+  filevault: boolean;
+  bitlocker: boolean;
+  luks: boolean;
+  ext4Write: boolean;
+  hfsplusWrite: boolean;
+  notes: string[];
+}
+
+export interface VolumeHelperStatus {
+  available: boolean;
+  capabilities?: HelperCapabilities | null;
+}
+
+export interface StagedVolumeEntry {
+  path: string;
+  name: string;
+  isFolder: boolean;
+  size: number;
+}
+
+export type HelperResponse =
+  | { status: "error"; code: string; message: string; detail?: string | null }
+  | { status: string; [key: string]: unknown };
 
 // ---------------------------------------------------------------------------
 // Phase 10 — drives, This PC, network, cloud and devices
@@ -933,7 +1037,8 @@ export type TabProvider =
   | "gallery"
   | "computer"
   | "network"
-  | "archive";
+  | "archive"
+  | "volume";
 
 export interface TabLocation {
   provider: TabProvider;
@@ -999,6 +1104,41 @@ export interface Entry {
   link?: LinkItem;
 }
 
+/** Native read-only Git working-copy context (no `git` process is executed). */
+export type VcsEntryStatus = "conflicted" | "changed";
+
+export type VcsEntryKind =
+  | "bothModified"
+  | "deletedByThem"
+  | "deletedByUs"
+  | "bothDeleted"
+  | "modified"
+  | "containsConflicts"
+  | "containsChanges";
+
+export interface VcsEntry {
+  name: string;
+  status: VcsEntryStatus;
+  kind: VcsEntryKind;
+  conflicts: number;
+  changes: number;
+}
+
+export interface VcsContext {
+  root: string;
+  name: string;
+  branch: string;
+  detached: boolean;
+  operation: string | null;
+  operationStep: number | null;
+  operationTotal: number | null;
+  entries: VcsEntry[];
+  conflictCount: number;
+  changedCount: number;
+  indexReadable: boolean;
+  indexPresent: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // Phase 5 — file operation engine, Trash and undo
 // ---------------------------------------------------------------------------
@@ -1040,6 +1180,8 @@ export interface OperationRequest {
   password?: string | null;
   /** Phase 11 extract: allow internal symlinks (default safe skip). */
   allowSymlinks?: boolean | null;
+  /** Phase 15 volume folder location path for copy-out/copy-in/create/rename/delete. */
+  volume?: string | null;
 }
 
 export interface TagRecord {
@@ -1811,6 +1953,8 @@ export interface IncomingOffer {
   senderName: string;
   senderPlatform: string;
   senderCode: string;
+  /** SHA-256 fingerprint of the sender's TLS certificate (used for "Always allow"). */
+  senderFingerprint: string;
   itemCount: number;
   totalBytes: number;
   entries: OfferEntry[];
@@ -1957,6 +2101,7 @@ export interface PowerUndoRecord {
   backup?: string | null;
   renames: RenamePair[];
   paths: string[];
+  createdDirs?: string[];
 }
 
 export interface PowerUndoResult {
@@ -2070,6 +2215,38 @@ export interface FolderComparison {
   typeMismatch: number;
   truncated: boolean;
   warnings: string[];
+}
+
+export interface FolderSyncRequest {
+  left: string;
+  right: string;
+  compareContent?: boolean;
+  includeHidden?: boolean;
+  maxEntries?: number;
+  mode?: "suggested" | "leftToRight" | "rightToLeft" | string;
+  paths?: string[];
+  replaceExisting?: boolean;
+}
+
+export interface FolderSyncItem {
+  relativePath: string;
+  action: string;
+  outcome: string;
+  detail?: string | null;
+}
+
+export interface FolderSyncResult {
+  left: string;
+  right: string;
+  mode: string;
+  copied: number;
+  overwritten: number;
+  skipped: number;
+  bytesCopied: number;
+  directoriesCreated: number;
+  undoId?: string | null;
+  warnings: string[];
+  items: FolderSyncItem[];
 }
 
 export interface DiskUsageRequest {
@@ -2404,6 +2581,10 @@ export interface CommandMap {
   };
   find_duplicates: { args: { request: DuplicateRequest }; result: DuplicateReport };
   compare_folders: { args: { request: FolderCompareRequest }; result: FolderComparison };
+  apply_folder_sync: {
+    args: { request: FolderSyncRequest };
+    result: FolderSyncResult;
+  };
   scan_disk_usage: { args: { request: DiskUsageRequest }; result: DiskUsageReport };
   split_file: { args: { request: SplitFileRequest }; result: SplitResult };
   join_files: { args: { request: JoinFilesRequest }; result: JoinResult };
@@ -2445,6 +2626,18 @@ export interface CommandMap {
   set_wsl_default_distro: { args: { distro: string }; result: null };
   terminate_wsl_distro: { args: { distro: string }; result: null };
   launch_wsl_distro: { args: { distro: string }; result: null };
+  create_wsl_distro: { args: { distro: string }; result: null };
+  import_wsl_distro: {
+    args: {
+      distro: string;
+      installLocation: string;
+      tarPath: string;
+      version?: number | null;
+    };
+    result: null;
+  };
+  export_wsl_distro: { args: { distro: string; tarPath: string }; result: null };
+  unregister_wsl_distro: { args: { distro: string }; result: null };
   list_external_index_connectors: { args: undefined; result: ExternalIndexConnector[] };
   search_external_index: {
     args: { connector: string; query: string; limit?: number | null };
@@ -2454,6 +2647,40 @@ export interface CommandMap {
   list_volume_devices: { args: undefined; result: VolumeDeviceList };
   scan_volume_devices_elevated: { args: undefined; result: VolumeDeviceList };
   scan_volume_image: { args: { path: string }; result: VolumeImageScan };
+  // ---- Phase 15.2–15.05 — volume browser, write consent, helpers ----------
+  get_volume_helper_status: { args: undefined; result: VolumeHelperStatus };
+  open_volume: {
+    args: {
+      stableId: string;
+      password?: string | null;
+      selector?: HelperVolumeSelector | null;
+    };
+    result: OpenVolumeResponse;
+  };
+  enable_volume_write: {
+    args: { location: TabLocation; remember: boolean };
+    result: OpenedVolume;
+  };
+  volume_location_info: {
+    args: { location: TabLocation };
+    result: OpenedVolume;
+  };
+  volume_parent_location: {
+    args: { location: TabLocation };
+    result: TabLocation | null;
+  };
+  stage_volume_entry: {
+    args: { entryId: string };
+    result: StagedVolumeEntry;
+  };
+  unlock_volume: {
+    args: { stableId: string; password: string };
+    result: HelperResponse;
+  };
+  safely_eject_volume: {
+    args: { stableId: string };
+    result: null;
+  };
   // ---- Phase 9 — Windows shell and Linux desktop integration --------------
   get_platform_capabilities: { args: undefined; result: PlatformCapabilities };
   get_system_appearance: { args: undefined; result: SystemAppearance };
@@ -2658,6 +2885,7 @@ export interface CommandMap {
   set_clipboard_files: { args: { payload: ClipboardPayload }; result: null };
   get_volume_key: { args: { path: string }; result: string };
   get_browser_bootstrap: { args: { windowLabel: string }; result: BrowserBootstrap };
+  get_browser_roots: { args: undefined; result: RootInfo[] };
   resolve_path_input: { args: { input: string }; result: TabLocation };
   local_parent_location: { args: { location: TabLocation }; result: TabLocation | null };
   cancel_stream: { args: { requestId: string }; result: boolean };
@@ -2808,4 +3036,6 @@ export interface CommandMap {
   download_update: { args: undefined; result: UpdateDownloadResult };
   install_update: { args: { path: string }; result: null };
   open_store_updates: { args: undefined; result: null };
+  // ---- Arke-inspired developer context: read-only Git status ----------------
+  get_vcs_context: { args: { path: string }; result: VcsContext | null };
 }

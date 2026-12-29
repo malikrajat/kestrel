@@ -1,15 +1,18 @@
-// Phase 15.1 read-only Volume Hub section: lists every physical disk and
-// partition Kestrel can see (including drives the OS has not mounted),
-// supports a read-only administrator scan and inspecting disk image files.
-// No writes to any drive happen here.
+// Phase 15 Volume Hub: lists every physical disk and partition Kestrel can
+// see (including drives the OS has not mounted), supports a read-only
+// administrator scan and disk image inspection, and opens readable volumes
+// read-only in the universal volume browser. Encrypted volumes expose an
+// explicit unlock flow with typed helper-missing/wrong-password errors.
 
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangleIcon, HardDriveIcon, PlusIcon, RefreshIcon } from "@/components/icons";
 import { Banner, Button, Dialog, DialogContent, Input, Spinner } from "@/components/ui";
-import { formatBytes, t } from "@/i18n";
+import { formatBytes, type MessageKey, t } from "@/i18n";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import type {
   ScannedVolume,
+  TabLocation,
+  VolumeChoice,
   VolumeDevice,
   VolumeDeviceList,
   VolumeImageScan,
@@ -21,7 +24,7 @@ function deviceKey(id: string): string {
 }
 
 function fsLabel(kind: string): string {
-  const key = `phase15.volumes.fs.${kind}`;
+  const key = `phase15.volumes.fs.${kind}` as MessageKey;
   const label = t(key);
   return label === key ? kind.toUpperCase() : label;
 }
@@ -59,7 +62,7 @@ function VolumeBadges({ volume }: { volume: ScannedVolume }) {
       {volume.fs.dirty ? (
         <span
           data-testid="volume-badge-dirty"
-          className="rounded-full bg-[var(--warning)]/15 px-1.5 py-0.5 text-[length:10px] text-[var(--warning)]"
+          className="rounded-full bg-[var(--warning)]/15 px-1.5 py-0.5 text-[length:10px] font-medium text-[var(--warning)]"
         >
           {t("phase15.volumes.dirty")}
         </span>
@@ -75,7 +78,7 @@ function VolumeBadges({ volume }: { volume: ScannedVolume }) {
       {volume.mounted && volume.osReadOnly ? (
         <span
           data-testid="volume-badge-os-ro"
-          className="rounded-full bg-[var(--warning)]/15 px-1.5 py-0.5 text-[length:10px] text-[var(--warning)]"
+          className="rounded-full bg-[var(--warning)]/15 px-1.5 py-0.5 text-[length:10px] font-medium text-[var(--warning)]"
         >
           {t("phase15.volumes.osReadOnly")}
         </span>
@@ -84,14 +87,23 @@ function VolumeBadges({ volume }: { volume: ScannedVolume }) {
   );
 }
 
+interface VolumeRowActions {
+  onOpenLocal: (mountPoint: string) => void;
+  onOpenVolume: (volume: ScannedVolume, rowKey: string) => void;
+  onUnlock: (volume: ScannedVolume, rowKey: string) => void;
+  onEject: (volume: ScannedVolume, rowKey: string) => void;
+  openingKey: string | null;
+  ejectingKey: string | null;
+}
+
 function VolumeRows({
   volumes,
   keyPrefix,
-  onOpen,
+  actions,
 }: {
   volumes: ScannedVolume[];
   keyPrefix: string;
-  onOpen: (mountPoint: string) => void;
+  actions: VolumeRowActions;
 }) {
   if (volumes.length === 0) {
     return (
@@ -110,6 +122,12 @@ function VolumeRows({
     >
       {volumes.map((volume) => {
         const rowKey = `${keyPrefix}-${volume.index}`;
+        const encrypted = isEncrypted(volume);
+        const stableId = volume.stableId ?? "";
+        const canOpenVolume = volume.readSupported && !volume.mounted && Boolean(stableId);
+        const canEject = Boolean(stableId) && (volume.mounted || !volume.readSupported);
+        const opening = actions.openingKey === rowKey;
+        const ejecting = actions.ejectingKey === rowKey;
         return (
           <div
             key={`${volume.index}-${volume.offset}`}
@@ -149,17 +167,52 @@ function VolumeRows({
                     variant="ghost"
                     data-testid={`volume-open-${rowKey}`}
                     onClick={() => {
-                      if (volume.mountPoint) onOpen(volume.mountPoint);
+                      if (volume.mountPoint) actions.onOpenLocal(volume.mountPoint);
                     }}
                   >
                     {t("browser.menu.open")}
                   </Button>
                 </span>
               ) : (
-                <span className="text-[length:10px] text-[var(--text-tertiary)]">
-                  {t("phase15.volumes.notMounted")}
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[length:10px] text-[var(--text-tertiary)]">
+                    {t("phase15.volumes.notMounted")}
+                  </span>
+                  {encrypted ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-testid={`volume-unlock-${rowKey}`}
+                      onClick={() => actions.onUnlock(volume, rowKey)}
+                    >
+                      {t("phase15.volumes.unlock")}
+                    </Button>
+                  ) : canOpenVolume ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-testid={`volume-open-${rowKey}`}
+                      disabled={opening}
+                      onClick={() => actions.onOpenVolume(volume, rowKey)}
+                    >
+                      {opening ? <Spinner size={11} /> : null}
+                      {t("phase15.volumes.openInKestrel")}
+                    </Button>
+                  ) : null}
                 </span>
               )}
+              {canEject ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid={`volume-eject-${rowKey}`}
+                  disabled={ejecting}
+                  onClick={() => actions.onEject(volume, rowKey)}
+                >
+                  {ejecting ? <Spinner size={11} /> : null}
+                  {t("phase15.volumeBrowser.safelyEject")}
+                </Button>
+              ) : null}
             </div>
             <p
               data-testid={`volume-note-${rowKey}`}
@@ -179,13 +232,7 @@ function VolumeRows({
   );
 }
 
-function DeviceCard({
-  device,
-  onOpen,
-}: {
-  device: VolumeDevice;
-  onOpen: (mountPoint: string) => void;
-}) {
+function DeviceCard({ device, actions }: { device: VolumeDevice; actions: VolumeRowActions }) {
   const key = deviceKey(device.id);
   const modeLabel = device.rawAccess
     ? device.elevated
@@ -234,10 +281,25 @@ function DeviceCard({
         </div>
       ) : null}
       <div className="mt-2">
-        <VolumeRows volumes={device.volumes} keyPrefix={key} onOpen={onOpen} />
+        <VolumeRows volumes={device.volumes} keyPrefix={key} actions={actions} />
       </div>
     </div>
   );
+}
+
+interface PasswordPromptState {
+  stableId: string;
+  name: string;
+  mode: "unlock" | "filevault";
+  error: string | null;
+  busy: boolean;
+}
+
+interface ChoosePromptState {
+  containerLabel: string;
+  containerUuid?: string | null;
+  volumes: VolumeChoice[];
+  password?: string | null;
 }
 
 export function VolumeHubSection() {
@@ -246,11 +308,19 @@ export function VolumeHubSection() {
   const [error, setError] = useState<string | null>(null);
   const [scanningElevated, setScanningElevated] = useState(false);
   const [scanNotice, setScanNotice] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [imageOpen, setImageOpen] = useState(false);
   const [imagePath, setImagePath] = useState("");
   const [imageBusy, setImageBusy] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
   const [imageScan, setImageScan] = useState<VolumeImageScan | null>(null);
+  const [openingKey, setOpeningKey] = useState<string | null>(null);
+  const [ejectingKey, setEjectingKey] = useState<string | null>(null);
+  const [passwordPrompt, setPasswordPrompt] = useState<PasswordPromptState | null>(null);
+  const [passwordValue, setPasswordValue] = useState("");
+  const [choosePrompt, setChoosePrompt] = useState<ChoosePromptState | null>(null);
+  const [chooseError, setChooseError] = useState<string | null>(null);
   const activeTabId = useBrowserStore((state) => state.activeTabId);
   const navigate = useBrowserStore((state) => state.navigate);
   const createTab = useBrowserStore((state) => state.createTab);
@@ -262,6 +332,17 @@ export function VolumeHubSection() {
         void navigate(activeTabId, localLocation(mountPoint), { recordRecent: true });
       } else {
         createTab(localLocation(mountPoint), { activate: true });
+      }
+    },
+    [activeTabId, createTab, navigate],
+  );
+
+  const navigateToVolumeLocation = useCallback(
+    (location: TabLocation) => {
+      if (activeTabId) {
+        void navigate(activeTabId, location, { recordRecent: false });
+      } else {
+        createTab(location, { activate: true });
       }
     },
     [activeTabId, createTab, navigate],
@@ -321,6 +402,196 @@ export function VolumeHubSection() {
     } finally {
       setImageBusy(false);
     }
+  };
+
+  const openVolume = useCallback(
+    async (
+      stableId: string,
+      name: string,
+      password?: string | null,
+      rowKey?: string | null,
+      source: "hub" | "image" = "hub",
+    ) => {
+      if (!stableId) return;
+      setActionError(null);
+      setActionNotice(null);
+      if (rowKey) setOpeningKey(rowKey);
+      try {
+        const response = await api.openVolume(stableId, password ?? null, null);
+        if (response.kind === "choose") {
+          setChoosePrompt({
+            containerLabel: response.containerLabel,
+            containerUuid: response.containerUuid,
+            volumes: response.volumes,
+            password: password ?? null,
+          });
+          setChooseError(null);
+          if (source === "image") setImageOpen(false);
+          setPasswordPrompt(null);
+          return;
+        }
+        setPasswordPrompt(null);
+        setChoosePrompt(null);
+        if (source === "image") setImageOpen(false);
+        navigateToVolumeLocation(response.volume.location);
+      } catch (reason) {
+        const envelope = toErrorEnvelope(reason);
+        const detail = envelope.detail ?? "";
+        if (detail === "locked:filevault") {
+          setPasswordPrompt({
+            stableId,
+            name,
+            mode: "filevault",
+            error: null,
+            busy: false,
+          });
+          setPasswordValue("");
+          return;
+        }
+        if (detail === "wrong-password") {
+          setPasswordPrompt((current) =>
+            current && current.stableId === stableId
+              ? { ...current, error: envelope.message, busy: false }
+              : {
+                  stableId,
+                  name,
+                  mode: "filevault",
+                  error: envelope.message,
+                  busy: false,
+                },
+          );
+          return;
+        }
+        if (detail.startsWith("helper:")) {
+          if (passwordPrompt && passwordPrompt.stableId === stableId) {
+            setPasswordPrompt({ ...passwordPrompt, error: envelope.message, busy: false });
+          } else {
+            setActionError(envelope.message);
+          }
+          return;
+        }
+        setActionError(envelope.message);
+      } finally {
+        if (rowKey) setOpeningKey(null);
+      }
+    },
+    [navigateToVolumeLocation, passwordPrompt],
+  );
+
+  const openFromRow = (volume: ScannedVolume, rowKey: string) => {
+    if (!volume.stableId) {
+      setActionError(t("phase15.volumes.missingId"));
+      return;
+    }
+    void openVolume(volume.stableId, volume.name, null, rowKey, "hub");
+  };
+
+  const openFromImage = (volume: ScannedVolume, rowKey: string) => {
+    if (!volume.stableId) {
+      setActionError(t("phase15.volumes.missingId"));
+      return;
+    }
+    void openVolume(volume.stableId, volume.name, null, rowKey, "image");
+  };
+
+  const unlockFromRow = (volume: ScannedVolume) => {
+    if (!volume.stableId) return;
+    setActionError(null);
+    setActionNotice(null);
+    setPasswordPrompt({
+      stableId: volume.stableId,
+      name: volume.name,
+      mode: "unlock",
+      error: null,
+      busy: false,
+    });
+    setPasswordValue("");
+  };
+
+  const submitPassword = async () => {
+    const prompt = passwordPrompt;
+    if (!prompt || prompt.busy) return;
+    if (!passwordValue) {
+      setPasswordPrompt({ ...prompt, error: t("phase15.volumeBrowser.passwordRequired") });
+      return;
+    }
+    const password = passwordValue;
+    if (prompt.mode === "unlock") {
+      setPasswordPrompt({ ...prompt, busy: true, error: null });
+      try {
+        await api.unlockVolume(prompt.stableId, password);
+        setPasswordPrompt(null);
+        setPasswordValue("");
+        setActionNotice(t("phase15.volumeBrowser.unlockedNotice", { name: prompt.name }));
+      } catch (reason) {
+        const envelope = toErrorEnvelope(reason);
+        setPasswordPrompt({ ...prompt, busy: false, error: envelope.message });
+      }
+      return;
+    }
+    setPasswordPrompt({ ...prompt, busy: true, error: null });
+    await openVolume(prompt.stableId, prompt.name, password, null, "hub");
+    setPasswordValue("");
+  };
+
+  const chooseVolume = async (choice: VolumeChoice) => {
+    const container = choosePrompt;
+    if (!container) return;
+    setChooseError(null);
+    try {
+      const response = await api.openVolume(choice.stableId, container.password ?? null, null);
+      if (response.kind === "choose") {
+        setChoosePrompt({
+          containerLabel: response.containerLabel,
+          containerUuid: response.containerUuid,
+          volumes: response.volumes,
+          password: container.password ?? null,
+        });
+        return;
+      }
+      setChoosePrompt(null);
+      navigateToVolumeLocation(response.volume.location);
+    } catch (reason) {
+      const envelope = toErrorEnvelope(reason);
+      const detail = envelope.detail ?? "";
+      if (detail === "wrong-password" || detail === "locked:filevault") {
+        setChoosePrompt(null);
+        setPasswordPrompt({
+          stableId: choice.stableId,
+          name: choice.name,
+          mode: "filevault",
+          error: detail === "wrong-password" ? envelope.message : null,
+          busy: false,
+        });
+        setPasswordValue("");
+        return;
+      }
+      setChooseError(envelope.message);
+    }
+  };
+
+  const ejectVolume = async (volume: ScannedVolume, rowKey: string) => {
+    if (!volume.stableId) return;
+    setEjectingKey(rowKey);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      await api.safelyEjectVolume(volume.stableId);
+      setActionNotice(t("phase15.volumeBrowser.ejectedNotice"));
+    } catch (reason) {
+      setActionError(toErrorEnvelope(reason).message);
+    } finally {
+      setEjectingKey(null);
+    }
+  };
+
+  const rowActions: VolumeRowActions = {
+    onOpenLocal: openMount,
+    onOpenVolume: openFromRow,
+    onUnlock: unlockFromRow,
+    onEject: (volume, rowKey) => void ejectVolume(volume, rowKey),
+    openingKey,
+    ejectingKey,
   };
 
   return (
@@ -385,6 +656,12 @@ export function VolumeHubSection() {
       {scanNotice ? (
         <Banner tone="success" title={scanNotice} data-testid="volume-scan-notice" />
       ) : null}
+      {actionNotice ? (
+        <Banner tone="success" title={actionNotice} data-testid="volume-action-notice" />
+      ) : null}
+      {actionError ? (
+        <Banner tone="danger" title={actionError} data-testid="volume-action-error" />
+      ) : null}
       {error ? <Banner tone="danger" title={error} data-testid="volume-error" /> : null}
       {list && list.warnings.length > 0 ? (
         <div
@@ -423,7 +700,7 @@ export function VolumeHubSection() {
             {t("phase15.volumes.deviceCount", { count: list.devices.length })}
           </span>
           {list.devices.map((device) => (
-            <DeviceCard key={device.id} device={device} onOpen={openMount} />
+            <DeviceCard key={device.id} device={device} actions={rowActions} />
           ))}
         </div>
       ) : null}
@@ -510,13 +787,152 @@ export function VolumeHubSection() {
                 <VolumeRows
                   volumes={imageScan.volumes}
                   keyPrefix="image"
-                  onOpen={(mountPoint) => {
-                    setImageOpen(false);
-                    openMount(mountPoint);
+                  actions={{
+                    ...rowActions,
+                    onOpenVolume: openFromImage,
+                    onOpenLocal: (mountPoint) => {
+                      setImageOpen(false);
+                      openMount(mountPoint);
+                    },
                   }}
                 />
               </div>
             ) : null}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={passwordPrompt !== null}
+        onOpenChange={(next) => {
+          if (!next && passwordPrompt && !passwordPrompt.busy) {
+            setPasswordPrompt(null);
+            setPasswordValue("");
+          }
+        }}
+      >
+        <DialogContent
+          title={
+            passwordPrompt?.mode === "unlock"
+              ? t("phase15.volumeBrowser.unlockTitle", { name: passwordPrompt.name })
+              : t("phase15.volumeBrowser.filevaultTitle", { name: passwordPrompt?.name ?? "" })
+          }
+          description={
+            passwordPrompt?.mode === "unlock"
+              ? t("phase15.volumeBrowser.unlockDescription")
+              : t("phase15.volumeBrowser.filevaultDescription")
+          }
+          size="sm"
+          data-testid="volume-password-dialog"
+        >
+          <div className="flex flex-col gap-3 px-5 py-4">
+            <Input
+              label={t("phase15.volumeBrowser.passwordLabel")}
+              type="password"
+              autoComplete="off"
+              data-testid="volume-password-input"
+              value={passwordValue}
+              onChange={(event) => {
+                setPasswordValue(event.target.value);
+                if (passwordPrompt?.error) {
+                  setPasswordPrompt({ ...passwordPrompt, error: null });
+                }
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void submitPassword();
+                }
+              }}
+            />
+            <p className="text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
+              {t("phase15.volumeBrowser.passwordPrivacy")}
+            </p>
+            {passwordPrompt?.error ? (
+              <Banner
+                tone="danger"
+                title={passwordPrompt.error}
+                data-testid="volume-password-error"
+              />
+            ) : null}
+          </div>
+          <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={passwordPrompt?.busy === true}
+              onClick={() => {
+                setPasswordPrompt(null);
+                setPasswordValue("");
+              }}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              data-testid="volume-password-submit"
+              disabled={passwordPrompt?.busy === true}
+              onClick={() => void submitPassword()}
+            >
+              {passwordPrompt?.busy ? <Spinner size={12} /> : null}
+              {passwordPrompt?.mode === "unlock"
+                ? t("phase15.volumes.unlock")
+                : t("phase15.volumeBrowser.unlockReadOnly")}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={choosePrompt !== null}
+        onOpenChange={(next) => {
+          if (!next) {
+            setChoosePrompt(null);
+            setChooseError(null);
+          }
+        }}
+      >
+        <DialogContent
+          title={t("phase15.volumeBrowser.chooseTitle", {
+            name: choosePrompt?.containerLabel ?? "",
+          })}
+          description={t("phase15.volumeBrowser.chooseDescription")}
+          size="md"
+          data-testid="volume-choose-dialog"
+        >
+          <div className="flex flex-col gap-2 px-5 py-4">
+            {choosePrompt?.volumes.map((choice) => (
+              <button
+                key={choice.stableId}
+                type="button"
+                data-testid={`volume-choose-${choice.stableId}`}
+                onClick={() => void chooseVolume(choice)}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left hover:bg-[var(--bg-hover)]"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate-1 text-[length:var(--text-sm)] font-medium text-[var(--text-primary)]">
+                    {choice.name}
+                  </span>
+                  <span className="block truncate-1 text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
+                    {choice.uuid ?? t("phase15.volumeBrowser.notReported")}
+                  </span>
+                </span>
+                {choice.encrypted ? (
+                  <span className="rounded-full bg-[var(--warning)]/15 px-1.5 py-0.5 text-[length:10px] font-medium text-[var(--warning)]">
+                    {t("phase15.volumes.encrypted")}
+                  </span>
+                ) : null}
+              </button>
+            ))}
+            {chooseError ? (
+              <Banner tone="danger" title={chooseError} data-testid="volume-choose-error" />
+            ) : null}
+          </div>
+          <div className="flex justify-end border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3">
+            <Button size="sm" variant="secondary" onClick={() => setChoosePrompt(null)}>
+              {t("common.cancel")}
+            </Button>
           </div>
         </DialogContent>
       </Dialog>

@@ -157,8 +157,7 @@ function IconSpikeCard() {
               ref={canvasRef}
               role="img"
               aria-label={t("spike.iconPreviewLabel")}
-              className="h-12 w-12 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]"
-              style={{ imageRendering: "auto" }}
+              className="h-12 w-12 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] [image-rendering:auto]"
             />
             <span className="text-[length:var(--text-xs)] text-[var(--text-secondary)]">
               {t("spike.iconResult", {

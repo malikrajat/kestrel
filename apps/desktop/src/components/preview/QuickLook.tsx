@@ -22,6 +22,7 @@ import { Button, IconButton, Spinner } from "@/components/ui";
 import { formatBytes, t } from "@/i18n";
 import { api } from "@/lib/ipc/client";
 import type { Entry } from "@/lib/ipc/types";
+import { archiveProviderFor, pluginActionItems, previewProviderFor } from "@/lib/plugins";
 import { previewTargetForEntry, usePreviewDocument } from "@/lib/preview/usePreview";
 import { sendViaNearby, shareWithOs } from "@/lib/share";
 import { browserEntryVisible, formatDuration, formatFullDate } from "@/lib/viewFormat";
@@ -32,9 +33,11 @@ import {
   tabVisibleEntriesForView,
   useBrowserStore,
 } from "@/stores/browser";
+import { usePluginsStore } from "@/stores/plugins";
 import { usePreviewStore } from "@/stores/preview";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
+import { PluginProviderView } from "./PluginProviderView";
 import { PreviewRenderer } from "./PreviewRenderer";
 
 const ROTATABLE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"]);
@@ -65,6 +68,7 @@ export function QuickLook() {
   const rotateImage = usePreviewStore((state) => state.rotateImage);
   const undoLastRotate = usePreviewStore((state) => state.undoLastRotate);
   const actionsCatalog = useActionsStore((state) => state.catalog);
+  const pluginsCatalog = usePluginsStore((state) => state.catalog);
   const tab = useBrowserStore((state) => state.tabs.find((item) => item.id === tabId) ?? null);
   const platform = useBrowserStore((state) => state.platform);
   const settings = useSettingsStore((state) => state.settings);
@@ -90,7 +94,9 @@ export function QuickLook() {
     if (virtualEntries) {
       return visible.filter((entry) => entry.id === virtualActiveId);
     }
-    return tab ? visible.filter((entry) => tab.selection.includes(entry.id)) : [];
+    if (!tab || tab.selection.length === 0) return [];
+    const selectionSet = new Set(tab.selection);
+    return visible.filter((entry) => selectionSet.has(entry.id));
   }, [virtualEntries, virtualActiveId, tab, visible]);
 
   const currentEntry = useMemo(() => {
@@ -121,9 +127,25 @@ export function QuickLook() {
     () => (currentEntry && showDetail ? previewTargetForEntry(currentEntry) : null),
     [currentEntry, showDetail],
   );
+  const pluginPreviewMatch = useMemo(
+    () =>
+      currentEntry && currentEntry.kind === "file"
+        ? previewProviderFor(pluginsCatalog, currentEntry.name)
+        : null,
+    [currentEntry, pluginsCatalog],
+  );
+  const pluginArchiveMatch = useMemo(
+    () =>
+      currentEntry && currentEntry.kind === "file"
+        ? archiveProviderFor(pluginsCatalog, currentEntry.name)
+        : null,
+    [currentEntry, pluginsCatalog],
+  );
+  const quickLookPluginActions = pluginActionItems(pluginsCatalog);
   useEffect(() => {
     if (!actionsCatalog) void useActionsStore.getState().loadCatalog();
-  }, [actionsCatalog]);
+    if (!pluginsCatalog) void usePluginsStore.getState().loadCatalog();
+  }, [actionsCatalog, pluginsCatalog]);
 
   const preview = usePreviewDocument("quicklook", target, {
     debounceMs: showDetail ? 50 : 0,
@@ -523,7 +545,23 @@ export function QuickLook() {
           ) : (
             <div className="flex min-h-0 flex-1 flex-col md:flex-row">
               <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-content)]">
-                {preview.status === "loading" || preview.status === "idle" ? (
+                {currentEntry && pluginPreviewMatch ? (
+                  <PluginProviderView
+                    kind="preview"
+                    pluginId={pluginPreviewMatch.plugin.manifest.id}
+                    providerId={pluginPreviewMatch.provider.id}
+                    providerName={pluginPreviewMatch.provider.name}
+                    path={currentEntry.id}
+                  />
+                ) : currentEntry && pluginArchiveMatch ? (
+                  <PluginProviderView
+                    kind="archive"
+                    pluginId={pluginArchiveMatch.plugin.manifest.id}
+                    providerId={pluginArchiveMatch.provider.id}
+                    providerName={pluginArchiveMatch.provider.name}
+                    path={currentEntry.id}
+                  />
+                ) : preview.status === "loading" || preview.status === "idle" ? (
                   <div
                     data-testid="quicklook-loading"
                     className="flex flex-1 items-center justify-center gap-2 text-[length:var(--text-sm)] text-[var(--text-secondary)]"
@@ -633,6 +671,23 @@ export function QuickLook() {
                       {t("actions.menu")}
                     </span>
                     <div className="flex flex-wrap gap-1.5">
+                      {quickLookPluginActions.map(({ plugin, action }) => (
+                        <Button
+                          key={`${plugin.manifest.id}:${action.id}`}
+                          size="sm"
+                          variant="secondary"
+                          data-testid={`quicklook-plugin-action-${plugin.manifest.id}-${action.id}`}
+                          disabled={currentEntry.missing}
+                          title={action.description || plugin.manifest.name}
+                          onClick={() =>
+                            void usePluginsStore
+                              .getState()
+                              .requestRunAction(plugin.manifest.id, action.id, [currentEntry.id])
+                          }
+                        >
+                          {action.name}
+                        </Button>
+                      ))}
                       {[
                         ...(actionsCatalog?.builtins ?? []),
                         ...(actionsCatalog?.actions ?? []),

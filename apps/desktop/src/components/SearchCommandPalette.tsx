@@ -1,5 +1,3 @@
-// biome-ignore-all lint/a11y/useFocusableInteractive: listbox options use aria-activedescendant on the combobox input
-// biome-ignore-all lint/a11y/useKeyWithClickEvents: keyboard handling lives on the combobox input (Enter/arrows)
 // Phase 14.02 command palette: fuzzy search over commands, settings, recent
 // folders, smart folders, tags, bookmarks, workspaces, custom actions and
 // "Go to path". Fully keyboard-driven with an accessible listbox.
@@ -17,6 +15,7 @@ import {
   saveRecentCommandId,
 } from "@/lib/palette";
 import { smartFolderLocation } from "@/lib/search/searchTab";
+import { openSponsorPage } from "@/lib/sponsor";
 import { useActionsStore } from "@/stores/actions";
 import {
   computerLocation,
@@ -56,7 +55,7 @@ const SETTINGS_SECTIONS = [
   "providers",
   "advanced",
   "about",
-];
+] as const;
 
 function looksLikePath(value: string): boolean {
   const trimmed = value.trim();
@@ -467,6 +466,14 @@ export function CommandPalette() {
         run: () => useUiStore.getState().openSettings("about"),
       },
       {
+        id: "view.sponsor",
+        title: t("settings.about.sponsorButton"),
+        subtitle: t("settings.about.sponsorSubtitle"),
+        category: t("phase14.palette.categories.commands"),
+        keywords: ["sponsor", "support", "donate", "fund", "github sponsors", "heart"],
+        run: () => void openSponsorPage(),
+      },
+      {
         id: "view.pinTab",
         title: activeTab?.pinned ? t("phase14.tabs.unpin") : t("phase14.tabs.pin"),
         category: t("phase14.palette.categories.commands"),
@@ -739,6 +746,7 @@ export function CommandPalette() {
               filtered.map((command, index) => {
                 const active = index === activeIndex;
                 return (
+                  // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useKeyWithClickEvents: focusable container owns keyboard navigation; keyboard navigation lives on the container
                   <div
                     key={command.id}
                     id={`command-palette-option-${command.id}`}

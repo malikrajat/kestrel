@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Banner, Button, Dialog, DialogContent, Input, Spinner, Switch } from "@/components/ui";
-import { formatBytes, t } from "@/i18n";
+import { formatBytes, type MessageKey, t } from "@/i18n";
 import { formatPairingCode } from "@/lib/toolbar";
 import { useBrowserStore } from "@/stores/browser";
 import { useNearbyStore } from "@/stores/nearby";
@@ -13,8 +13,19 @@ import { useToastStore } from "@/stores/toast";
 
 const TERMINAL_STATUSES = ["completed", "failed", "cancelled", "declined"];
 
+const NEARBY_STATUS_KEYS: Record<string, MessageKey> = {
+  waiting: "nearby.job.status.waiting",
+  transferring: "nearby.job.status.transferring",
+  paused: "nearby.job.status.paused",
+  completed: "nearby.job.status.completed",
+  failed: "nearby.job.status.failed",
+  cancelled: "nearby.job.status.cancelled",
+  declined: "nearby.job.status.declined",
+};
+
 function statusLabel(status: string): string {
-  return t(`nearby.job.status.${status}`);
+  const key = NEARBY_STATUS_KEYS[status];
+  return key ? t(key) : status;
 }
 
 function jobPercent(job: { totalBytes: number; transferredBytes: number }): number {

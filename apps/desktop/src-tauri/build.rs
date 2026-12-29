@@ -1,7 +1,7 @@
 #[cfg(windows)]
-const WINDOWS_MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+const WINDOWS_MANIFEST_TEMPLATE: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="app.kestrel.desktop" version="1.7.0.0" processorArchitecture="*" />
+  <assemblyIdentity type="win32" name="app.kestrel.desktop" version="{{VERSION}}" processorArchitecture="*" />
   <dependency>
     <dependentAssembly>
       <assemblyIdentity
@@ -31,10 +31,25 @@ const WINDOWS_MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalon
 </assembly>
 "#;
 
+/// Derives the four-part Windows assembly version from `CARGO_PKG_VERSION`
+/// instead of duplicating the application version in this file.
+#[cfg(windows)]
+fn windows_manifest() -> String {
+    let mut parts: Vec<String> = env!("CARGO_PKG_VERSION")
+        .split('.')
+        .map(str::to_string)
+        .collect();
+    while parts.len() < 4 {
+        parts.push("0".to_string());
+    }
+    let version = parts[..4].join(".");
+    WINDOWS_MANIFEST_TEMPLATE.replace("{{VERSION}}", &version)
+}
+
 fn main() {
     let attributes = tauri_build::Attributes::new();
     #[cfg(windows)]
     let attributes = attributes
-        .windows_attributes(tauri_build::WindowsAttributes::new().app_manifest(WINDOWS_MANIFEST));
+        .windows_attributes(tauri_build::WindowsAttributes::new().app_manifest(windows_manifest()));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

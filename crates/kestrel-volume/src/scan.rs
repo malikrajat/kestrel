@@ -16,6 +16,16 @@ use std::path::Path;
 /// Reads are bounded by `device.len()`; a malformed table degrades to clear
 /// warnings instead of errors or panics.
 pub fn scan(device: &dyn BlockDevice, host: &str) -> VolumeScan {
+    scan_with_identity(device, host, None)
+}
+
+/// Same as [`scan`], with a device-level identity salt (Windows/Linux disk
+/// serial or image fingerprint) folded into each volume's stable id.
+pub fn scan_with_identity(
+    device: &dyn BlockDevice,
+    host: &str,
+    device_serial: Option<&str>,
+) -> VolumeScan {
     let len = device.len();
     if len < 512 {
         return VolumeScan {
@@ -72,10 +82,11 @@ pub fn scan(device: &dyn BlockDevice, host: &str) -> VolumeScan {
 
     if let Some(parsed) = table {
         warnings.extend(parsed.warnings.iter().cloned());
+        let disk_id = parsed.disk_id.as_deref();
         let volumes = parsed
             .partitions
             .iter()
-            .map(|raw| scan_partition(device, raw, host))
+            .map(|raw| scan_partition(device, raw, host, device_serial, disk_id))
             .collect();
         return VolumeScan {
             scheme: parsed.scheme,
@@ -100,9 +111,12 @@ pub fn scan(device: &dyn BlockDevice, host: &str) -> VolumeScan {
                 offset: 0,
                 size: len,
                 bootable: false,
+                unique_id: None,
             },
             fs,
             host,
+            device_serial,
+            None,
         );
         return VolumeScan {
             scheme: PartitionScheme::Whole,
@@ -123,15 +137,64 @@ pub fn scan(device: &dyn BlockDevice, host: &str) -> VolumeScan {
     }
 }
 
-fn scan_partition(device: &dyn BlockDevice, raw: &RawPartition, host: &str) -> ScannedVolume {
+fn scan_partition(
+    device: &dyn BlockDevice,
+    raw: &RawPartition,
+    host: &str,
+    device_serial: Option<&str>,
+    disk_id: Option<&str>,
+) -> ScannedVolume {
     let fs = match SliceDevice::new(device, raw.offset, raw.size) {
         Ok(slice) => detect_filesystem(&slice),
         Err(_) => FsDetection::unknown(),
     };
-    build_volume(raw, fs, host)
+    build_volume(raw, fs, host, device_serial, disk_id)
 }
 
-fn build_volume(raw: &RawPartition, fs: FsDetection, host: &str) -> ScannedVolume {
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Derives the opaque stable id from serial + partition GUID/signature +
+/// filesystem UUID (with offset/size/index as a deterministic fallback for
+/// tables/filesystems without UUIDs). Never contains a drive letter.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn derive_stable_id(
+    serial: Option<&str>,
+    disk_id: Option<&str>,
+    partition_unique_id: Option<&str>,
+    fs: &FsDetection,
+    offset: u64,
+    size: u64,
+    index: u32,
+) -> String {
+    let mut identity = String::new();
+    for part in [
+        serial.unwrap_or(""),
+        disk_id.unwrap_or(""),
+        partition_unique_id.unwrap_or(""),
+        fs.uuid.as_deref().unwrap_or(""),
+        fs.kind.as_str(),
+    ] {
+        identity.push_str(part);
+        identity.push('\u{1f}');
+    }
+    identity.push_str(&format!("{offset}:{size}:{index}"));
+    format!("vol-{:016x}", fnv1a64(identity.as_bytes()))
+}
+
+fn build_volume(
+    raw: &RawPartition,
+    fs: FsDetection,
+    host: &str,
+    device_serial: Option<&str>,
+    disk_id: Option<&str>,
+) -> ScannedVolume {
     let mut support = support_for(fs.kind, host);
     let mut note = support.note.to_string();
     if fs.dirty == Some(true) && support.write {
@@ -143,6 +206,15 @@ fn build_volume(raw: &RawPartition, fs: FsDetection, host: &str) -> ScannedVolum
         support.write = false;
         note = "Unrecognized filesystem — left untouched.".into();
     }
+    let stable_id = derive_stable_id(
+        device_serial,
+        disk_id,
+        raw.unique_id.as_deref(),
+        &fs,
+        raw.offset,
+        raw.size,
+        raw.index,
+    );
     ScannedVolume {
         index: raw.index,
         scheme: raw.scheme,
@@ -158,6 +230,7 @@ fn build_volume(raw: &RawPartition, fs: FsDetection, host: &str) -> ScannedVolum
         mount_point: None,
         mounted: false,
         os_read_only: false,
+        stable_id,
     }
 }
 
@@ -194,6 +267,7 @@ pub fn mounted_volume(
         note = format!("{note} The OS mounted this volume read-only.");
     }
     let read_supported = support.read || fs.kind != FsKind::Unknown;
+    let stable_id = derive_stable_id(Some(mount_point), None, None, &fs, 0, size, 0);
     ScannedVolume {
         index: 0,
         scheme: PartitionScheme::Whole,
@@ -209,6 +283,7 @@ pub fn mounted_volume(
         mount_point: Some(mount_point.to_string()),
         mounted: true,
         os_read_only,
+        stable_id,
     }
 }
 
@@ -221,7 +296,9 @@ pub fn scan_image(path: &Path, host: &str) -> Result<VolumeImageScan, VolumeErro
         .unwrap_or_else(|| path.display().to_string());
     let device = FileDevice::open(path)?;
     let size = device.len();
-    let result = scan(&device, host);
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let salt = format!("image|{}|{size}", canonical.display());
+    let result = scan_with_identity(&device, host, Some(&salt));
     Ok(VolumeImageScan {
         path: path.display().to_string(),
         file_name,

@@ -1,11 +1,14 @@
 # Building Kestrel
 
-> **Current Windows packaging (2026-12-15):** NSIS has been replaced by **MSIX** for Microsoft Store
-> and direct distribution. Build it with `pnpm msix` (or `node scripts/build-msix.mjs --skip-build`),
-> validate Store readiness with `pnpm verify:store`, and follow
-> [`docs/release/microsoft-store.md`](microsoft-store.md). Tauri now targets **MSI** on Windows
-> (`tauri.windows.conf.json`, local/offline fallback) and **AppImage + deb + rpm** on Linux
-> (`tauri.linux.conf.json`). The Phase 1 NSIS measurements below are kept as historical records.
+> **Current Windows packaging (2026-12-26):** Kestrel builds three Windows artifacts:
+> **MSIX** for Microsoft Store and Store-style distribution (`pnpm msix` or
+> `node scripts/build-msix.mjs --skip-build`, validated with `pnpm verify:store`),
+> the **NSIS setup `.exe`** for direct downloads and the auto-updater (`pnpm dist:win`,
+> silent install/update `/S /UPDATE /R`), and **MSI** as the local/offline fallback.
+> Tauri's default Windows target is MSI (`tauri.windows.conf.json`); NSIS is built via
+> explicit `--bundles nsis,msi` in the release scripts. Linux uses
+> `tauri.linux.conf.json` (AppImage + deb + rpm); macOS uses `tauri.macos.conf.json`
+> (universal `.app` + `.dmg`). Phase 1 installer measurements below are historical baselines.
 
 ## Prerequisites
 
@@ -13,6 +16,7 @@
 |---|---|
 | Windows 11 x64 | Node ≥ 22.13 + pnpm 11, Rust stable (MSVC toolchain), WebView2 runtime (preinstalled on current Windows 11; installer uses the download bootstrapper) |
 | Linux (Ubuntu 24.04 / Fedora) | Node ≥ 22.13 + pnpm 11, Rust stable, `libwebkit2gtk-4.1-dev` (Fedora: `webkit2gtk4.1-devel`), `libgtk-3-dev`, `libsoup-3.0-dev`, `librsvg2-dev`, `patchelf`, `libayatana-appindicator3-dev` (or `libappindicator3-dev`), `build-essential`, `rpm` (for rpm bundle), `file`, `wget` |
+| macOS 11+ (MacBook/Mac, Apple Silicon + Intel universal) | macOS with Xcode Command Line Tools (`xcode-select --install`), Node ≥ 22.13 + pnpm 11, Rust stable via rustup; `pnpm dist:mac` installs both `aarch64-apple-darwin` and `x86_64-apple-darwin` targets automatically. Optional signing/notarization: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`. |
 
 ## Commands
 
@@ -30,8 +34,16 @@ pnpm start                                        # launch the built executable 
 
 # Installers
 pnpm --filter @kestrel/desktop tauri build      # Windows: MSI fallback; Linux: AppImage + deb + rpm
-pnpm msix                                         # Windows: build release exe + pack MSIX (Store)
-pnpm verify:store                                 # validate MSIX/Store readiness inputs
+pnpm dist:win                                    # Windows: NSIS setup EXE (direct download/auto-update)
+pnpm dist:win:msi                                # Windows: MSI fallback
+pnpm dist:win:all                                # Windows: NSIS setup + MSI
+pnpm msix                                        # Windows: build release exe + pack MSIX (Store)
+pnpm verify:store                                # validate MSIX/Store readiness inputs
+pnpm verify:packaging                            # validate Linux/Flatpak/Snap metadata + RPM post-remove hook
+pnpm verify:security                             # static security audit (27 checks, incl. signed update manifest)
+pnpm dist:mac                                    # macOS universal .app + .dmg (arm64 + x86_64)
+pnpm dist:mac:app                                # macOS universal .app only
+pnpm dist:mac:dmg                                # macOS universal .dmg only
 
 # Faster inner-loop native debug shell
 cargo build -p kestrel-desktop
@@ -39,18 +51,73 @@ cargo build -p kestrel-desktop
 
 `src-tauri/tauri.conf.json` sets `beforeBuildCommand: pnpm build:web`, so the Tauri CLI rebuilds the frontend
 automatically. `scripts/build-msix.mjs` runs the frontend build and `cargo build --release -p kestrel-desktop
---features custom-protocol` itself unless `--skip-build` is passed.
+--features custom-protocol` itself unless `--skip-build` is passed. The script also honors `CARGO_TARGET_DIR`
+when locating/building the release executable and accepts `--exe <path>` (or `KESTREL_RELEASE_EXE`) to pack a
+prebuilt executable — useful when a running Kestrel locks `target/release/kestrel.exe` (for example
+`CARGO_TARGET_DIR=target/rebuild-release pnpm --filter @kestrel/desktop build` then
+`cargo build --release -p kestrel-desktop --features custom-protocol`, followed by
+`node scripts/build-msix.mjs --exe target/rebuild-release/release/kestrel.exe`). MSIX output always stays under
+`target/release/bundle/msix`.
 
-## Current Windows artifacts (MSIX + MSI fallback)
+## macOS universal packaging
+
+`tauri.macos.conf.json` configures the macOS bundle (native Overlay title bar with traffic lights, minimum macOS 11.0, `.app` + `.dmg` targets, `icons/icon.icns` generated from the original PNG icon by `python scripts/generate_icns.py`, DMG layout). Build on a Mac with:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm dist:mac
+```
+
+`scripts/build-macos-universal.mjs` installs the `aarch64-apple-darwin` and
+`x86_64-apple-darwin` Rust targets when missing, runs Tauri with
+`--target universal-apple-darwin --bundles app,dmg`, and verifies the resulting
+binary with `lipo -archs` (must report both `x86_64` and `arm64`). Outputs:
+
+- `target/universal-apple-darwin/release/bundle/macos/Kestrel.app`
+- `target/universal-apple-darwin/release/bundle/dmg/Kestrel_<version>_universal.dmg`
+- `target/universal-apple-darwin/release/kestrel` (universal Mach-O binary)
+
+`pnpm dist:mac:app` and `pnpm dist:mac:dmg` build a single bundle type. The
+script refuses to run on Windows/Linux because linking and DMG creation require
+macOS tooling. Optional Apple signing/notarization reads standard Tauri
+`APPLE_*` environment variables/secrets in the release workflow; unsigned local
+builds work without certificates. See `docs/qa/macos-verification.md` for the
+verified scope and real-hardware manual QA list.
+
+## Current Windows artifacts (MSIX + NSIS direct setup + MSI fallback)
 
 - NSIS EXE setup (primary desktop release / auto-update asset): `target/release/bundle/nsis/Kestrel_<version>_x64-setup.exe`
-- MSIX: `target/release/bundle/msix/Kestrel_<version4>_<arch>.msix` (+ `.sha256` and `build-info.json`)
-- MSI fallback: `target/release/bundle/msi/Kestrel_<version>_x64_en-US.msi`
+- MSIX (Microsoft Store and Store-style distribution): `target/release/bundle/msix/Kestrel_<version4>_<arch>.msix` (+ `.sha256` and `build-info.json`)
+- MSI fallback (local/offline/enterprise): `target/release/bundle/msi/Kestrel_<version>_x64_en-US.msi`
 
 See [`microsoft-store.md`](microsoft-store.md) for identity configuration, local signing, Partner Center
-submission, privacy policy hosting and the Store validation checklist. NSIS is no longer built.
+submission, privacy policy hosting and the Store validation checklist. Direct desktop installs use the
+NSIS setup; CI/release builds all three Windows artifacts, with the default Tauri config targeting MSI
+and explicit CLI flags adding NSIS/MSIX.
 
-## Phase 1 NSIS/MSI artifacts (historical, superseded)
+**2026-12-26 v2.0.0 rebuild (major version bump):** `pnpm --filter @kestrel/desktop tauri build --bundles nsis`
+was run with `CARGO_TARGET_DIR=target/rebuild-release` (Tauri resolves it under
+`apps/desktop/src-tauri/target/rebuild-release`, avoiding the then-running PID 17512 on
+`target/release/kestrel.exe`). Results copied to the standard release locations after the process exited:
+`target/release/kestrel.exe` **16,325,632 bytes** (FileVersion/ProductVersion **2.0.0**),
+`target/rebuild-release/release/kestrel.exe` (same binary), and
+`artifacts/windows/Kestrel_2.0.0_x64-setup.exe` **6,237,979 bytes (5.95 MiB)** SHA-256
+`23241bca415f11d1c390b234fcdb15c33b477307aeaa3ff863929032233a702f` (+ `.sha256`; FileVersion/ProductVersion 2.0.0).
+`docs/release/sbom.cdx.json` regenerated for 2.0.0 (654 components: rust=592, npm=62, unknown=0). The MSIX, MSI,
+Linux bundles and Flatpak were not rebuilt for 2.0.0 in this step.
+
+**Earlier 2026-12-26 rebuild (1.7.0 working tree):** because a running Kestrel process held
+`target/release/kestrel.exe`, the release executable was built into `target/rebuild-release` via
+`CARGO_TARGET_DIR` (`cargo build --release -p kestrel-desktop --features custom-protocol`, after
+`pnpm --filter @kestrel/desktop build`) and packed with
+`node scripts/build-msix.mjs --exe target/rebuild-release/release/kestrel.exe`. Result:
+`target/rebuild-release/release/kestrel.exe` 16,287,232 bytes;
+`target/release/bundle/msix/Kestrel_1.7.0.0_x64.msix` **8,258,735 bytes (7.88 MiB)** SHA-256
+`a8b0c7b34e161f495452e91a1eaf21f0aade194cb8b8a24718c31f0946e2c30d` (unsigned Store upload package using
+the default development identity); `pnpm verify:store` passed all 64 checks. The running user process was
+not touched; `target/release/kestrel.exe` itself remains the older binary until the process is closed.
+
+## Phase 1 installer artifacts (historical baseline)
 
 Measured 2026-12-15 on the reference Windows host (release profile: `lto = true`, `opt-level = "s"`, `strip = true`,
 `panic = "abort"`):
@@ -86,56 +153,89 @@ The same `tauri.conf.json` configures `appimage`, `deb` and `rpm` bundles. On Li
 pnpm --filter @kestrel/desktop tauri build --bundles appimage,deb,rpm
 ```
 
-Rebuilt and verified in WSL2 Ubuntu 24.04 on 2026-12-17 (Node 24.24 + pnpm 11.5.1, cargo 1.100.1) with
-the Phase 13 AppStream metadata and license mappings:
+Rebuilt and verified in WSL2 Ubuntu 24.04 on 2026-12-26 (Node 24.24 + pnpm 11.5.1, cargo 1.100.1) with
+the updated AppStream metadata, license mappings and RPM post-remove cleanup:
 
 | Artifact | Size | SHA-256 |
 |---|---:|---|
-| `Kestrel_0.1.0_amd64.AppImage` | 86,063,608 bytes (82.07 MiB) | `663d56b8b58894d9cf4db4669fd3923feaf901bc9e2e32ad6eaf0f88a2af7ac5` |
-| `Kestrel_0.1.0_amd64.deb` | 7,336,794 bytes (7.00 MiB) | `fcd55c48010856f681693f7e95710959f30c9d42f1807ead4e12b66f2778f2c3` |
-| `Kestrel-0.1.0-1.x86_64.rpm` | 7,341,520 bytes (7.00 MiB) | `0fffb97fdf729cdeb513429af1c8d643ad70829a9d3527543fb9c50c205e5d72` |
+| `Kestrel_1.7.0_amd64.AppImage` | 87,624,184 bytes (83.56 MiB) | `80970854c33c07b97238402fa32ce308ccfd14b4293d25fbb4e347ffdf2690c9` |
+| `Kestrel_1.7.0_amd64.deb` | 9,076,244 bytes (8.66 MiB) | `df274e28b9adc1014145dc29b4d98700abe270230757dde17c6a5d4a918ab2e7` |
+| `Kestrel-1.7.0-1.x86_64.rpm` | 9,082,469 bytes (8.66 MiB) | `ed34b073a6cb5dfcb357824f0d7f1f5018422c9c356952fedcdc0c70314eed82` |
 
-Copies of the bundles are in `artifacts/linux/` (gitignored). The rebuilt bundles supersede the Phase 1
-artifacts (77.44/2.37/2.38 MiB) and include `app.kestrel.desktop.metainfo.xml` in all three formats
-(`/usr/share/metainfo/`), MIT `copyright`/`LICENSE`, icons and `Kestrel.desktop`. Validation on the rebuilt
-packages: `appstreamcli validate --no-net` successful, `desktop-file-validate` clean for the deb and AppImage
-desktop files, `dpkg -i`/`dpkg -r` clean with no leftover files in a fresh Ubuntu 24.04 WSL instance,
-reinstall-over-existing (`dpkg -i` again) clean, and RPM root install/remove verifies all files (note: the RPM
-file mapping does not own the implicit parent directory, so `/usr/share/licenses/kestrel` remains as an empty
-directory after removal). The installed deb binary and the AppImage both reached `Kestrel shell ready` under
-WSLg with `GDK_BACKEND=wayland` and `GDK_BACKEND=x11`. The `.github/workflows/ci.yml` `package` job builds the
-same three bundles on `ubuntu-latest` and uploads them as CI artifacts.
+The rebuilt bundles include `app.kestrel.desktop.metainfo.xml` in all three formats (`/usr/share/metainfo/`),
+MIT `copyright`/`LICENSE`, icons and `Kestrel.desktop`. Validation on the rebuilt packages:
+`appstreamcli validate --no-net` successful for the canonical and Flatpak metainfo files and the extracted
+AppImage metainfo, `desktop-file-validate` clean (only `FileManager` category hints) for the Flatpak/Snap/extracted
+desktop entries, `dpkg -i`/`dpkg -r` clean with no leftover files, and RPM root install/remove clean — the new
+`rpm.postRemoveScript` (`apps/desktop/src-tauri/linux/rpm-post-remove.sh`) removes the empty
+`/usr/share/licenses/kestrel` directory, verified via `rpm -qp --scripts` and a root install/uninstall in WSL2
+(`LICENSE_DIR_REMOVED_CLEAN`, no other leftovers). `pnpm verify:packaging` runs static packaging-metadata checks
+(34 checks). The `.github/workflows/ci.yml` `package` job builds the same three bundles on `ubuntu-latest` and
+uploads them as CI artifacts. Graphical launch smoke under WSLg (`Kestrel shell ready`, Wayland + X11) was verified
+for the earlier bundle build; this non-UI follow-up repeated packaging/metadata/install validation only.
 
-## Flatpak and Snap (Phase 14.09 reference templates)
+## Flatpak and Snap (Phase 14.09)
 
 Reference packaging templates were added in Phase 14 under `packaging/`:
 
 - `packaging/flatpak/app.kestrel.desktop.yml` (+ `.desktop` entry and Flatpak-specific AppStream metainfo)
 - `packaging/snap/snapcraft.yaml` (+ `gui/kestrel.desktop` and `gui/kestrel.png`)
 
-**Status: templates only, not built or validated in the Phase 14 workspace.** Neither `flatpak-builder` nor
-`snapcraft` is installed on the verification hosts, so `appstreamcli validate --no-net` and real install/launch
-checks were **not** run for these two formats. The YAML files were syntax-parsed and the existing
-AppImage/deb/rpm packages (including AppStream validation) remain the verified Linux formats.
+**Status (2026-12-26 second follow-up): Flatpak is built, bundled, installed and launch-checked locally
+(WSL2 Ubuntu 24.04); Snap remains metadata-validated only.** `yaml.safe_load` passes for both manifests
+and workflow YAML; `appstreamcli validate --no-net` passes for the canonical and Flatpak metainfo (and the
+installed Flatpak metainfo); `desktop-file-validate` reports only category hints for the Flatpak/Snap
+desktop files (Snap `Icon=kestrel` matches the `snap/gui/kestrel.png` asset, and the Snap `summary` is
+quoted after fixing a YAML parse error in the template). `pnpm verify:packaging` cross-checks these
+templates and metadata copy.
+
+**Flatpak build/validation (2026-12-26, WSL2 Ubuntu 24.04):**
+
+- Manifest fixes for a real build: targets `org.gnome.Platform`/`org.gnome.Sdk` **50** (Freedesktop 25.08
+  base) with `org.freedesktop.Sdk.Extension.rust-stable` + `node22` (25.08) and
+  `PATH=/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node22/bin:/app/bin:/usr/bin`; sets
+  `NPM_CONFIG_PREFIX=/app` (the node SDK extension's global npm prefix is read-only) and installs
+  `pnpm@11.5.1` globally; the `dir` source now `skip`s `.git`, `.pnpm-store`, `artifacts`, `target`,
+  `node_modules`, `apps/desktop/node_modules`, `apps/desktop/dist`, `flatpak-build` and `flatpak-repo`
+  so the sandbox source copy stays small.
+- Installed `flatpak` 1.14.6 + `flatpak-builder` 1.4.2, added Flathub (`--user`), and built with
+  `flatpak-builder --user --force-clean --install-deps-from=flathub --repo=flatpak-repo flatpak-build packaging/flatpak/app.kestrel.desktop.yml`
+  → success (app binary 19,047,584 B; installed app 36.9 MB).
+- Bundled with `flatpak build-bundle flatpak-repo artifacts/linux/Kestrel_1.7.0_x86_64.flatpak app.kestrel.desktop`:
+  **9,834,152 bytes (9.38 MiB)** SHA-256 `141629807fd80d2987befb3ff51984fb47a896eecd411f113c61a21d68fc7aa0`.
+- `flatpak install --user --noninteractive --assumeyes --bundle ...` succeeded (Version 1.7.0, runtime
+  `org.gnome.Platform/x86_64/50`); `appstreamcli validate --no-net` on the built metainfo succeeded;
+  `desktop-file-validate` reported only the `FileManager` category hint.
+- Launch smoke under WSLg: `timeout 20s flatpak run --user --env=KESTREL_HOME=... --env=KESTREL_DISABLE_SINGLE_INSTANCE=1 app.kestrel.desktop`
+  stayed alive until the timeout killed it (exit 124), created `config/settings.json`, `config/session.json`,
+  `data/index.db` and logged `Kestrel shell ready` (only Mesa/EGL software-fallback and missing portal
+  settings warnings).
+- Still not verified/published: Flathub/store publishing and interactive desktop QA inside the strict
+  sandbox (portals/polkit/removable media/GVFS/host shell verbs). Snap build/install/launch remains
+  unverified (`snapcraft` unavailable; `snapd` inactive in WSL); AppImage/deb/rpm remain the verified
+  release-bundled Linux formats. The canonical Linux metainfo keeps `launchable = Kestrel.desktop`
+  (matching deb/rpm/AppImage) while the Flatpak copy uses `app.kestrel.desktop.desktop` (matching the
+  Flatpak app-id desktop file).
 
 Flatpak build outline (from the repository root, on a Linux host with `flatpak`/`flatpak-builder` and Flathub
 remotes configured):
 
 ```bash
-flatpak-builder --force-clean --user --install-deps-from=flathub \
-  --repo=repo build-dir packaging/flatpak/app.kestrel.desktop.yml
-flatpak build-bundle repo Kestrel.flatpak app.kestrel.desktop
+flatpak-builder --user --force-clean --install-deps-from=flathub \
+  --repo=flatpak-repo flatpak-build packaging/flatpak/app.kestrel.desktop.yml
+flatpak build-bundle flatpak-repo artifacts/linux/Kestrel_1.7.0_x86_64.flatpak app.kestrel.desktop
 ```
 
-The manifest targets `org.gnome.Platform`/`org.gnome.Sdk` 46 with the Freedesktop 24.08 `rust-stable` and
-`node20` SDK extensions, fetches pnpm dependencies at build time (network allowed in `build-options`), builds
+The manifest targets `org.gnome.Platform`/`org.gnome.Sdk` 50 with the Freedesktop 25.08 `rust-stable` and
+`node22` SDK extensions, fetches pnpm dependencies at build time (network allowed in `build-options`), builds
 the frontend and release binary inside the sandbox, and installs the binary, desktop file, Flatpak-specific
 metainfo (`launchable` = `app.kestrel.desktop.desktop`) and icons. It requests `--filesystem=host` (a file
 manager needs host file access), GVFS runtime paths, portals and sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` for
-WebKitGTK sandbox startup. Caveats: the SDK/runtime version pair and Node/corepack availability inside the
-SDK must be checked on a real Flatpak build; distribution-quality builds should vendor pnpm dependencies or
-use `flatpak-node-generator` for offline reproducibility; host shell verbs, Open in Terminal and system file
-manager integration may still be limited by Flatpak sandboxing.
+WebKitGTK sandbox startup. Caveats: the distribution-quality build still fetches pnpm/cargo dependencies at
+build time (vendor dependencies or use `flatpak-node-generator` for offline reproducibility); host shell
+verbs, Open in Terminal and system file manager integration may still be limited by Flatpak sandboxing.
+The canonical `packaging/flatpak/` source copy was built before the same-session Copy/Move picker rounding
+changes; packaging/bundle/install/launch behavior is unaffected.
 
 Snap build outline (on Ubuntu 24.04 so glibc matches `core24`):
 
@@ -157,7 +257,13 @@ portals, removable media and host shell namespaces need interactive testing unde
 
 Per decision D-14, x64 is Tier 1 for v1.0; Windows Arm64 is best-effort and Linux Arm64 remains source-build
 only unless promoted. No Arm64 release artifact was built or hardware-tested in this environment; the guidance
-below is the supported build path and requires an ARM64 Windows machine/toolchain to verify.
+below is the supported build path and requires an ARM64 Windows machine/toolchain to verify. **2026-12-26
+compile checks:** after `rustup target add aarch64-pc-windows-msvc` and `aarch64-unknown-linux-gnu`,
+`cargo check` passed for `kestrel-core`, `kestrel-volume`, `kestrel-fs-local`, `kestrel-metadata`,
+`kestrel-archive`, `kestrel-power`, `kestrel-preview`, `kestrel-volume-helper` on both targets, plus
+`kestrel-platform-win` + `kestrel-ops` on Windows Arm64 (10 crates; `kestrel-search`/`kestrel-desktop` need the
+ARM64 C toolchain/sysroot, and Linux `kestrel-ops` needs an ARM64 GTK cross sysroot). CI now repeats these
+compile checks; ARM64 bundle builds/hardware smoke and promotion remain outstanding.
 
 Windows Arm64 (best-effort):
 
@@ -204,25 +310,42 @@ MSIX / Microsoft Store tile assets in `apps/desktop/msix/Assets/` are generated 
 - Microsoft Store identity must be copied from Partner Center into `apps/desktop/msix/store.config.json`
   before submitting; Store/Partner Center re-signs packages. Local sideload testing can sign with
   `pnpm msix -- --skip-build --sign --thumbprint <sha1>`.
-- Authenticode signing for non-Store MSI/EXE artifacts and Linux package signing are wired into
-  `.github/workflows/release.yml` behind certificate/GPG secrets (`docs/release/rollback.md`); real
-  certificates remain an owner/external prerequisite. Windows release builds skip signing and warn when
-  no certificate is configured. Owner decision 2026-12-17: temporary self-signed signing validation was
-  skipped; release artifacts remain unsigned development builds until real owner credentials/Store
+- Authenticode signing for non-Store MSI/EXE artifacts, Linux GPG package signing, macOS signing
+  and the Ed25519 update manifest are required by `.github/workflows/release.yml` (see
+  `docs/release/rollback.md`); missing secrets fail tag builds. A manual `workflow_dispatch` with
+  `allow_unsigned=true` may build unsigned development artifacts, but that run is never published.
+  Release jobs now start with a version/tag guard and test/security gate, generate per-platform
+  `checksums-<platform>.sha256` and `sbom-<platform>.cdx.json` assets, and publish a draft GitHub
+  Release only after every asset uploads. Real certificates/keys remain an owner/external
+  prerequisite. Owner decision 2026-12-17: temporary self-signed signing validation was skipped;
+  release artifacts remain unsigned development builds until real owner credentials/Store
   identity/updater key are provisioned. Linux AppImage/deb/rpm include AppStream metainfo
   (`apps/desktop/src-tauri/linux/app.kestrel.desktop.metainfo.xml`) and the MIT license.
-- `pnpm checksums` writes SHA-256 sums for all built installers and copies the SBOM next to the bundles;
-  `pnpm generate:sbom` regenerates `docs/release/sbom.cdx.json`; `pnpm verify:security` runs the static
-  security audit.
+- `pnpm checksums` writes SHA-256 sums for all built installers and copies the SBOM next to the bundles
+  (release jobs add `--platform <name>` for collision-free asset names); `pnpm generate:sbom` regenerates
+  `docs/release/sbom.cdx.json` (pass `--offline` to forbid network access; timestamp honors
+  `SOURCE_DATE_EPOCH` or the commit time); `pnpm verify:security` runs the static security audit;
+  `pnpm verify:packaging` validates Linux/Flatpak/Snap metadata mappings and the RPM post-remove script.
+  CI runs `scripts/security-audit.mjs`, `cargo --locked`, production and dev dependency audits, and
+  least-privilege workflow permissions with SHA-pinned actions.
+- Signed update manifests are implemented (`scripts/update-manifest.mjs`, `scripts/generate-update-key.mjs`,
+  `apps/desktop/src-tauri/src/update_signing.rs`, release-workflow sign/verify/upload); builds with
+  `KESTREL_UPDATE_PUBLIC_KEY` enforce Ed25519 manifest + artifact signatures fail-closed. The real owner
+  signing key/secret (`UPDATE_PUBLIC_KEY`/`UPDATE_SIGNING_KEY`) is still an external prerequisite; keyless
+  development builds keep the GitHub digest/size fallback. See `docs/release/updater.md`.
 - ARM64 builds follow D-14 (best-effort Windows Arm64 via `--arch arm64`/`--target aarch64-pc-windows-msvc`;
-  Linux Arm64 not guaranteed for v1.0). See "ARM64 builds (Phase 14.09 guidance)" above; no ARM64 artifact or
-  hardware run is verified yet.
-- Flatpak and Snap packages are Phase 14 reference templates under `packaging/` and have not been built or
-  install-tested; AppImage/deb/rpm remain the verified Linux bundles.
+  Linux Arm64 not guaranteed for v1.0). See "ARM64 builds (Phase 14.09 guidance)" above; core-crate compile
+  checks pass for both targets (CI repeats them), but no ARM64 artifact/bundle or hardware run is verified yet.
+- Flatpak is built, bundled, installed and launch-checked locally on WSL2 Ubuntu 24.04 (see the Flatpak
+  section; GNOME 50/25.08 runtime, 9,834,152 B bundle); Flathub/store publishing and interactive sandbox
+  QA remain outstanding. Snap is still a metadata-validated reference template under `packaging/` — it has
+  not been built, install-tested or published (`snapcraft` unavailable, `snapd` inactive in WSL);
+  AppImage/deb/rpm remain the verified Linux release bundles.
 - WebView2 offline installer bundle is not shipped (Windows 11 ships the runtime; download bootstrapper used).
 - MSI silent install/uninstall is not automated locally (Tauri WiX MSI built as fallback); the Store/MSIX
   package is validated by `makeappx` and `pnpm verify:store`. A clean Windows 11 VM install/upgrade/uninstall
   and auto-update-from-previous-beta/rollback matrix still requires an elevated Hyper-V/VM environment and
   published release; clean Ubuntu 24.04 WSL install/reinstall/uninstall was verified 2026-12-17.
-- RPM uninstall leaves the empty `/usr/share/licenses/kestrel` directory (Tauri's RPM `files` mapping lists
-  only the license file, not its implicit parent directory); all installed files are removed.
+- RPM uninstall cleanup is handled by `rpm.postRemoveScript` (`rmdir /usr/share/licenses/kestrel`); a root
+  install/remove in WSL2 on 2026-12-26 left no files or directories behind. Real Fedora machine validation
+  remains part of the manual matrix.

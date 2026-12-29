@@ -646,13 +646,32 @@ pub fn office_libreoffice_preview(
     if !executable.is_file() {
         return None;
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_nanos();
-    let temp_dir =
-        std::env::temp_dir().join(format!("kestrel-preview-lo-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&temp_dir).ok()?;
+    let base = std::env::temp_dir();
+    let mut created: Option<std::path::PathBuf> = None;
+    for attempt in 0..16u32 {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        let candidate = base.join(format!(
+            "kestrel-preview-lo-{}-{nanos}-{attempt}",
+            std::process::id()
+        ));
+        match fs::create_dir(&candidate) {
+            Ok(()) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700));
+                }
+                created = Some(candidate);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    let temp_dir = created?;
     let mut command = Command::new(executable);
     command
         .arg("--headless")

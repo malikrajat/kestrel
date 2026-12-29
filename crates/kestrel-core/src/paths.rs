@@ -6,6 +6,7 @@
 //! portable mode (`--portable` / `KESTREL_PORTABLE=1`) places a `data/`
 //! directory next to the executable.
 
+use crate::error::KestrelError;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -58,7 +59,23 @@ pub struct AppPaths {
 }
 
 impl AppPaths {
-    /// Resolves directories from the real process environment.
+    /// Resolves directories from the real process environment, refusing to
+    /// start when no per-user base directory can be determined.
+    pub fn try_resolve() -> Result<Self, KestrelError> {
+        let args: Vec<String> = std::env::args().collect();
+        let portable = args.iter().any(|a| a == "--portable") || env_flag("KESTREL_PORTABLE");
+        Self::try_resolve_with(
+            portable,
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(Path::to_path_buf)),
+            |k| std::env::var_os(k),
+        )
+    }
+
+    /// Resolves directories from the real process environment. Prefer
+    /// [`AppPaths::try_resolve`] at startup so a missing HOME/APPDATA refuses to
+    /// launch instead of writing into a shared fallback directory.
     pub fn resolve() -> Self {
         let args: Vec<String> = std::env::args().collect();
         let portable = args.iter().any(|a| a == "--portable") || env_flag("KESTREL_PORTABLE");
@@ -71,42 +88,43 @@ impl AppPaths {
         )
     }
 
-    /// Pure, testable resolver.
-    ///
-    /// * `exe_dir` is the directory containing the executable (for portable mode).
-    /// * `env` looks up environment variables by name.
-    pub fn resolve_with(
+    /// Pure, fallible resolver. Missing `APPDATA` (Windows) or `HOME`
+    /// (macOS/Linux) returns an error rather than falling back to a
+    /// world-writable/shared directory.
+    pub fn try_resolve_with(
         portable: bool,
         exe_dir: Option<PathBuf>,
         env: impl Fn(&str) -> Option<std::ffi::OsString>,
-    ) -> Self {
+    ) -> Result<Self, KestrelError> {
         // Explicit dev/test override takes precedence over everything.
         if let Some(home) = env("KESTREL_HOME") {
             let root = PathBuf::from(home);
-            return Self {
+            return Ok(Self {
                 config_dir: root.join("config"),
                 data_dir: root.join("data"),
                 cache_dir: root.join("cache"),
                 log_dir: root.join("logs"),
                 portable,
-            };
+            });
         }
         if portable {
             let base = exe_dir.unwrap_or_else(|| PathBuf::from(".")).join("data");
-            return Self {
+            return Ok(Self {
                 config_dir: base.join("config"),
                 data_dir: base.clone(),
                 cache_dir: base.join("cache"),
                 log_dir: base.join("logs"),
                 portable: true,
-            };
+            });
         }
 
         #[cfg(windows)]
         {
-            let roaming = env("APPDATA")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(r"C:\Users\Public"));
+            let Some(roaming) = env("APPDATA").map(PathBuf::from) else {
+                return Err(KestrelError::invalid_input(
+                    "APPDATA is not set; refusing to use a shared application data directory.",
+                ));
+            };
             let local = env("LOCALAPPDATA")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| roaming.clone());
@@ -114,20 +132,39 @@ impl AppPaths {
             let data_dir = local.join("Kestrel");
             let cache_dir = data_dir.join("cache");
             let log_dir = data_dir.join("logs");
-            return Self {
+            return Ok(Self {
                 config_dir,
                 data_dir,
                 cache_dir,
                 log_dir,
                 portable: false,
-            };
+            });
         }
 
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         {
-            let home = env("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/tmp"));
+            let Some(home) = env("HOME").map(PathBuf::from) else {
+                return Err(KestrelError::invalid_input(
+                    "HOME is not set; refusing to use a shared application data directory.",
+                ));
+            };
+            let app_support = home.join("Library").join("Application Support");
+            return Ok(Self {
+                config_dir: app_support.join("Kestrel"),
+                data_dir: app_support.join("Kestrel"),
+                cache_dir: home.join("Library").join("Caches").join("Kestrel"),
+                log_dir: home.join("Library").join("Logs").join("Kestrel"),
+                portable: false,
+            });
+        }
+
+        #[cfg(all(not(windows), not(target_os = "macos")))]
+        {
+            let Some(home) = env("HOME").map(PathBuf::from) else {
+                return Err(KestrelError::invalid_input(
+                    "HOME is not set; refusing to use a shared application data directory.",
+                ));
+            };
             let config_home = env("XDG_CONFIG_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.join(".config"));
@@ -144,22 +181,42 @@ impl AppPaths {
             let data_dir = data_home.join("kestrel");
             let cache_dir = cache_home.join("kestrel");
             let log_dir = state_home.join("kestrel").join("logs");
-            return Self {
+            return Ok(Self {
                 config_dir,
                 data_dir,
                 cache_dir,
                 log_dir,
                 portable: false,
-            };
+            });
         }
 
         #[allow(unreachable_code)]
-        Self {
-            config_dir: PathBuf::from("."),
-            data_dir: PathBuf::from("."),
-            cache_dir: PathBuf::from("."),
-            log_dir: PathBuf::from("."),
-            portable,
+        Err(KestrelError::invalid_input(
+            "No per-user application directory is available on this platform.",
+        ))
+    }
+
+    /// Pure, testable resolver kept for callers/tests that need a total
+    /// function. When required environment variables are missing it uses a
+    /// process-specific private directory under the OS temp root (tightened to
+    /// 0700 on Unix by [`ensure_dirs`]) instead of a shared public directory.
+    pub fn resolve_with(
+        portable: bool,
+        exe_dir: Option<PathBuf>,
+        env: impl Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> Self {
+        match Self::try_resolve_with(portable, exe_dir, env) {
+            Ok(paths) => paths,
+            Err(_) => {
+                let root = std::env::temp_dir().join(format!("kestrel-{}", std::process::id()));
+                Self {
+                    config_dir: root.join("config"),
+                    data_dir: root.join("data"),
+                    cache_dir: root.join("cache"),
+                    log_dir: root.join("logs"),
+                    portable,
+                }
+            }
         }
     }
 
@@ -253,6 +310,31 @@ impl AppPaths {
     }
 }
 
+/// Returns a Windows extended-length path prefix (\\?\ or \\?\UNC\) for
+/// absolute paths so filesystem calls work beyond MAX_PATH; other platforms
+/// return the path unchanged.
+pub fn extended_length_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if text.starts_with(r"\\?\") || text.starts_with(r"\\.\") {
+            return path.to_path_buf();
+        }
+        if let Some(rest) = text.strip_prefix(r"\\") {
+            return PathBuf::from(format!(r"\\?\UNC\{rest}"));
+        }
+        if text.len() >= 2 && text.as_bytes()[1] == b':' {
+            let normalized = text.replace('/', "\\");
+            return PathBuf::from(format!(r"\\?\{normalized}"));
+        }
+        path.to_path_buf()
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
+}
+
 fn env_flag(name: &str) -> bool {
     std::env::var(name)
         .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes"))
@@ -276,9 +358,9 @@ pub fn legacy_explorer2_paths_with(
     let mut out = Vec::new();
     #[cfg(windows)]
     {
-        let roaming = env("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"C:\Users\Public"));
+        let Some(roaming) = env("APPDATA").map(PathBuf::from) else {
+            return out;
+        };
         let local = env("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|| roaming.clone());
@@ -294,11 +376,29 @@ pub fn legacy_explorer2_paths_with(
             });
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        let home = env("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        let Some(home) = env("HOME").map(PathBuf::from) else {
+            return out;
+        };
+        let app_support = home.join("Library").join("Application Support");
+        let caches = home.join("Library").join("Caches");
+        let logs = home.join("Library").join("Logs");
+        for name in ["Explorer2", "Explorer 2"] {
+            out.push(AppPaths {
+                config_dir: app_support.join(name),
+                data_dir: app_support.join(name),
+                cache_dir: caches.join(name),
+                log_dir: logs.join(name),
+                portable: false,
+            });
+        }
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let Some(home) = env("HOME").map(PathBuf::from) else {
+            return out;
+        };
         let config_home = env("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".config"));
@@ -384,7 +484,69 @@ mod tests {
         assert_eq!(paths.log_dir, paths.data_dir.join("logs"));
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_library_layout_matches_plan() {
+        let paths = AppPaths::resolve_with(false, None, env_from(&[("HOME", "/Users/rajat")]));
+        assert_eq!(
+            paths.config_dir,
+            PathBuf::from("/Users/rajat/Library/Application Support/Kestrel")
+        );
+        assert_eq!(
+            paths.data_dir,
+            PathBuf::from("/Users/rajat/Library/Application Support/Kestrel")
+        );
+        assert_eq!(
+            paths.cache_dir,
+            PathBuf::from("/Users/rajat/Library/Caches/Kestrel")
+        );
+        assert_eq!(
+            paths.log_dir,
+            PathBuf::from("/Users/rajat/Library/Logs/Kestrel")
+        );
+    }
+
+    #[test]
+    fn missing_user_environment_is_refused() {
+        let err = AppPaths::try_resolve_with(false, None, env_from(&[])).unwrap_err();
+        assert_eq!(err.code, crate::error::ErrorCode::InvalidInput);
+        // The total wrapper still returns a process-private directory (never a
+        // shared public path) so legacy callers cannot target /tmp directly.
+        let fallback = AppPaths::resolve_with(false, None, env_from(&[]));
+        assert!(fallback.config_dir.starts_with(std::env::temp_dir()));
+        assert!(fallback.config_dir.to_string_lossy().contains("kestrel-"));
+        // KESTREL_HOME remains available for measured scripts and tests.
+        let custom = AppPaths::try_resolve_with(
+            false,
+            None,
+            env_from(&[("KESTREL_HOME", "/custom/kestrel")]),
+        )
+        .unwrap();
+        assert_eq!(custom.config_dir, PathBuf::from("/custom/kestrel/config"));
+    }
+
+    #[test]
+    fn extended_length_path_only_prefixes_windows_absolute_paths() {
+        let absolute = if cfg!(windows) {
+            Path::new(r"C:\Users\Rajat\long.txt")
+        } else {
+            Path::new("/home/rajat/long.txt")
+        };
+        let extended = extended_length_path(absolute);
+        #[cfg(windows)]
+        assert_eq!(extended, PathBuf::from(r"\\?\C:\Users\Rajat\long.txt"));
+        #[cfg(not(windows))]
+        assert_eq!(extended, absolute.to_path_buf());
+        // Applying the helper twice must be idempotent.
+        assert_eq!(extended_length_path(&extended), extended);
+        // Relative paths are left untouched on every platform.
+        assert_eq!(
+            extended_length_path(Path::new("relative/file.txt")),
+            PathBuf::from("relative/file.txt")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn linux_xdg_layout_matches_plan() {
         let paths = AppPaths::resolve_with(false, None, env_from(&[("HOME", "/home/rajat")]));
@@ -439,7 +601,7 @@ mod tests {
         assert_eq!(legacy[0].log_dir, legacy[0].data_dir.join("logs"));
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     #[test]
     fn legacy_explorer2_paths_match_old_linux_layout() {
         let legacy = legacy_explorer2_paths_with(env_from(&[("HOME", "/home/rajat")]));

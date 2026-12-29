@@ -65,7 +65,7 @@ fn main() {
     // Kestrel engine copy (in-process verification + temp + rename).
     let dest_dir = temp.path().join("engine-dest");
     fs::create_dir_all(&dest_dir).expect("dest dir");
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     let job = engine
         .start_operation(OperationRequest {
             kind: OperationKind::Copy,

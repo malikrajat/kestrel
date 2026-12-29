@@ -138,7 +138,10 @@ export const useUiStore = create<UiState>((set) => ({
   openSmartFolderEditor: (options) => set({ smartFolderEditor: { ...(options ?? {}) } }),
   closeSmartFolderEditor: () => set({ smartFolderEditor: null }),
   focusSearch: () => set((state) => ({ searchFocusNonce: state.searchFocusNonce + 1 })),
-  setDevView: (devView) => set({ devView }),
+  setDevView: (devView) => {
+    if (!import.meta.env.DEV && devView !== "shell") return;
+    set({ devView });
+  },
   openTagEditor: (paths) => set({ tagEditorPaths: [...paths] }),
   closeTagEditor: () => set({ tagEditorPaths: null }),
   openGetInfo: (paths) => set({ getInfoPaths: [...paths] }),

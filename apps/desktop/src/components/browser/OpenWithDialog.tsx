@@ -16,27 +16,51 @@ export function OpenWithDialog() {
   const [error, setError] = useState<string | null>(null);
   const [showOther, setShowOther] = useState(false);
   const [program, setProgram] = useState("");
+  const [resolvedPath, setResolvedPath] = useState<string | null>(null);
+  const [displayName, setDisplayName] = useState("");
 
   useEffect(() => {
     if (!path) return;
+    let cancelled = false;
     setLoading(true);
     setError(null);
     setShowOther(false);
     setProgram("");
-    api
-      .openWithApps(path)
-      .then((list) => setApps(list))
-      .catch((reason) => setError(toErrorEnvelope(reason).message))
-      .finally(() => setLoading(false));
+    setResolvedPath(null);
+    setApps([]);
+    void (async () => {
+      try {
+        let target = path;
+        let name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+        if (path.startsWith("volume-entry:")) {
+          const staged = await api.stageVolumeEntry(path);
+          target = staged.path;
+          name = staged.name;
+        }
+        if (!cancelled) {
+          setDisplayName(name);
+          setResolvedPath(target);
+        }
+        const list = await api.openWithApps(target);
+        if (!cancelled) setApps(list);
+      } catch (reason) {
+        if (!cancelled) setError(toErrorEnvelope(reason).message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [path]);
 
-  const name = path ? (path.split(/[\\/]/).filter(Boolean).pop() ?? path) : "";
+  const name = displayName || (path ? (path.split(/[\\/]/).filter(Boolean).pop() ?? path) : "");
 
   const openApp = async (app: OpenWithApp) => {
-    if (!path) return;
+    if (!path || !resolvedPath) return;
     if (app.id === "openas") {
       try {
-        await api.openWithChooser(path);
+        await api.openWithChooser(resolvedPath);
         close();
       } catch (reason) {
         setError(toErrorEnvelope(reason).message);
@@ -44,7 +68,7 @@ export function OpenWithDialog() {
       return;
     }
     try {
-      await api.openWithApp(path, app.id);
+      await api.openWithApp(resolvedPath, app.id);
       close();
     } catch (reason) {
       setError(toErrorEnvelope(reason).message);
@@ -52,9 +76,9 @@ export function OpenWithDialog() {
   };
 
   const openProgram = async () => {
-    if (!path || program.trim().length === 0) return;
+    if (!resolvedPath || program.trim().length === 0) return;
     try {
-      await api.openWithProgram(program.trim(), path);
+      await api.openWithProgram(program.trim(), resolvedPath);
       close();
     } catch (reason) {
       setError(toErrorEnvelope(reason).message);
@@ -95,7 +119,7 @@ export function OpenWithDialog() {
                 <span className="truncate-1">{app.name}</span>
                 {app.isDefault ? (
                   <span className="text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
-                    {t("getInfo.openWith")}
+                    {t("getInfo.tabs.openWith")}
                   </span>
                 ) : null}
               </button>

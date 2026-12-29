@@ -17,17 +17,23 @@ use crate::model::{
 };
 use crate::path_safety::{
     duplicate_path, free_space_available, fs_path, incremental_child_path, is_case_only_rename,
-    is_cross_device_error, keep_both_path, same_file, scan_tree_size, validate_name_for,
-    would_create_cycle,
+    is_cross_device_error, keep_both_path, lexical_normalize, same_file, scan_tree_size,
+    validate_name_for, would_create_cycle,
 };
 use kestrel_archive::{
     compress_to_archive, extract_entry_stream, symlink_target, ArchivePath, ArchiveService,
     CompressOptions, CompressionFormat, CompressionLevel,
 };
-use kestrel_core::{ErrorCode, KestrelError, TrashEntry};
+use kestrel_core::{ErrorCode, KestrelError, LocationRef, ProviderKind, TrashEntry};
+use kestrel_volume::fs::path::{
+    file_name_of, is_case_insensitive, join_inner_path, names_conflict, normalize_inner_path,
+    temp_write_name, validate_new_name,
+};
+use kestrel_volume::{VolumeManager, VolumeSession};
 use parking_lot::{Condvar, Mutex};
 use std::collections::HashMap;
 use std::fs;
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -48,9 +54,13 @@ mod platform {
         {
             kestrel_platform_win::trash_single_path(path)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
             kestrel_platform_linux::trash_single_path(path)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            kestrel_platform_macos::trash_single_path(path)
         }
     }
 
@@ -59,9 +69,13 @@ mod platform {
         {
             kestrel_platform_win::list_trash()
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
             kestrel_platform_linux::list_trash()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            kestrel_platform_macos::list_trash()
         }
     }
 
@@ -70,9 +84,13 @@ mod platform {
         {
             kestrel_platform_win::trash_remove_metadata(entry)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
             kestrel_platform_linux::trash_remove_metadata(entry)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            kestrel_platform_macos::trash_remove_metadata(entry)
         }
     }
 }
@@ -148,6 +166,8 @@ pub struct EngineConfig {
     pub elevation: Option<Arc<dyn ElevationRunner>>,
     pub fault_injector: Option<Arc<dyn FaultInjector>>,
     pub archive: Option<Arc<ArchiveService>>,
+    /// Phase 15: volume manager used for copy-out/copy-in and volume writes.
+    pub volume: Option<Arc<VolumeManager>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -156,9 +176,28 @@ pub struct EngineConfig {
 
 #[derive(Debug, Clone)]
 enum HistoryOp {
-    MoveExact { src: PathBuf, dst: PathBuf },
-    TrashPath { src: PathBuf },
-    RestoreTrash { trash_id: String, dst: PathBuf },
+    MoveExact {
+        src: PathBuf,
+        dst: PathBuf,
+    },
+    TrashPath {
+        src: PathBuf,
+    },
+    RestoreTrash {
+        trash_id: String,
+        dst: PathBuf,
+    },
+    /// Permanently delete a folder entry on a volume (relative to `volume`).
+    VolumeDelete {
+        volume: String,
+        entry: String,
+    },
+    /// Rename a folder entry on a volume (relative names inside `volume`).
+    VolumeRename {
+        volume: String,
+        from: String,
+        to: String,
+    },
 }
 
 impl HistoryOp {
@@ -166,6 +205,9 @@ impl HistoryOp {
         match self {
             Self::MoveExact { src, .. } | Self::TrashPath { src } => src,
             Self::RestoreTrash { dst, .. } => dst,
+            Self::VolumeDelete { volume, .. } | Self::VolumeRename { volume, .. } => {
+                Path::new(volume)
+            }
         }
     }
 
@@ -173,7 +215,7 @@ impl HistoryOp {
         match self {
             Self::MoveExact { dst, .. } => Some(dst),
             Self::RestoreTrash { dst, .. } => Some(dst),
-            Self::TrashPath { .. } => None,
+            Self::TrashPath { .. } | Self::VolumeDelete { .. } | Self::VolumeRename { .. } => None,
         }
     }
 }
@@ -226,6 +268,30 @@ enum TaskSpec {
         level: String,
         password: Option<String>,
     },
+    VolumeCopyOut {
+        volume: String,
+        entries: Vec<String>,
+        destination: PathBuf,
+    },
+    VolumeCopyIn {
+        volume: String,
+        sources: Vec<PathBuf>,
+        move_source: bool,
+    },
+    VolumeCreate {
+        volume: String,
+        name: String,
+        template: Option<String>,
+    },
+    VolumeRename {
+        volume: String,
+        old_rel: String,
+        new_name: String,
+    },
+    VolumeDelete {
+        volume: String,
+        entries: Vec<String>,
+    },
 }
 
 type PlannedRequest = (Vec<String>, Option<String>, Vec<JobItem>, TaskSpec);
@@ -249,11 +315,23 @@ struct OutcomeRecorder {
     trashed: Vec<(PathBuf, String)>,
     /// (trash entry id, restored path) pairs.
     restored: Vec<(String, PathBuf)>,
+    /// Volume folder location path and relative entry created on the volume.
+    volume_created: Vec<(String, String)>,
+    /// Volume folder location path, old relative entry, new relative entry.
+    volume_renamed: Vec<(String, String, String)>,
 }
 
 impl OutcomeRecorder {
     fn inverse_ops(&self) -> Vec<HistoryOp> {
         let mut ops = Vec::new();
+        // Remove created volume entries first so a moved-in local source can be
+        // restored from Trash afterwards.
+        for (volume, entry) in &self.volume_created {
+            ops.push(HistoryOp::VolumeDelete {
+                volume: volume.clone(),
+                entry: entry.clone(),
+            });
+        }
         // Restore trashed containers before moving children back into them
         // (e.g. redo of New Folder With Items: folder first, then its items).
         for (original, trash_id) in &self.trashed {
@@ -266,6 +344,13 @@ impl OutcomeRecorder {
             ops.push(HistoryOp::MoveExact {
                 src: to.clone(),
                 dst: from.clone(),
+            });
+        }
+        for (volume, old, new) in &self.volume_renamed {
+            ops.push(HistoryOp::VolumeRename {
+                volume: volume.clone(),
+                from: new.clone(),
+                to: old.clone(),
             });
         }
         // Created containers/items are trashed after moved children leave them
@@ -343,6 +428,7 @@ struct EngineInner {
     elevation: Mutex<Option<Arc<dyn ElevationRunner>>>,
     fault_injector: Option<Arc<dyn FaultInjector>>,
     archive: Arc<ArchiveService>,
+    volume: Option<Arc<VolumeManager>>,
     default_flags: Mutex<TransferFlags>,
     shutdown: AtomicBool,
 }
@@ -685,7 +771,9 @@ pub struct OperationEngine {
 }
 
 impl OperationEngine {
-    pub fn new(config: EngineConfig) -> Self {
+    /// Constructs the engine and starts its worker thread. Fails with a typed
+    /// error instead of panicking when the OS cannot spawn the worker.
+    pub fn try_new(config: EngineConfig) -> Result<Self, KestrelError> {
         let inner = Arc::new(EngineInner {
             state: Mutex::new(EngineState {
                 jobs: Vec::new(),
@@ -709,6 +797,7 @@ impl OperationEngine {
                         .join(format!("kestrel-archive-ops-{}", std::process::id())),
                 ))
             }),
+            volume: config.volume,
             default_flags: Mutex::new(TransferFlags {
                 preserve_timestamps: true,
                 verify_copy: false,
@@ -719,11 +808,14 @@ impl OperationEngine {
         let handle = std::thread::Builder::new()
             .name("kestrel-ops".to_string())
             .spawn(move || worker_loop(worker_inner))
-            .expect("spawn operation engine worker");
-        Self {
+            .map_err(|error| {
+                KestrelError::internal("Unable to start the operation engine worker.")
+                    .with_detail(error.to_string())
+            })?;
+        Ok(Self {
             inner,
             worker: Mutex::new(Some(handle)),
-        }
+        })
     }
 
     pub fn set_default_transfer_flags(&self, flags: TransferFlags) {
@@ -830,11 +922,395 @@ impl OperationEngine {
         Ok(job)
     }
 
+    fn plan_volume_request(
+        &self,
+        job_id: &str,
+        request: &OperationRequest,
+        volume: &str,
+    ) -> Result<PlannedRequest, KestrelError> {
+        let manager = self.inner.volume.clone().ok_or_else(|| {
+            KestrelError::unsupported("Volume operations are not available in this build.")
+        })?;
+        let location = LocationRef::new(ProviderKind::Volume, volume.to_string(), "Volume");
+        let (session, folder_inner) = manager
+            .session_for_location(&location)
+            .map_err(|error| error.to_kestrel())?;
+        let fs_kind = session.registration.fs_kind;
+        let item_id = |index: usize| format!("item-{}-{index}", &job_id[..8.min(job_id.len())]);
+        let writable = session.capabilities().write;
+        let require_writable = || -> Result<(), KestrelError> {
+            if writable {
+                Ok(())
+            } else {
+                Err(kestrel_volume::fs::VolumeFsError::ReadOnly(
+                    "This volume is read-only. Enable editing for this volume first.".into(),
+                )
+                .to_kestrel())
+            }
+        };
+        match request.kind {
+            OperationKind::Copy if request.sources.is_empty() => {
+                // Copy-out: volume folder + relative entries -> local folder.
+                let destination = request
+                    .destination
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(PathBuf::from)
+                    .ok_or_else(|| {
+                        KestrelError::invalid_input("A destination folder is required.")
+                    })?;
+                let dest_meta = fs::symlink_metadata(fs_path(&destination))
+                    .map_err(|error| KestrelError::from_io(&error, Some(&destination)))?;
+                if !dest_meta.is_dir() {
+                    return Err(KestrelError::new(
+                        ErrorCode::NotADirectory,
+                        "The destination is not a folder.",
+                    )
+                    .with_location(destination.display().to_string()));
+                }
+                if request.entries.is_empty() {
+                    return Err(KestrelError::invalid_input(
+                        "Select at least one item to copy out of the volume.",
+                    ));
+                }
+                let mut entries = Vec::new();
+                let mut items = Vec::new();
+                let mut sources_display = Vec::new();
+                for (index, raw) in request.entries.iter().enumerate() {
+                    let rel = normalize_inner_path(raw.trim()).map_err(|e| e.to_kestrel())?;
+                    if rel.is_empty() {
+                        return Err(KestrelError::invalid_input("A volume entry path is empty."));
+                    }
+                    let inner = join_inner_path(&folder_inner, &rel);
+                    let meta = session.stat(&inner).map_err(|error| error.to_kestrel())?;
+                    if meta.is_symlink || meta.kind == kestrel_volume::fs::VolumeItemKind::Symlink {
+                        return Err(KestrelError::unsupported(
+                            "Symbolic links on volumes are not copied in Kestrel v1.",
+                        ));
+                    }
+                    let bytes = volume_tree_size(&session, &inner, 0)?;
+                    let name = file_name_of(&rel).to_string();
+                    let entry_location = volume_entry_location(volume, &inner);
+                    let dest = destination.join(&name);
+                    items.push(JobItem {
+                        id: item_id(index),
+                        source: entry_location.clone(),
+                        destination: Some(dest.to_string_lossy().to_string()),
+                        name,
+                        kind: if meta.kind.is_folder() {
+                            "folder"
+                        } else {
+                            "file"
+                        }
+                        .to_string(),
+                        status: ItemStatus::Pending,
+                        bytes_total: bytes,
+                        bytes_done: 0,
+                        error: None,
+                    });
+                    sources_display.push(entry_location);
+                    entries.push(rel);
+                }
+                Ok((
+                    sources_display,
+                    Some(destination.to_string_lossy().to_string()),
+                    items,
+                    TaskSpec::VolumeCopyOut {
+                        volume: volume.to_string(),
+                        entries,
+                        destination,
+                    },
+                ))
+            }
+            OperationKind::Copy | OperationKind::Move if !request.sources.is_empty() => {
+                // Copy-in / move-in: local sources -> writable volume folder.
+                require_writable()?;
+                if !folder_inner.is_empty() {
+                    let meta = session
+                        .stat(&folder_inner)
+                        .map_err(|error| error.to_kestrel())?;
+                    if !meta.kind.is_folder() {
+                        return Err(KestrelError::new(
+                            ErrorCode::NotADirectory,
+                            "The destination is not a folder.",
+                        )
+                        .with_location(volume.to_string()));
+                    }
+                }
+                let move_source = request.kind == OperationKind::Move;
+                let mut sources = Vec::new();
+                let mut items = Vec::new();
+                for (index, raw) in request.sources.iter().enumerate() {
+                    if raw.trim().is_empty() {
+                        return Err(KestrelError::invalid_input("A source path is empty."));
+                    }
+                    let source = absolute_path(Path::new(raw))?;
+                    let meta = fs::symlink_metadata(fs_path(&source))
+                        .map_err(|error| KestrelError::from_io(&error, Some(&source)))?;
+                    if is_link_meta(&meta) {
+                        return Err(KestrelError::unsupported(
+                            "Symbolic links cannot be copied to a volume in Kestrel v1.",
+                        )
+                        .with_location(source.display().to_string()));
+                    }
+                    let name = source
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .ok_or_else(|| {
+                            KestrelError::invalid_input(
+                                "A drive or filesystem root cannot be copied to a volume.",
+                            )
+                            .with_location(source.display().to_string())
+                        })?;
+                    validate_new_name(fs_kind, &name).map_err(|error| error.to_kestrel())?;
+                    let is_dir = meta.is_dir();
+                    let stats = scan_tree_size(&source, &|| false)?;
+                    if stats.links > 0 {
+                        return Err(KestrelError::unsupported(
+                            "Folders containing symbolic links cannot be copied to a volume in Kestrel v1.",
+                        )
+                        .with_location(source.display().to_string()));
+                    }
+                    let target_inner = join_inner_path(&folder_inner, &name);
+                    let target_location = volume_entry_location(volume, &target_inner);
+                    items.push(JobItem {
+                        id: item_id(index),
+                        source: source.to_string_lossy().to_string(),
+                        destination: Some(target_location.clone()),
+                        name,
+                        kind: if is_dir { "folder" } else { "file" }.to_string(),
+                        status: ItemStatus::Pending,
+                        bytes_total: stats.bytes,
+                        bytes_done: 0,
+                        error: None,
+                    });
+                    sources.push(source);
+                }
+                let display: Vec<String> = request.sources.clone();
+                Ok((
+                    display,
+                    Some(volume.to_string()),
+                    items,
+                    TaskSpec::VolumeCopyIn {
+                        volume: volume.to_string(),
+                        sources,
+                        move_source,
+                    },
+                ))
+            }
+            OperationKind::Create => {
+                require_writable()?;
+                if !folder_inner.is_empty() {
+                    let meta = session
+                        .stat(&folder_inner)
+                        .map_err(|error| error.to_kestrel())?;
+                    if !meta.kind.is_folder() {
+                        return Err(KestrelError::new(
+                            ErrorCode::NotADirectory,
+                            "The destination is not a folder.",
+                        )
+                        .with_location(volume.to_string()));
+                    }
+                }
+                let name = request
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| KestrelError::invalid_input("A name is required."))?
+                    .to_string();
+                validate_new_name(fs_kind, &name).map_err(|error| error.to_kestrel())?;
+                let target_inner = join_inner_path(&folder_inner, &name);
+                if session.stat(&target_inner).is_ok() {
+                    return Err(KestrelError::new(
+                        ErrorCode::AlreadyExists,
+                        "An item with that name already exists.",
+                    )
+                    .with_location(volume_entry_location(volume, &target_inner)));
+                }
+                let template = request.template.clone();
+                let is_folder = template.as_deref() == Some("folder");
+                if let Some(template_value) = template.as_deref() {
+                    if is_builtin_create_template(template_value) {
+                        if !matches!(template_value, "folder" | "textDocument") {
+                            return Err(KestrelError::unsupported(
+                                "This template cannot be created directly on a volume in Kestrel v1; create it locally and copy it in.",
+                            ));
+                        }
+                    } else {
+                        let path = PathBuf::from(template_value);
+                        let meta = fs::symlink_metadata(fs_path(&path))
+                            .map_err(|error| KestrelError::from_io(&error, Some(&path)))?;
+                        if !meta.is_file() {
+                            return Err(KestrelError::invalid_input(
+                                "The selected template is not a file.",
+                            )
+                            .with_location(path.display().to_string()));
+                        }
+                    }
+                }
+                let target_text = volume_entry_location(volume, &target_inner);
+                let items = vec![JobItem {
+                    id: item_id(0),
+                    source: target_text.clone(),
+                    destination: Some(target_text.clone()),
+                    name: name.clone(),
+                    kind: if is_folder { "folder" } else { "file" }.to_string(),
+                    status: ItemStatus::Pending,
+                    bytes_total: 0,
+                    bytes_done: 0,
+                    error: None,
+                }];
+                Ok((
+                    vec![target_text],
+                    Some(volume.to_string()),
+                    items,
+                    TaskSpec::VolumeCreate {
+                        volume: volume.to_string(),
+                        name,
+                        template,
+                    },
+                ))
+            }
+            OperationKind::Rename => {
+                require_writable()?;
+                if request.entries.len() != 1 {
+                    return Err(KestrelError::invalid_input(
+                        "Rename accepts exactly one item.",
+                    ));
+                }
+                let old_rel = normalize_inner_path(request.entries[0].trim())
+                    .map_err(|error| error.to_kestrel())?;
+                if old_rel.is_empty() {
+                    return Err(KestrelError::invalid_input("A source path is empty."));
+                }
+                let old_inner = join_inner_path(&folder_inner, &old_rel);
+                let meta = session
+                    .stat(&old_inner)
+                    .map_err(|error| error.to_kestrel())?;
+                let new_name = request
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| KestrelError::invalid_input("A name is required."))?
+                    .to_string();
+                validate_new_name(fs_kind, &new_name).map_err(|error| error.to_kestrel())?;
+                let old_name = file_name_of(&old_rel);
+                if old_name == new_name {
+                    return Err(KestrelError::invalid_input("The name is unchanged."));
+                }
+                let new_rel = match old_rel.rsplit_once('/') {
+                    Some((parent, _)) => format!("{parent}/{new_name}"),
+                    None => new_name.clone(),
+                };
+                let new_inner = join_inner_path(&folder_inner, &new_rel);
+                if session.stat(&new_inner).is_ok()
+                    && !(is_case_insensitive(fs_kind)
+                        && names_conflict(fs_kind, old_name, &new_name))
+                {
+                    return Err(KestrelError::new(
+                        ErrorCode::AlreadyExists,
+                        "An item with that name already exists.",
+                    )
+                    .with_location(volume_entry_location(volume, &new_inner)));
+                }
+                let old_location = volume_entry_location(volume, &old_inner);
+                let new_location = volume_entry_location(volume, &new_inner);
+                let items = vec![JobItem {
+                    id: item_id(0),
+                    source: old_location.clone(),
+                    destination: Some(new_location),
+                    name: new_name.clone(),
+                    kind: if meta.kind.is_folder() {
+                        "folder"
+                    } else {
+                        "file"
+                    }
+                    .to_string(),
+                    status: ItemStatus::Pending,
+                    bytes_total: if meta.kind.is_folder() { 0 } else { meta.size },
+                    bytes_done: 0,
+                    error: None,
+                }];
+                Ok((
+                    vec![old_location],
+                    Some(volume.to_string()),
+                    items,
+                    TaskSpec::VolumeRename {
+                        volume: volume.to_string(),
+                        old_rel,
+                        new_name,
+                    },
+                ))
+            }
+            OperationKind::Delete => {
+                require_writable()?;
+                if request.entries.is_empty() {
+                    return Err(KestrelError::invalid_input(
+                        "Select at least one item to delete.",
+                    ));
+                }
+                let mut entries = Vec::new();
+                let mut items = Vec::new();
+                let mut sources_display = Vec::new();
+                for (index, raw) in request.entries.iter().enumerate() {
+                    let rel = normalize_inner_path(raw.trim()).map_err(|e| e.to_kestrel())?;
+                    if rel.is_empty() {
+                        return Err(KestrelError::invalid_input("An entry path is empty."));
+                    }
+                    let inner = join_inner_path(&folder_inner, &rel);
+                    let meta = session.stat(&inner).map_err(|error| error.to_kestrel())?;
+                    let location_text = volume_entry_location(volume, &inner);
+                    items.push(JobItem {
+                        id: item_id(index),
+                        source: location_text.clone(),
+                        destination: None,
+                        name: file_name_of(&rel).to_string(),
+                        kind: if meta.kind.is_folder() {
+                            "folder"
+                        } else {
+                            "file"
+                        }
+                        .to_string(),
+                        status: ItemStatus::Pending,
+                        bytes_total: if meta.kind.is_folder() { 0 } else { meta.size },
+                        bytes_done: 0,
+                        error: None,
+                    });
+                    sources_display.push(location_text);
+                    entries.push(rel);
+                }
+                Ok((
+                    sources_display,
+                    Some(volume.to_string()),
+                    items,
+                    TaskSpec::VolumeDelete {
+                        volume: volume.to_string(),
+                        entries,
+                    },
+                ))
+            }
+            _ => Err(KestrelError::invalid_input(
+                "This operation is not supported on volumes.",
+            )),
+        }
+    }
+
     fn plan_request(
         &self,
         job_id: &str,
         request: &OperationRequest,
     ) -> Result<PlannedRequest, KestrelError> {
+        if let Some(volume) = request
+            .volume
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            return self.plan_volume_request(job_id, request, volume);
+        }
         let kind = request.kind;
         match kind {
             OperationKind::Copy | OperationKind::Move => {
@@ -1786,9 +2262,11 @@ impl OperationEngine {
     }
 
     fn start_history_job(&self, stack: HistoryStack) -> Result<OperationJob, KestrelError> {
-        let job = {
+        // Pop the entry under a short lock, then build the job items outside
+        // the state lock: item planning may stat files or enumerate the trash.
+        let entry = {
             let mut state = self.inner.state.lock();
-            let entry = match stack {
+            match stack {
                 HistoryStack::Undo => state.undo_stack.pop(),
                 HistoryStack::Redo => state.redo_stack.pop(),
             }
@@ -1797,74 +2275,86 @@ impl OperationEngine {
                     HistoryStack::Undo => "There is nothing to undo.",
                     HistoryStack::Redo => "There is nothing to redo.",
                 })
-            })?;
-            let job_id = uuid::Uuid::new_v4().to_string();
-            let flags = *self.inner.default_flags.lock();
-            let items = self.build_history_items(&job_id, &entry.action)?;
-            let total_items = items.len() as u64;
-            let first_source = entry
-                .action
-                .first()
-                .map(|op| op.primary_source())
-                .unwrap_or_else(|| Path::new(""));
-            let destination = entry
-                .action
-                .iter()
-                .find_map(|op| op.primary_destination().map(Path::to_path_buf));
-            let (kind, origin) = match stack {
-                HistoryStack::Undo => (entry.descriptor.kind, JobOrigin::Undo),
-                HistoryStack::Redo => (entry.descriptor.kind, JobOrigin::Redo),
-            };
-            let job = OperationJob {
-                id: job_id.clone(),
-                kind,
-                origin,
-                status: JobStatus::Queued,
-                sources: vec![first_source.to_string_lossy().to_string()],
-                destination: destination.map(|path| path.to_string_lossy().to_string()),
-                created_at: now_ms(),
-                started_at: None,
-                finished_at: None,
-                items,
-                total_items,
-                completed_items: 0,
-                skipped_items: 0,
-                failed_items: 0,
-                bytes_total: 0,
-                bytes_done: 0,
-                current_path: None,
-                bytes_per_sec: 0,
-                eta_ms: None,
-                pending_conflict: None,
-                pending_error: None,
-                summary: None,
-                created_paths: Vec::new(),
-                undoable: true,
-                can_retry_failed: false,
-                cancel_requested: false,
-                warnings: Vec::new(),
-                elevated: false,
-            };
-            let spec = JobSpecInternal {
-                task: TaskSpec::History {
-                    ops: entry.action.clone(),
-                },
-                origin,
-                kind,
-                flags,
-                history: Some(HistoryContext {
-                    descriptor: entry.descriptor.clone(),
-                    from_stack: stack,
-                    original: entry.clone(),
-                }),
-            };
+            })?
+        };
+        let job_id = uuid::Uuid::new_v4().to_string();
+        let flags = *self.inner.default_flags.lock();
+        let items = match self.build_history_items(&job_id, &entry.action) {
+            Ok(items) => items,
+            Err(error) => {
+                // Planning failed before any job was queued: put the history
+                // entry back so the user can retry once the cause is fixed.
+                let mut state = self.inner.state.lock();
+                match stack {
+                    HistoryStack::Undo => state.undo_stack.push(entry),
+                    HistoryStack::Redo => state.redo_stack.push(entry),
+                }
+                return Err(error);
+            }
+        };
+        let total_items = items.len() as u64;
+        let first_source = entry
+            .action
+            .first()
+            .map(|op| op.primary_source())
+            .unwrap_or_else(|| Path::new(""));
+        let destination = entry
+            .action
+            .iter()
+            .find_map(|op| op.primary_destination().map(Path::to_path_buf));
+        let (kind, origin) = match stack {
+            HistoryStack::Undo => (entry.descriptor.kind, JobOrigin::Undo),
+            HistoryStack::Redo => (entry.descriptor.kind, JobOrigin::Redo),
+        };
+        let job = OperationJob {
+            id: job_id.clone(),
+            kind,
+            origin,
+            status: JobStatus::Queued,
+            sources: vec![first_source.to_string_lossy().to_string()],
+            destination: destination.map(|path| path.to_string_lossy().to_string()),
+            created_at: now_ms(),
+            started_at: None,
+            finished_at: None,
+            items,
+            total_items,
+            completed_items: 0,
+            skipped_items: 0,
+            failed_items: 0,
+            bytes_total: 0,
+            bytes_done: 0,
+            current_path: None,
+            bytes_per_sec: 0,
+            eta_ms: None,
+            pending_conflict: None,
+            pending_error: None,
+            summary: None,
+            created_paths: Vec::new(),
+            undoable: true,
+            can_retry_failed: false,
+            cancel_requested: false,
+            warnings: Vec::new(),
+            elevated: false,
+        };
+        let spec = JobSpecInternal {
+            task: TaskSpec::History {
+                ops: entry.action.clone(),
+            },
+            origin,
+            kind,
+            flags,
+            history: Some(HistoryContext {
+                descriptor: entry.descriptor.clone(),
+                from_stack: stack,
+                original: entry.clone(),
+            }),
+        };
+        {
+            let mut state = self.inner.state.lock();
             state.jobs.push(job.clone());
             state.specs.insert(job_id.clone(), spec);
-            state
-                .controls
-                .insert(job_id.clone(), TransferControl::new());
-            job
-        };
+            state.controls.insert(job_id, TransferControl::new());
+        }
         self.inner.persist_job(&job);
         self.inner.call_sink(job.clone());
         self.inner.cv.notify_all();
@@ -1926,6 +2416,50 @@ impl OperationEngine {
                             error: None,
                         });
                     }
+                    continue;
+                }
+                HistoryOp::VolumeDelete { volume, entry } => {
+                    let name = file_name_of(entry).to_string();
+                    items.push(JobItem {
+                        id: format!("item-{}-{index}", &job_id[..8.min(job_id.len())]),
+                        source: volume_entry_location(
+                            volume,
+                            &join_inner_path(
+                                &kestrel_volume::VolumeLocationPath::parse(volume)
+                                    .map(|parsed| parsed.inner)
+                                    .unwrap_or_default(),
+                                entry,
+                            ),
+                        ),
+                        destination: None,
+                        name,
+                        kind: "file".to_string(),
+                        status: ItemStatus::Pending,
+                        bytes_total: 0,
+                        bytes_done: 0,
+                        error: None,
+                    });
+                    continue;
+                }
+                HistoryOp::VolumeRename { volume, from, to } => {
+                    let folder = kestrel_volume::VolumeLocationPath::parse(volume)
+                        .map(|parsed| parsed.inner)
+                        .unwrap_or_default();
+                    let name = to.clone();
+                    items.push(JobItem {
+                        id: format!("item-{}-{index}", &job_id[..8.min(job_id.len())]),
+                        source: volume_entry_location(volume, &join_inner_path(&folder, from)),
+                        destination: Some(volume_entry_location(
+                            volume,
+                            &join_inner_path(&folder, to),
+                        )),
+                        name,
+                        kind: "file".to_string(),
+                        status: ItemStatus::Pending,
+                        bytes_total: 0,
+                        bytes_done: 0,
+                        error: None,
+                    });
                     continue;
                 }
             };
@@ -2169,6 +2703,123 @@ impl Drop for OperationEngine {
     }
 }
 
+fn volume_entry_location(volume: &str, inner: &str) -> String {
+    match kestrel_volume::VolumeLocationPath::parse(volume) {
+        Ok(mut parsed) => {
+            parsed.inner = inner.trim_matches('/').to_string();
+            parsed.to_path()
+        }
+        Err(_) => format!(
+            "{}/{}",
+            volume.trim_end_matches('/'),
+            inner.trim_matches('/')
+        ),
+    }
+}
+
+fn volume_tree_size(
+    session: &Arc<VolumeSession>,
+    inner: &str,
+    depth: usize,
+) -> Result<u64, KestrelError> {
+    if depth > 256 {
+        return Err(KestrelError::invalid_input(
+            "The volume folder is nested too deeply.",
+        ));
+    }
+    let meta = session.stat(inner).map_err(|error| error.to_kestrel())?;
+    if meta.is_symlink || meta.kind == kestrel_volume::fs::VolumeItemKind::Symlink {
+        return Ok(0);
+    }
+    if meta.kind.is_folder() {
+        let mut total = 0u64;
+        for entry in session
+            .read_dir(inner)
+            .map_err(|error| error.to_kestrel())?
+        {
+            if entry.is_symlink || entry.kind == kestrel_volume::fs::VolumeItemKind::Symlink {
+                continue;
+            }
+            let child = join_inner_path(inner, &entry.name);
+            total = total.saturating_add(volume_tree_size(session, &child, depth + 1)?);
+        }
+        Ok(total)
+    } else {
+        Ok(meta.size)
+    }
+}
+
+fn volume_remove_recursive(
+    session: &Arc<VolumeSession>,
+    inner: &str,
+    depth: usize,
+) -> Result<(), KestrelError> {
+    let normalized = normalize_inner_path(inner).map_err(|error| error.to_kestrel())?;
+    if normalized.is_empty() {
+        return Err(KestrelError::invalid_input(
+            "The volume root cannot be deleted.",
+        ));
+    }
+    if depth > 256 {
+        return Err(KestrelError::invalid_input(
+            "The volume folder is nested too deeply.",
+        ));
+    }
+    let meta = session
+        .stat(&normalized)
+        .map_err(|error| error.to_kestrel())?;
+    if meta.kind.is_folder() && !meta.is_symlink {
+        let entries = session
+            .read_dir(&normalized)
+            .map_err(|error| error.to_kestrel())?;
+        for entry in entries {
+            let child = join_inner_path(&normalized, &entry.name);
+            volume_remove_recursive(session, &child, depth + 1)?;
+        }
+        session
+            .remove_dir(&normalized)
+            .map_err(|error| error.to_kestrel())?;
+    } else {
+        session
+            .remove_file(&normalized)
+            .map_err(|error| error.to_kestrel())?;
+    }
+    Ok(())
+}
+
+fn volume_keep_both_inner(
+    session: &Arc<VolumeSession>,
+    parent_inner: &str,
+    name: &str,
+    is_folder: bool,
+) -> Result<String, KestrelError> {
+    let (stem, extension) = if is_folder {
+        (name.to_string(), None)
+    } else {
+        match name.rfind('.') {
+            Some(index) if index > 0 => {
+                (name[..index].to_string(), Some(name[index..].to_string()))
+            }
+            _ => (name.to_string(), None),
+        }
+    };
+    for counter in 1u32..=100_000 {
+        let candidate_name = match &extension {
+            Some(ext) => format!("{stem} ({counter}){ext}"),
+            None => format!("{stem} ({counter})"),
+        };
+        validate_new_name(session.registration.fs_kind, &candidate_name)
+            .map_err(|error| error.to_kestrel())?;
+        let candidate_inner = join_inner_path(parent_inner, &candidate_name);
+        if session.stat(&candidate_inner).is_err() {
+            return Ok(candidate_inner);
+        }
+    }
+    Err(KestrelError::invalid_input(
+        "Could not find an available name for the kept item.",
+    ))
+}
+
 fn is_link_meta(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -2234,18 +2885,63 @@ fn unique_archive_path(directory: &Path, file_name: &str) -> PathBuf {
     directory.join(format!("{stem} ({}){extension}", std::process::id()))
 }
 
+/// Ensures every existing component between `root` and `target` is a real
+/// directory (never a symlink). Archive extraction must not follow symlinks
+/// that already exist inside the destination folder.
+fn ensure_extract_ancestors_are_real_dirs(root: &Path, target: &Path) -> Result<(), KestrelError> {
+    let relative = target.strip_prefix(root).map_err(|_| {
+        KestrelError::invalid_input("The archive entry escapes the destination folder.")
+            .with_location(target.display().to_string())
+    })?;
+    let components: Vec<_> = relative.components().collect();
+    let mut current = root.to_path_buf();
+    for (index, component) in components.iter().enumerate() {
+        current.push(component.as_os_str());
+        let is_last = index + 1 == components.len();
+        match fs::symlink_metadata(fs_path(&current)) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(KestrelError::invalid_input(
+                    "Refusing to extract through a symbolic link inside the destination folder.",
+                )
+                .with_location(current.display().to_string()));
+            }
+            Ok(meta) if !is_last && !meta.is_dir() => {
+                return Err(KestrelError::new(
+                    ErrorCode::NotADirectory,
+                    "A file exists where an archive folder is required.",
+                )
+                .with_location(current.display().to_string()));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+static OLD_BACKUP_COUNTER: AtomicUsize = AtomicUsize::new(1);
+
+/// Backup sibling for a destination being replaced:
+/// `.kestrel-old-<job>-<seq>~<original file name>`. Encoding the original name
+/// after `~` lets crash recovery restore the backup to its real path.
 fn old_part_path(destination: &Path, job_id: &str) -> PathBuf {
-    let temp = fs_ops::temp_part_path(destination, job_id);
-    let name = temp
+    let parent = destination.parent().unwrap_or_else(|| Path::new("."));
+    let seq = OLD_BACKUP_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let safe_job: String = job_id
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-')
+        .take(40)
+        .collect();
+    let original: String = destination
         .file_name()
         .map(|name| {
             name.to_string_lossy()
-                .replace(".kestrel-part-", ".kestrel-old-")
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(120)
+                .collect()
         })
-        .unwrap_or_else(|| format!(".kestrel-old-{job_id}"));
-    temp.parent()
-        .map(|parent| parent.join(&name))
-        .unwrap_or_else(|| PathBuf::from(&name))
+        .unwrap_or_default();
+    parent.join(format!(".kestrel-old-{safe_job}-{seq}~{original}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -2358,6 +3054,7 @@ fn run_job(inner: &Arc<EngineInner>, job_id: &str) -> RunOutcome {
         selection_paths: Vec::new(),
         warnings: Vec::new(),
         item_had_error: false,
+        history_non_invertible: false,
     };
     let result = match &spec.task {
         TaskSpec::Request { .. } => runtime.execute_request(&spec),
@@ -2383,7 +3080,33 @@ fn run_job(inner: &Arc<EngineInner>, job_id: &str) -> RunOutcome {
             level,
             password,
         } => runtime.execute_compress(sources, output, format, level, password.clone()),
+        TaskSpec::VolumeCopyOut {
+            volume,
+            entries,
+            destination,
+        } => runtime.execute_volume_copy_out(volume, entries, destination),
+        TaskSpec::VolumeCopyIn {
+            volume,
+            sources,
+            move_source,
+        } => runtime.execute_volume_copy_in(volume, sources, *move_source),
+        TaskSpec::VolumeCreate {
+            volume,
+            name,
+            template,
+        } => runtime.execute_volume_create(volume, name, template.as_deref()),
+        TaskSpec::VolumeRename {
+            volume,
+            old_rel,
+            new_name,
+        } => runtime.execute_volume_rename(volume, old_rel, new_name),
+        TaskSpec::VolumeDelete { volume, entries } => {
+            runtime.execute_volume_delete(volume, entries)
+        }
     };
+    if runtime.history_non_invertible {
+        runtime.outcomes = OutcomeRecorder::default();
+    }
     let mut outcome = RunOutcome {
         errors: runtime.errors,
         outcomes: runtime.outcomes,
@@ -2461,6 +3184,27 @@ fn finish_job(inner: &Arc<EngineInner>, job_id: &str, outcome: RunOutcome) {
             });
             job.status = JobStatus::Failed;
             job.can_retry_failed = outcome.failed_items > 0 && !job.elevated;
+            // A history job that failed fatally must not consume its undo/redo
+            // entry. With no completed step, put the original entry back on its
+            // source stack; if some inversions already ran, keep those redoable
+            // on the opposite stack instead.
+            if let Some(ctx) = spec.as_ref().and_then(|spec| spec.history.as_ref()) {
+                if inverse.is_empty() {
+                    match ctx.from_stack {
+                        HistoryStack::Undo => push_history_entry(undo_stack, ctx.original.clone()),
+                        HistoryStack::Redo => push_history_entry(redo_stack, ctx.original.clone()),
+                    }
+                } else {
+                    let entry = HistoryEntry {
+                        descriptor: ctx.descriptor.clone(),
+                        action: inverse.clone(),
+                    };
+                    match ctx.from_stack {
+                        HistoryStack::Undo => push_history_entry(redo_stack, entry),
+                        HistoryStack::Redo => push_history_entry(undo_stack, entry),
+                    }
+                }
+            }
             let snapshot = job.clone();
             progress.remove(job_id);
             drop(state);
@@ -2499,7 +3243,12 @@ fn finish_job(inner: &Arc<EngineInner>, job_id: &str, outcome: RunOutcome) {
                 match ctx.from_stack {
                     HistoryStack::Undo => {
                         if inverse.is_empty() {
-                            push_history_entry(undo_stack, ctx.original.clone());
+                            // A completed undo that cannot be inverted (for
+                            // example deleting a created volume entry) consumes
+                            // the history entry instead of offering it again.
+                            if snapshot.completed_items == 0 {
+                                push_history_entry(undo_stack, ctx.original.clone());
+                            }
                         } else {
                             push_history_entry(
                                 redo_stack,
@@ -2512,7 +3261,9 @@ fn finish_job(inner: &Arc<EngineInner>, job_id: &str, outcome: RunOutcome) {
                     }
                     HistoryStack::Redo => {
                         if inverse.is_empty() {
-                            push_history_entry(redo_stack, ctx.original.clone());
+                            if snapshot.completed_items == 0 {
+                                push_history_entry(redo_stack, ctx.original.clone());
+                            }
                         } else {
                             push_history_entry(
                                 undo_stack,
@@ -2597,23 +3348,6 @@ fn remove_dest_path(path: &Path, control: &TransferControl) -> Result<(), Kestre
     }
 }
 
-fn lexical_normalize(path: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::Prefix(prefix) => out.push(prefix.as_os_str()),
-            Component::RootDir => out.push(std::path::MAIN_SEPARATOR.to_string()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::Normal(part) => out.push(part),
-        }
-    }
-    out
-}
-
 enum IoOutcome<T> {
     Done(T),
     Skipped,
@@ -2643,6 +3377,16 @@ struct MoveResult {
     moved: bool,
 }
 
+enum VolumeCopyOutResult {
+    Done { dest: PathBuf, created: bool },
+    Skipped,
+}
+
+enum VolumeTransferResult {
+    Done,
+    Skipped,
+}
+
 struct JobRuntime {
     engine: Arc<EngineInner>,
     job_id: String,
@@ -2659,6 +3403,9 @@ struct JobRuntime {
     selection_paths: Vec<String>,
     warnings: Vec<String>,
     item_had_error: bool,
+    /// Set when a history step permanently deletes volume entries and cannot
+    /// be inverted (no redo entry is recorded).
+    history_non_invertible: bool,
 }
 
 impl JobRuntime {
@@ -2790,15 +3537,15 @@ impl JobRuntime {
         let (index, _) = service.index_for_location(&archive_path, password.as_deref())?;
         let dest_root = absolute_path(destination)?;
         let created_dest = !dest_root.exists();
+        let selection_dest = dest_root.to_string_lossy().to_string();
         fs::create_dir_all(fs_path(&dest_root))
             .map_err(|error| KestrelError::from_io(&error, Some(&dest_root)))?;
-        if created_dest
-            && !self
-                .selection_paths
-                .contains(&dest_root.to_string_lossy().to_string())
-        {
-            self.selection_paths
-                .push(dest_root.to_string_lossy().to_string());
+        // Resolve symlinks in the destination root itself once; every entry
+        // below is checked against real directories so a symlink inside the
+        // destination can never redirect extracted files outside the root.
+        let dest_root = fs::canonicalize(fs_path(&dest_root)).unwrap_or(dest_root);
+        if created_dest && !self.selection_paths.contains(&selection_dest) {
+            self.selection_paths.push(selection_dest);
         }
         let inner = archive_path.inner.clone();
         let strip_prefix = if inner.is_empty() {
@@ -2837,6 +3584,7 @@ impl JobRuntime {
                 self.finish_item(item_index, ItemStatus::Skipped, None);
                 continue;
             }
+            ensure_extract_ancestors_are_real_dirs(&dest_root, &dest_top)?;
             let mut item_failed = false;
             let mut item_skipped = false;
             if top.is_dir {
@@ -2890,6 +3638,9 @@ impl JobRuntime {
                             .push(format!("Skipped unsafe archive entry path: {}", entry.path));
                         continue;
                     }
+                    // Reject extraction through any pre-existing symlink inside
+                    // the destination (zip-slip via existing links).
+                    ensure_extract_ancestors_are_real_dirs(&dest_root, &dest_child)?;
                     if entry.is_dir {
                         match fs::symlink_metadata(fs_path(&dest_child)) {
                             Ok(meta) if meta.is_dir() => {}
@@ -3044,6 +3795,8 @@ impl JobRuntime {
                 let _ =
                     fs::set_permissions(fs_path(&temp), fs::Permissions::from_mode(mode & 0o777));
             }
+            file.sync_all()
+                .map_err(|error| KestrelError::from_io(&error, Some(&temp)))?;
             drop(file);
             if fs::symlink_metadata(fs_path(destination)).is_ok() {
                 remove_dest_path(destination, &control)?;
@@ -3985,6 +4738,9 @@ impl JobRuntime {
                             })
                         }
                     }
+                    // Register the backup so crash recovery can restore it if
+                    // the app exits before the replacement finishes.
+                    self.engine.temp_added(&self.job_id, &backup);
                     let result =
                         self.perform_new_transfer(mode, source, desired_dest, source_is_dir, depth);
                     match result {
@@ -3992,15 +4748,25 @@ impl JobRuntime {
                             if had_error {
                                 // Roll back so the old destination is never lost
                                 // when the replacement failed or was skipped.
-                                let _ = fs_ops::remove_path_permanent(desired_dest, &self.control);
-                                let _ = fs::rename(fs_path(&backup), fs_path(desired_dest));
+                                self.rollback_replaced_backup(desired_dest, &backup);
                                 return Ok(NodeResult {
                                     status: NodeStatus::Failed,
                                     final_dest: None,
                                     had_error: true,
                                 });
                             }
-                            let _ = fs_ops::remove_path_permanent(&backup, &self.control);
+                            match fs_ops::remove_path_permanent(&backup, &self.control) {
+                                Ok(()) => self.engine.temp_removed(&self.job_id, &backup),
+                                Err(error) => {
+                                    // Keep the backup journaled for recovery and
+                                    // surface the cleanup failure instead of hiding it.
+                                    self.push_warning(format!(
+                                        "The replaced item was kept as a backup at {} because it could not be removed: {}",
+                                        backup.display(),
+                                        error.message
+                                    ));
+                                }
+                            }
                             if dest_exists {
                                 self.record_node_outcome(mode, source, desired_dest);
                             }
@@ -4011,8 +4777,7 @@ impl JobRuntime {
                             });
                         }
                         Err(error) => {
-                            let _ = fs_ops::remove_path_permanent(desired_dest, &self.control);
-                            let _ = fs::rename(fs_path(&backup), fs_path(desired_dest));
+                            self.rollback_replaced_backup(desired_dest, &backup);
                             return Err(error);
                         }
                     }
@@ -4037,6 +4802,43 @@ impl JobRuntime {
                 })
             }
             Err(error) => Err(error),
+        }
+    }
+
+    fn push_warning(&mut self, warning: String) {
+        self.warnings.push(warning.clone());
+        self.engine.update_job(&self.job_id, false, false, |job| {
+            job.warnings.push(warning);
+        });
+    }
+
+    /// Restores the original destination from its `.kestrel-old-*` backup after
+    /// a failed replacement. A failed restore keeps the backup registered with
+    /// the journal (and surfaces a warning) so restart recovery can restore it.
+    fn rollback_replaced_backup(&mut self, target: &Path, backup: &Path) {
+        match fs_ops::remove_path_permanent(target, &self.control) {
+            Ok(()) => {}
+            Err(error) if error.code == ErrorCode::Cancelled => {
+                self.push_warning(format!(
+                    "Replacement rollback was cancelled; the original item remains at {}",
+                    backup.display()
+                ));
+                return;
+            }
+            Err(error) => {
+                self.push_warning(format!(
+                    "Could not remove the partial replacement at {}: {}",
+                    target.display(),
+                    error.message
+                ));
+            }
+        }
+        match fs::rename(fs_path(backup), fs_path(target)) {
+            Ok(()) => self.engine.temp_removed(&self.job_id, backup),
+            Err(error) => self.push_warning(format!(
+                "Could not restore the original item from {}. The backup was kept for recovery: {error}",
+                backup.display()
+            )),
         }
     }
 
@@ -4101,6 +4903,12 @@ impl JobRuntime {
         dest_dir: &Path,
         depth: u32,
     ) -> Result<bool, KestrelError> {
+        if depth > 512 {
+            return Err(
+                KestrelError::invalid_input("The folder tree is too deep to copy safely.")
+                    .with_location(source_dir.display().to_string()),
+            );
+        }
         let mut had_error = false;
         let children = match self.read_dir_paths(source_dir)? {
             Some(children) => children,
@@ -4331,30 +5139,20 @@ impl JobRuntime {
         &mut self,
         files: &[(PathBuf, PathBuf)],
     ) -> Result<bool, KestrelError> {
-        let worker_count = files.len().min(4);
-        let next_index = AtomicUsize::new(0);
-        let results: Vec<Mutex<Option<Result<(), KestrelError>>>> =
-            (0..files.len()).map(|_| Mutex::new(None)).collect();
-        let engine = Arc::clone(&self.engine);
-        let job_id = self.job_id.clone();
-        let control = self.control.clone();
-        let flags = self.flags;
-        std::thread::scope(|scope| {
-            for _ in 0..worker_count {
-                let next_index = &next_index;
-                let results = &results;
-                let engine = Arc::clone(&engine);
-                let job_id = job_id.clone();
-                let control = control.clone();
-                scope.spawn(move || loop {
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<(usize, Result<(), KestrelError>)>();
+        for (index, (source, destination)) in files.iter().enumerate() {
+            let source = source.clone();
+            let destination = destination.clone();
+            let engine = Arc::clone(&self.engine);
+            let job_id = self.job_id.clone();
+            let control = self.control.clone();
+            let flags = self.flags;
+            let done_tx = done_tx.clone();
+            let job = Box::new(move || {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     if control.is_cancelled() {
-                        break;
+                        return Err(KestrelError::cancelled());
                     }
-                    let index = next_index.fetch_add(1, Ordering::SeqCst);
-                    if index >= files.len() {
-                        break;
-                    }
-                    let (source, destination) = &files[index];
                     let e_bytes = Arc::clone(&engine);
                     let j_bytes = job_id.clone();
                     let e_cur = Arc::clone(&engine);
@@ -4374,23 +5172,40 @@ impl JobRuntime {
                         on_temp_added: &move |path| e_ta.temp_added(&j_ta, path),
                         on_temp_removed: &move |path| e_tr.temp_removed(&j_tr, path),
                     };
-                    let outcome = match engine.fault_injector.as_ref() {
-                        Some(injector) => match injector.before_copy(source, destination) {
-                            Ok(()) => fs_ops::copy_single_file(source, destination, &hooks),
+                    match engine.fault_injector.as_ref() {
+                        Some(injector) => match injector.before_copy(&source, &destination) {
+                            Ok(()) => fs_ops::copy_single_file(&source, &destination, &hooks),
                             Err(error) => Err(error),
                         },
-                        None => fs_ops::copy_single_file(source, destination, &hooks),
-                    };
-                    *results[index].lock() = Some(outcome);
+                        None => fs_ops::copy_single_file(&source, &destination, &hooks),
+                    }
+                }))
+                .unwrap_or_else(|_| {
+                    Err(KestrelError::internal(
+                        "The file copy worker stopped unexpectedly.",
+                    ))
                 });
+                let _ = done_tx.send((index, outcome));
+            });
+            if let Err(job) = crate::worker_pool::execute(job) {
+                job();
             }
-        });
+        }
+        drop(done_tx);
+        let mut outcomes: Vec<Option<Result<(), KestrelError>>> =
+            (0..files.len()).map(|_| None).collect();
+        for _ in 0..files.len() {
+            match done_rx.recv() {
+                Ok((index, outcome)) => outcomes[index] = Some(outcome),
+                Err(_) => break,
+            }
+        }
         if self.control.is_cancelled() {
             return Err(KestrelError::cancelled());
         }
         let mut had_error = false;
         for (index, (source, destination)) in files.iter().enumerate() {
-            let outcome = results[index].lock().take();
+            let outcome = outcomes[index].take();
             match outcome {
                 Some(Ok(())) => {}
                 Some(Err(error)) if error.code == ErrorCode::Cancelled => return Err(error),
@@ -4973,6 +5788,943 @@ impl JobRuntime {
         Ok(())
     }
 
+    // ---- Phase 15 volume operations ---------------------------------------
+
+    fn volume_manager(&self) -> Result<Arc<VolumeManager>, KestrelError> {
+        self.engine.volume.clone().ok_or_else(|| {
+            KestrelError::unsupported("Volume operations are not available in this build.")
+        })
+    }
+
+    fn open_volume_folder(
+        &self,
+        manager: &Arc<VolumeManager>,
+        volume: &str,
+    ) -> Result<(Arc<VolumeSession>, String), KestrelError> {
+        let location = LocationRef::new(ProviderKind::Volume, volume.to_string(), "Volume");
+        manager
+            .session_for_location(&location)
+            .map_err(|error| error.to_kestrel())
+    }
+
+    fn require_volume_writable(&self, session: &VolumeSession) -> Result<(), KestrelError> {
+        if session.capabilities().write {
+            Ok(())
+        } else {
+            Err(kestrel_volume::fs::VolumeFsError::ReadOnly(
+                "This volume is read-only. Enable editing for this volume first.".into(),
+            )
+            .to_kestrel())
+        }
+    }
+
+    fn note_volume_warning(&mut self, message: String) {
+        if !self.warnings.contains(&message) {
+            self.warnings.push(message.clone());
+            self.engine.update_job(&self.job_id, true, false, |job| {
+                if !job.warnings.contains(&message) {
+                    job.warnings.push(message);
+                }
+            });
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_volume_conflict(
+        &mut self,
+        source_path: String,
+        destination_path: String,
+        source_kind: &str,
+        destination_kind: &str,
+        source_size: u64,
+        destination_size: u64,
+        source_modified_ms: Option<i64>,
+        destination_modified_ms: Option<i64>,
+        can_merge: bool,
+    ) -> Result<ConflictAction, KestrelError> {
+        if let Some(action) = self.default_conflict {
+            if action != ConflictAction::Merge || can_merge {
+                return Ok(action);
+            }
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let info = ConflictInfo {
+            id: id.clone(),
+            source_path,
+            destination_path,
+            source_kind: source_kind.to_string(),
+            destination_kind: destination_kind.to_string(),
+            source_size,
+            destination_size,
+            source_modified_ms,
+            destination_modified_ms,
+            can_merge,
+        };
+        let info_for_job = info.clone();
+        self.engine.update_job(&self.job_id, true, true, |job| {
+            job.status = JobStatus::WaitingConflict;
+            job.pending_conflict = Some(info_for_job);
+        });
+        let resolution = loop {
+            let mut state = self.engine.state.lock();
+            if let Some(resolution) = state.conflict_resolutions.remove(&id) {
+                break resolution;
+            }
+            if self.control.is_cancelled() || self.engine.shutdown.load(Ordering::SeqCst) {
+                drop(state);
+                self.engine.update_job(&self.job_id, true, true, |job| {
+                    job.pending_conflict = None;
+                    job.status = JobStatus::Running;
+                });
+                return Err(KestrelError::cancelled());
+            }
+            self.engine.cv.wait(&mut state);
+        };
+        self.engine.update_job(&self.job_id, true, true, |job| {
+            job.pending_conflict = None;
+            job.status = JobStatus::Running;
+        });
+        if resolution.action == ConflictAction::Merge && !info.can_merge {
+            return Err(KestrelError::invalid_input(
+                "Merge is only available for folder-to-folder conflicts.",
+            ));
+        }
+        if resolution.apply_to_all {
+            self.default_conflict = Some(resolution.action);
+        }
+        Ok(resolution.action)
+    }
+
+    fn verify_volume_reader_matches_local(
+        reader: &dyn kestrel_volume::fs::VolumeReadAt,
+        local: &Path,
+        control: &TransferControl,
+    ) -> Result<bool, KestrelError> {
+        use std::io::Read;
+        let meta = fs::metadata(fs_path(local))
+            .map_err(|error| KestrelError::from_io(&error, Some(local)))?;
+        if meta.len() != reader.len() {
+            return Ok(false);
+        }
+        let mut file = File::open(fs_path(local))
+            .map_err(|error| KestrelError::from_io(&error, Some(local)))?;
+        let mut local_buf = vec![0u8; 1024 * 1024];
+        let mut volume_buf = vec![0u8; 1024 * 1024];
+        let mut offset = 0u64;
+        loop {
+            control.checkpoint()?;
+            let read = file
+                .read(&mut local_buf)
+                .map_err(|error| KestrelError::from_io(&error, Some(local)))?;
+            if read == 0 {
+                break;
+            }
+            let got = reader
+                .read_exact_at(offset, &mut volume_buf[..read])
+                .map_err(|error| error.to_kestrel())?;
+            if got != read || volume_buf[..read] != local_buf[..read] {
+                return Ok(false);
+            }
+            offset += read as u64;
+        }
+        Ok(offset == reader.len())
+    }
+
+    fn copy_volume_file_to_local(
+        &mut self,
+        session: &Arc<VolumeSession>,
+        source_inner: &str,
+        destination: &Path,
+        modified_ms: Option<i64>,
+    ) -> Result<(), KestrelError> {
+        use std::io::Write;
+        let reader = session
+            .open_read(source_inner)
+            .map_err(|error| error.to_kestrel())?;
+        let total = reader.len();
+        let temp = fs_ops::temp_part_path(destination, &self.job_id);
+        self.engine.temp_added(&self.job_id, &temp);
+        let result = (|| -> Result<(), KestrelError> {
+            let mut file = File::create(fs_path(&temp))
+                .map_err(|error| KestrelError::from_io(&error, Some(&temp)))?;
+            let mut buffer = vec![0u8; 1024 * 1024];
+            let mut offset = 0u64;
+            while offset < total {
+                self.control.checkpoint()?;
+                let len = (total - offset).min(buffer.len() as u64) as usize;
+                let read = reader
+                    .read_at(offset, &mut buffer[..len])
+                    .map_err(|error| error.to_kestrel())?;
+                if read == 0 {
+                    return Err(KestrelError::internal(
+                        "The volume returned fewer bytes than the file size.",
+                    ));
+                }
+                file.write_all(&buffer[..read])
+                    .map_err(|error| KestrelError::from_io(&error, Some(&temp)))?;
+                offset += read as u64;
+                self.engine.progress_delta(&self.job_id, read as i64);
+            }
+            file.sync_all()
+                .map_err(|error| KestrelError::from_io(&error, Some(&temp)))?;
+            drop(file);
+            if self.flags.verify_copy
+                && !Self::verify_volume_reader_matches_local(reader.as_ref(), &temp, &self.control)?
+            {
+                return Err(KestrelError::internal(
+                    "Copy verification failed: the written file does not match the volume data.",
+                ));
+            }
+            if let Some(modified_ms) = modified_ms {
+                if modified_ms >= 0 {
+                    if let Some(time) =
+                        std::time::UNIX_EPOCH.checked_add(Duration::from_millis(modified_ms as u64))
+                    {
+                        if let Ok(handle) = fs::OpenOptions::new().write(true).open(fs_path(&temp))
+                        {
+                            let _ = handle.set_modified(time);
+                        }
+                    }
+                }
+            }
+            if fs::symlink_metadata(fs_path(destination)).is_ok() {
+                remove_dest_path(destination, &self.control)?;
+            }
+            fs::rename(fs_path(&temp), fs_path(destination))
+                .map_err(|error| KestrelError::from_io(&error, Some(destination)))?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.engine.temp_removed(&self.job_id, &temp);
+                Ok(())
+            }
+            Err(error) => {
+                let _ = fs::remove_file(fs_path(&temp));
+                self.engine.temp_removed(&self.job_id, &temp);
+                Err(error)
+            }
+        }
+    }
+
+    fn copy_volume_entry_to_local(
+        &mut self,
+        session: &Arc<VolumeSession>,
+        volume: &str,
+        source_inner: &str,
+        destination: &Path,
+    ) -> Result<VolumeCopyOutResult, KestrelError> {
+        let source_meta = session
+            .stat(source_inner)
+            .map_err(|error| error.to_kestrel())?;
+        if source_meta.is_symlink || source_meta.kind == kestrel_volume::fs::VolumeItemKind::Symlink
+        {
+            self.note_volume_warning(format!(
+                "Skipped symbolic link '{}' (symbolic links are not copied from volumes in Kestrel v1).",
+                volume_entry_location(volume, source_inner)
+            ));
+            return Ok(VolumeCopyOutResult::Skipped);
+        }
+        let source_is_dir = source_meta.kind.is_folder();
+        let mut effective_dest = destination.to_path_buf();
+        let mut created = true;
+        let mut merge_existing = false;
+        if let Ok(dst_meta) = fs::symlink_metadata(fs_path(destination)) {
+            let dst_is_dir = dst_meta.is_dir() && !is_link_meta(&dst_meta);
+            let action = self.resolve_volume_conflict(
+                volume_entry_location(volume, source_inner),
+                destination.to_string_lossy().to_string(),
+                if source_is_dir { "folder" } else { "file" },
+                if dst_is_dir { "folder" } else { "file" },
+                if source_is_dir { 0 } else { source_meta.size },
+                if dst_is_dir { 0 } else { dst_meta.len() },
+                source_meta.modified_ms,
+                metadata_modified_ms(&dst_meta),
+                source_is_dir && dst_is_dir,
+            )?;
+            match action {
+                ConflictAction::Skip => return Ok(VolumeCopyOutResult::Skipped),
+                ConflictAction::KeepBoth => {
+                    effective_dest = keep_both_path(destination, source_is_dir);
+                    created = true;
+                }
+                ConflictAction::Replace => {
+                    remove_dest_path(destination, &self.control)?;
+                    created = true;
+                }
+                ConflictAction::Merge => {
+                    if !(source_is_dir && dst_is_dir) {
+                        return Err(KestrelError::invalid_input(
+                            "Merge is only available for folder-to-folder conflicts.",
+                        ));
+                    }
+                    merge_existing = true;
+                    created = false;
+                }
+            }
+        }
+        if source_is_dir {
+            if !merge_existing {
+                fs::create_dir(fs_path(&effective_dest))
+                    .map_err(|error| KestrelError::from_io(&error, Some(&effective_dest)))?;
+            }
+            let entries = session
+                .read_dir(source_inner)
+                .map_err(|error| error.to_kestrel())?;
+            for entry in entries {
+                self.control.checkpoint()?;
+                if entry.is_symlink || entry.kind == kestrel_volume::fs::VolumeItemKind::Symlink {
+                    self.note_volume_warning(format!(
+                        "Skipped symbolic link '{}' inside the folder (not copied in v1).",
+                        volume_entry_location(volume, &entry.path)
+                    ));
+                    continue;
+                }
+                let child_inner = join_inner_path(source_inner, &entry.name);
+                let child_dest = effective_dest.join(&entry.name);
+                match self.copy_volume_entry_to_local(session, volume, &child_inner, &child_dest)? {
+                    VolumeCopyOutResult::Done { dest, created } => {
+                        if merge_existing && created {
+                            self.outcomes.copied_created.push(dest);
+                        }
+                    }
+                    VolumeCopyOutResult::Skipped => {}
+                }
+            }
+            Ok(VolumeCopyOutResult::Done {
+                dest: effective_dest,
+                created,
+            })
+        } else {
+            self.copy_volume_file_to_local(
+                session,
+                source_inner,
+                &effective_dest,
+                source_meta.modified_ms,
+            )?;
+            Ok(VolumeCopyOutResult::Done {
+                dest: effective_dest,
+                created,
+            })
+        }
+    }
+
+    fn execute_volume_copy_out(
+        &mut self,
+        volume: &str,
+        entries: &[String],
+        destination: &Path,
+    ) -> Result<(), KestrelError> {
+        let manager = self.volume_manager()?;
+        let (session, folder_inner) = self.open_volume_folder(&manager, volume)?;
+        for (index, rel) in entries.iter().enumerate() {
+            self.control.checkpoint()?;
+            self.set_current_item(index)?;
+            let source_inner = join_inner_path(&folder_inner, rel);
+            let name = file_name_of(rel).to_string();
+            let wanted = destination.join(&name);
+            loop {
+                self.control.checkpoint()?;
+                let result =
+                    self.copy_volume_entry_to_local(&session, volume, &source_inner, &wanted);
+                match result {
+                    Ok(VolumeCopyOutResult::Done { dest, created }) => {
+                        if created {
+                            self.outcomes.copied_created.push(dest.clone());
+                        }
+                        self.finish_item(index, ItemStatus::Done, Some(&dest));
+                        break;
+                    }
+                    Ok(VolumeCopyOutResult::Skipped) => {
+                        self.finish_item(index, ItemStatus::Skipped, None);
+                        break;
+                    }
+                    Err(error) if error.code == ErrorCode::Cancelled => return Err(error),
+                    Err(error) => {
+                        let label = volume_entry_location(volume, &source_inner);
+                        match self.handle_error(Path::new(&label), Some(&wanted), &error, None)? {
+                            Recovery::Retry => continue,
+                            Recovery::Skip => {
+                                self.finish_item(index, ItemStatus::Skipped, None);
+                                break;
+                            }
+                            Recovery::ElevatedSuccess => {
+                                self.finish_item(index, ItemStatus::Done, None);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn copy_local_file_to_volume(
+        &mut self,
+        session: &Arc<VolumeSession>,
+        source: &Path,
+        dest_inner: &str,
+        total: u64,
+        verify: bool,
+    ) -> Result<(), KestrelError> {
+        use std::io::Read;
+        let fs_kind = session.registration.fs_kind;
+        let parent_inner =
+            kestrel_volume::fs::path::parent_inner_path(dest_inner).unwrap_or_default();
+        let temp_name = temp_write_name(&uuid::Uuid::new_v4().simple().to_string());
+        validate_new_name(fs_kind, &temp_name).map_err(|error| error.to_kestrel())?;
+        let temp_inner = join_inner_path(&parent_inner, &temp_name);
+        let control = self.control.clone();
+        let engine = Arc::clone(&self.engine);
+        let job_id = self.job_id.clone();
+        let mut file = File::open(fs_path(source))
+            .map_err(|error| KestrelError::from_io(&error, Some(source)))?;
+        let mut last = 0u64;
+        let mut fill =
+            |offset: u64, buf: &mut [u8]| -> Result<usize, kestrel_volume::fs::VolumeFsError> {
+                if control.checkpoint().is_err() {
+                    return Err(kestrel_volume::fs::VolumeFsError::Cancelled);
+                }
+                use std::io::{Seek, SeekFrom};
+                file.seek(SeekFrom::Start(offset))
+                    .map_err(|error| kestrel_volume::fs::VolumeFsError::Io(error.to_string()))?;
+                let mut done = 0usize;
+                while done < buf.len() {
+                    match file.read(&mut buf[done..]) {
+                        Ok(0) => break,
+                        Ok(read) => done += read,
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(error) => {
+                            return Err(kestrel_volume::fs::VolumeFsError::Io(error.to_string()))
+                        }
+                    }
+                }
+                Ok(done)
+            };
+        let mut progress = |done: u64| -> bool {
+            if done > last {
+                engine.progress_delta(&job_id, (done - last) as i64);
+                last = done;
+            }
+            !control.is_cancelled()
+        };
+        let written = session.write_file(&temp_inner, &mut fill, total, &mut progress);
+        if let Err(error) = written {
+            let _ = session.remove_file(&temp_inner);
+            let _ = session.flush();
+            return Err(error.to_kestrel());
+        }
+        if let Err(error) = session.flush() {
+            let _ = session.remove_file(&temp_inner);
+            let _ = session.flush();
+            return Err(error.to_kestrel());
+        }
+        let needs_verify = verify || self.flags.verify_copy;
+        if needs_verify {
+            let verified = match session.open_read(&temp_inner) {
+                Ok(reader) => {
+                    Self::verify_volume_reader_matches_local(reader.as_ref(), source, &self.control)
+                }
+                Err(error) => Err(error.to_kestrel()),
+            };
+            let verified = match verified {
+                Ok(value) => value,
+                Err(error) => {
+                    let _ = session.remove_file(&temp_inner);
+                    let _ = session.flush();
+                    return Err(error);
+                }
+            };
+            if !verified {
+                let _ = session.remove_file(&temp_inner);
+                let _ = session.flush();
+                return Err(KestrelError::internal(
+                    "Copy verification failed: the written volume file does not match the local source.",
+                ));
+            }
+        }
+        if let Err(error) = session.rename(&temp_inner, dest_inner) {
+            let _ = session.remove_file(&temp_inner);
+            let _ = session.flush();
+            return Err(error.to_kestrel());
+        }
+        if let Err(error) = session.flush() {
+            return Err(error.to_kestrel());
+        }
+        Ok(())
+    }
+
+    fn require_writable_session(&self, session: &VolumeSession) -> Result<(), KestrelError> {
+        self.require_volume_writable(session)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn copy_local_node_to_volume(
+        &mut self,
+        session: &Arc<VolumeSession>,
+        volume_folder: &str,
+        source: &Path,
+        dest_inner: &str,
+        dest_rel: &str,
+        record_created: bool,
+        verify: bool,
+    ) -> Result<VolumeTransferResult, KestrelError> {
+        let fs_kind = session.registration.fs_kind;
+        let source_meta = fs::symlink_metadata(fs_path(source))
+            .map_err(|error| KestrelError::from_io(&error, Some(source)))?;
+        if is_link_meta(&source_meta) {
+            self.note_volume_warning(format!(
+                "Skipped symbolic link '{}' (symbolic links cannot be copied to volumes in v1).",
+                source.display()
+            ));
+            return Ok(VolumeTransferResult::Skipped);
+        }
+        let is_dir = source_meta.is_dir();
+        let mut dest_inner = dest_inner.to_string();
+        let mut dest_rel = dest_rel.to_string();
+        let mut freshly_created = true;
+        let mut merge_existing = false;
+        if let Ok(dst_meta) = session.stat(&dest_inner) {
+            let dst_is_dir = dst_meta.kind.is_folder() && !dst_meta.is_symlink;
+            let action = self.resolve_volume_conflict(
+                source.to_string_lossy().to_string(),
+                volume_entry_location(volume_folder, &dest_inner),
+                if is_dir { "folder" } else { "file" },
+                if dst_is_dir { "folder" } else { "file" },
+                if is_dir { 0 } else { source_meta.len() },
+                if dst_is_dir { 0 } else { dst_meta.size },
+                metadata_modified_ms(&source_meta),
+                dst_meta.modified_ms,
+                is_dir && dst_is_dir,
+            )?;
+            match action {
+                ConflictAction::Skip => return Ok(VolumeTransferResult::Skipped),
+                ConflictAction::KeepBoth => {
+                    let parent_inner = kestrel_volume::fs::path::parent_inner_path(&dest_inner)
+                        .unwrap_or_default();
+                    let old_name = file_name_of(&dest_inner).to_string();
+                    let new_inner =
+                        volume_keep_both_inner(session, &parent_inner, &old_name, is_dir)?;
+                    let new_name = file_name_of(&new_inner).to_string();
+                    dest_rel = match dest_rel.rsplit_once('/') {
+                        Some((parent, _)) => format!("{parent}/{new_name}"),
+                        None => new_name,
+                    };
+                    dest_inner = new_inner;
+                    freshly_created = true;
+                }
+                ConflictAction::Replace => {
+                    volume_remove_recursive(session, &dest_inner, 0)?;
+                    session.flush().map_err(|error| error.to_kestrel())?;
+                    freshly_created = true;
+                }
+                ConflictAction::Merge => {
+                    if !(is_dir && dst_is_dir) {
+                        return Err(KestrelError::invalid_input(
+                            "Merge is only available for folder-to-folder conflicts.",
+                        ));
+                    }
+                    merge_existing = true;
+                    freshly_created = false;
+                }
+            }
+        }
+        if is_dir {
+            if !merge_existing {
+                session
+                    .mkdir(&dest_inner)
+                    .map_err(|error| error.to_kestrel())?;
+                session.flush().map_err(|error| error.to_kestrel())?;
+            }
+            if freshly_created && record_created {
+                self.outcomes
+                    .volume_created
+                    .push((volume_folder.to_string(), dest_rel.clone()));
+            }
+            let child_record = if freshly_created {
+                false
+            } else {
+                record_created
+            };
+            let mut children: Vec<(String, PathBuf)> = Vec::new();
+            for entry in fs::read_dir(fs_path(source))
+                .map_err(|error| KestrelError::from_io(&error, Some(source)))?
+            {
+                let entry = entry.map_err(|error| KestrelError::from_io(&error, Some(source)))?;
+                let name = entry.file_name().to_string_lossy().to_string();
+                children.push((name, entry.path()));
+            }
+            children.sort_by(|left, right| left.0.cmp(&right.0));
+            for (name, child_source) in children {
+                self.control.checkpoint()?;
+                validate_new_name(fs_kind, &name).map_err(|error| error.to_kestrel())?;
+                let child_meta = fs::symlink_metadata(fs_path(&child_source))
+                    .map_err(|error| KestrelError::from_io(&error, Some(&child_source)))?;
+                if is_link_meta(&child_meta) {
+                    self.note_volume_warning(format!(
+                        "Skipped symbolic link '{}' (symbolic links cannot be copied to volumes in v1).",
+                        child_source.display()
+                    ));
+                    continue;
+                }
+                let child_inner = join_inner_path(&dest_inner, &name);
+                let child_rel = if dest_rel.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{dest_rel}/{name}")
+                };
+                self.copy_local_node_to_volume(
+                    session,
+                    volume_folder,
+                    &child_source,
+                    &child_inner,
+                    &child_rel,
+                    child_record,
+                    verify,
+                )?;
+            }
+            Ok(VolumeTransferResult::Done)
+        } else {
+            self.copy_local_file_to_volume(
+                session,
+                source,
+                &dest_inner,
+                source_meta.len(),
+                verify,
+            )?;
+            if freshly_created && record_created {
+                self.outcomes
+                    .volume_created
+                    .push((volume_folder.to_string(), dest_rel));
+            }
+            Ok(VolumeTransferResult::Done)
+        }
+    }
+
+    fn execute_volume_copy_in(
+        &mut self,
+        volume: &str,
+        sources: &[PathBuf],
+        move_source: bool,
+    ) -> Result<(), KestrelError> {
+        let manager = self.volume_manager()?;
+        let (session, folder_inner) = self.open_volume_folder(&manager, volume)?;
+        self.require_writable_session(&session)?;
+        for (index, source) in sources.iter().enumerate() {
+            self.control.checkpoint()?;
+            self.set_current_item(index)?;
+            let name = source
+                .file_name()
+                .map(|value| value.to_string_lossy().to_string())
+                .ok_or_else(|| KestrelError::invalid_input("A source item has no name."))?;
+            let target_inner = join_inner_path(&folder_inner, &name);
+            let verify = move_source || self.flags.verify_copy;
+            loop {
+                self.control.checkpoint()?;
+                let result = self.copy_local_node_to_volume(
+                    &session,
+                    volume,
+                    source,
+                    &target_inner,
+                    &name,
+                    true,
+                    verify,
+                );
+                match result {
+                    Ok(VolumeTransferResult::Done) => {
+                        let mut status = ItemStatus::Done;
+                        if move_source {
+                            match platform::trash_single_path(source) {
+                                Ok(entry) => {
+                                    self.outcomes.trashed.push((source.clone(), entry.id));
+                                }
+                                Err(error) => {
+                                    self.record_error(JobErrorRecord::from_error(
+                                        &error,
+                                        source,
+                                        Some(Path::new(volume)),
+                                    ));
+                                    status = ItemStatus::Failed;
+                                }
+                            }
+                        }
+                        self.finish_item(index, status, None);
+                        break;
+                    }
+                    Ok(VolumeTransferResult::Skipped) => {
+                        self.finish_item(index, ItemStatus::Skipped, None);
+                        break;
+                    }
+                    Err(error) if error.code == ErrorCode::Cancelled => return Err(error),
+                    Err(error) => match self.handle_error(source, None, &error, None)? {
+                        Recovery::Retry => continue,
+                        Recovery::Skip => {
+                            self.finish_item(index, ItemStatus::Skipped, None);
+                            break;
+                        }
+                        Recovery::ElevatedSuccess => {
+                            self.finish_item(index, ItemStatus::Done, None);
+                            break;
+                        }
+                    },
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn execute_volume_create(
+        &mut self,
+        volume: &str,
+        name: &str,
+        template: Option<&str>,
+    ) -> Result<(), KestrelError> {
+        let manager = self.volume_manager()?;
+        let (session, folder_inner) = self.open_volume_folder(&manager, volume)?;
+        self.require_writable_session(&session)?;
+        self.control.checkpoint()?;
+        self.set_current_item(0)?;
+        let target_inner = join_inner_path(&folder_inner, name);
+        loop {
+            self.control.checkpoint()?;
+            let is_folder = template == Some("folder");
+            let result: Result<(), KestrelError> = match template {
+                Some("folder") => session
+                    .mkdir(&target_inner)
+                    .and_then(|_| session.flush())
+                    .map_err(|error| error.to_kestrel()),
+                None | Some("textDocument") => session
+                    .create_file(&target_inner)
+                    .and_then(|_| session.flush())
+                    .map_err(|error| error.to_kestrel()),
+                Some(template_path) if !is_builtin_create_template(template_path) => {
+                    let source = PathBuf::from(template_path);
+                    let size = fs::symlink_metadata(fs_path(&source))
+                        .map(|meta| meta.len())
+                        .map_err(|error| KestrelError::from_io(&error, Some(&source)))?;
+                    self.copy_local_file_to_volume(
+                        &session,
+                        &source,
+                        &target_inner,
+                        size,
+                        self.flags.verify_copy,
+                    )
+                }
+                Some(_) => Err(KestrelError::unsupported(
+                    "This template cannot be created directly on a volume in Kestrel v1.",
+                )),
+            };
+            match result {
+                Ok(()) => {
+                    let _ = is_folder;
+                    self.outcomes
+                        .volume_created
+                        .push((volume.to_string(), name.to_string()));
+                    self.finish_item(0, ItemStatus::Done, None);
+                    break;
+                }
+                Err(error) if error.code == ErrorCode::Cancelled => return Err(error),
+                Err(error) => {
+                    let label = volume_entry_location(volume, &target_inner);
+                    match self.handle_error(Path::new(&label), None, &error, None)? {
+                        Recovery::Retry => continue,
+                        Recovery::Skip => {
+                            self.finish_item(0, ItemStatus::Skipped, None);
+                            break;
+                        }
+                        Recovery::ElevatedSuccess => {
+                            self.finish_item(0, ItemStatus::Done, None);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn execute_volume_rename(
+        &mut self,
+        volume: &str,
+        old_rel: &str,
+        new_name: &str,
+    ) -> Result<(), KestrelError> {
+        let manager = self.volume_manager()?;
+        let (session, folder_inner) = self.open_volume_folder(&manager, volume)?;
+        self.require_writable_session(&session)?;
+        self.control.checkpoint()?;
+        self.set_current_item(0)?;
+        let new_rel = match old_rel.rsplit_once('/') {
+            Some((parent, _)) => format!("{parent}/{new_name}"),
+            None => new_name.to_string(),
+        };
+        let old_inner = join_inner_path(&folder_inner, old_rel);
+        let new_inner = join_inner_path(&folder_inner, &new_rel);
+        let label = volume_entry_location(volume, &old_inner);
+        loop {
+            self.control.checkpoint()?;
+            let result = session
+                .rename(&old_inner, &new_inner)
+                .and_then(|_| session.flush());
+            match result {
+                Ok(()) => {
+                    self.outcomes.volume_renamed.push((
+                        volume.to_string(),
+                        old_rel.to_string(),
+                        new_rel.clone(),
+                    ));
+                    self.finish_item(0, ItemStatus::Done, None);
+                    break;
+                }
+                Err(kestrel_volume::fs::VolumeFsError::Cancelled) => {
+                    return Err(KestrelError::cancelled())
+                }
+                Err(error) => {
+                    let error = error.to_kestrel();
+                    if error.code == ErrorCode::Cancelled {
+                        return Err(error);
+                    }
+                    match self.handle_error(Path::new(&label), None, &error, None)? {
+                        Recovery::Retry => continue,
+                        Recovery::Skip => {
+                            self.finish_item(0, ItemStatus::Skipped, None);
+                            break;
+                        }
+                        Recovery::ElevatedSuccess => {
+                            self.finish_item(0, ItemStatus::Done, None);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn execute_volume_delete(
+        &mut self,
+        volume: &str,
+        entries: &[String],
+    ) -> Result<(), KestrelError> {
+        let manager = self.volume_manager()?;
+        let (session, folder_inner) = self.open_volume_folder(&manager, volume)?;
+        self.require_writable_session(&session)?;
+        for (index, rel) in entries.iter().enumerate() {
+            self.control.checkpoint()?;
+            self.set_current_item(index)?;
+            let inner = join_inner_path(&folder_inner, rel);
+            let label = volume_entry_location(volume, &inner);
+            loop {
+                self.control.checkpoint()?;
+                let result = volume_remove_recursive(&session, &inner, 0)
+                    .and_then(|()| session.flush().map_err(|error| error.to_kestrel()));
+                match result {
+                    Ok(()) => {
+                        self.finish_item(index, ItemStatus::Done, None);
+                        break;
+                    }
+                    Err(error) if error.code == ErrorCode::Cancelled => return Err(error),
+                    Err(error) => match self.handle_error(Path::new(&label), None, &error, None)? {
+                        Recovery::Retry => continue,
+                        Recovery::Skip => {
+                            self.finish_item(index, ItemStatus::Skipped, None);
+                            break;
+                        }
+                        Recovery::ElevatedSuccess => {
+                            self.finish_item(index, ItemStatus::Done, None);
+                            break;
+                        }
+                    },
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn history_volume_delete(
+        &mut self,
+        volume: &str,
+        entry: &str,
+    ) -> Result<NodeResult, KestrelError> {
+        let manager = self.volume_manager()?;
+        let (session, folder_inner) = self.open_volume_folder(&manager, volume)?;
+        self.require_writable_session(&session)?;
+        let inner = join_inner_path(&folder_inner, entry);
+        let result = volume_remove_recursive(&session, &inner, 0)
+            .and_then(|()| session.flush().map_err(|error| error.to_kestrel()));
+        match result {
+            Ok(()) => {
+                self.history_non_invertible = true;
+                Ok(NodeResult {
+                    status: NodeStatus::Done,
+                    final_dest: None,
+                    had_error: false,
+                })
+            }
+            Err(error) if error.code == ErrorCode::Cancelled => Err(error),
+            Err(error) => {
+                self.record_error(JobErrorRecord::from_error(
+                    &error,
+                    Path::new(&volume_entry_location(volume, &inner)),
+                    None,
+                ));
+                Ok(NodeResult {
+                    status: NodeStatus::Failed,
+                    final_dest: None,
+                    had_error: true,
+                })
+            }
+        }
+    }
+
+    fn history_volume_rename(
+        &mut self,
+        volume: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<NodeResult, KestrelError> {
+        let manager = self.volume_manager()?;
+        let (session, folder_inner) = self.open_volume_folder(&manager, volume)?;
+        self.require_writable_session(&session)?;
+        let from_inner = join_inner_path(&folder_inner, from);
+        let to_inner = join_inner_path(&folder_inner, to);
+        let result = session
+            .rename(&from_inner, &to_inner)
+            .and_then(|_| session.flush());
+        match result {
+            Ok(()) => {
+                self.outcomes.volume_renamed.push((
+                    volume.to_string(),
+                    from.to_string(),
+                    to.to_string(),
+                ));
+                Ok(NodeResult {
+                    status: NodeStatus::Done,
+                    final_dest: None,
+                    had_error: false,
+                })
+            }
+            Err(kestrel_volume::fs::VolumeFsError::Cancelled) => Err(KestrelError::cancelled()),
+            Err(error) => {
+                let error = error.to_kestrel();
+                if error.code == ErrorCode::Cancelled {
+                    return Err(error);
+                }
+                self.record_error(JobErrorRecord::from_error(
+                    &error,
+                    Path::new(&volume_entry_location(volume, &from_inner)),
+                    None,
+                ));
+                Ok(NodeResult {
+                    status: NodeStatus::Failed,
+                    final_dest: None,
+                    had_error: true,
+                })
+            }
+        }
+    }
+
     // ---- History jobs ------------------------------------------------------
 
     fn execute_history(&mut self, ops: &[HistoryOp]) -> Result<(), KestrelError> {
@@ -4986,6 +6738,12 @@ impl JobRuntime {
                 HistoryOp::TrashPath { src } => self.history_trash_path(src)?,
                 HistoryOp::RestoreTrash { trash_id, dst } => {
                     self.history_restore_trash(index, trash_id, dst)?
+                }
+                HistoryOp::VolumeDelete { volume, entry } => {
+                    self.history_volume_delete(volume, entry)?
+                }
+                HistoryOp::VolumeRename { volume, from, to } => {
+                    self.history_volume_rename(volume, from, to)?
                 }
             };
             let status = match node.status {
@@ -5099,20 +6857,51 @@ impl JobRuntime {
                 ConflictAction::KeepBoth => keep_both_path(destination, entry.kind == "folder"),
                 ConflictAction::Replace => {
                     let backup = old_part_path(destination, &self.job_id);
-                    let _ = fs::rename(fs_path(destination), fs_path(&backup));
+                    match self.retry_io(destination, Some(&backup), None, || {
+                        fs::rename(fs_path(destination), fs_path(&backup))
+                            .map_err(|error| KestrelError::from_io(&error, Some(destination)))
+                    })? {
+                        IoOutcome::Done(()) | IoOutcome::ElevatedDone => {}
+                        IoOutcome::Skipped => {
+                            return Ok(NodeResult {
+                                status: NodeStatus::Skipped,
+                                final_dest: None,
+                                had_error: false,
+                            })
+                        }
+                    }
+                    self.engine.temp_added(&self.job_id, &backup);
                     let outcome = self.move_tree(&data_path, destination, 0)?;
                     if outcome.moved && !outcome.had_error {
-                        let _ = fs_ops::remove_path_permanent(&backup, &self.control);
-                        destination.to_path_buf()
-                    } else {
-                        let _ = fs_ops::remove_path_permanent(destination, &self.control);
-                        let _ = fs::rename(fs_path(&backup), fs_path(destination));
+                        match fs_ops::remove_path_permanent(&backup, &self.control) {
+                            Ok(()) => self.engine.temp_removed(&self.job_id, &backup),
+                            Err(error) => self.push_warning(format!(
+                                "The replaced item was kept as a backup at {} because it could not be removed: {}",
+                                backup.display(),
+                                error.message
+                            )),
+                        }
+                        if let Err(error) = platform::trash_remove_metadata(&entry) {
+                            self.warnings.push(format!(
+                                "The item was restored, but its Trash metadata could not be removed: {}",
+                                error.message
+                            ));
+                        }
+                        self.outcomes
+                            .restored
+                            .push((entry.id.clone(), destination.to_path_buf()));
                         return Ok(NodeResult {
-                            status: NodeStatus::Failed,
-                            final_dest: None,
-                            had_error: true,
+                            status: NodeStatus::Done,
+                            final_dest: Some(destination.to_path_buf()),
+                            had_error: false,
                         });
                     }
+                    self.rollback_replaced_backup(destination, &backup);
+                    return Ok(NodeResult {
+                        status: NodeStatus::Failed,
+                        final_dest: None,
+                        had_error: true,
+                    });
                 }
                 ConflictAction::Merge => unreachable!(),
             }

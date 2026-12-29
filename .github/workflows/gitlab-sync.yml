@@ -39,6 +39,8 @@ name: Mirror to GitLab
 
 on:
   push:
+    branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -76,8 +78,8 @@ jobs:
             exit 1
           fi
           if [[ -z "${GITLAB_TOKEN:-}" ]]; then
-            echo "::error::GITLAB_TOKEN is empty. Add a repository secret named GITLAB_TOKEN with the write_repository scope (and api for automatic project creation and diagnostics)."
-            exit 1
+            echo "GITLAB_TOKEN is not configured; skipping GitLab mirror."
+            exit 0
           fi
 
           umask 077

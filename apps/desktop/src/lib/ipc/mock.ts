@@ -35,6 +35,7 @@ import {
   mockGetFavorites,
   mockGetNativeIcons,
   mockGetRecents,
+  mockGetRoots,
   mockGetThumbnails,
   mockGetViewMemory,
   mockListChildFolders,
@@ -135,6 +136,7 @@ import {
 } from "./mock_phase12";
 import {
   configurePhase14Platform,
+  mockApplyFolderSync,
   mockCompareFolders,
   mockComputeChecksums,
   mockConvertMedia,
@@ -173,9 +175,24 @@ import {
 } from "./mock_phase14";
 import {
   configurePhase15Platform,
+  mockCancelVolumeOperation,
+  mockEnableVolumeWrite,
+  mockGetVolumeHelperStatus,
+  mockGetVolumePreview,
   mockListVolumeDevices,
+  mockListVolumeOperations,
+  mockOpenVolume,
+  mockResolveVolumeOperationConflict,
+  mockResolveVolumeUri,
+  mockSafelyEjectVolume,
   mockScanVolumeDevicesElevated,
   mockScanVolumeImage,
+  mockStageVolumeEntry,
+  mockStartVolumeOperation,
+  mockStreamVolumeEntries,
+  mockUnlockVolume,
+  mockVolumeLocationInfo,
+  mockVolumeParentLocation,
   resetMockPhase15State,
 } from "./mock_phase15";
 import {
@@ -251,6 +268,7 @@ import type {
   TerminalInfo,
   UpdateCheckResult,
   UpdateDownloadResult,
+  VcsContext,
   WindowSession,
   WslDiscovery,
   WslPath,
@@ -260,6 +278,49 @@ const STORAGE_KEY = "kestrel.mock.settings.v1";
 
 function isWindowsUa(): boolean {
   return typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+}
+
+/**
+ * Browser mock for the read-only Git context. The demo folder
+ * `Documents/Projects` simulates a merge stopped on one conflicted file plus
+ * one modified file, so the conflict bar and badges can be exercised without
+ * Tauri; every other folder behaves like a plain non-repository folder.
+ */
+export function mockGetVcsContext(path: string): VcsContext | null {
+  const sep = isWindowsUa() ? "\\" : "/";
+  const home = isWindowsUa() ? "C:\\Users\\Mock" : "/home/mock";
+  const projects = [home, "Documents", "Projects"].join(sep);
+  const normalized = path.replace(/[\\/]+$/, "");
+  if (normalized.toLowerCase() !== projects.toLowerCase()) return null;
+  return {
+    root: projects,
+    name: "Projects",
+    branch: "feature/quick-look",
+    detached: false,
+    operation: "merge",
+    operationStep: null,
+    operationTotal: null,
+    entries: [
+      {
+        name: "plan.md",
+        status: "conflicted",
+        kind: "bothModified",
+        conflicts: 1,
+        changes: 0,
+      },
+      {
+        name: "notes.txt",
+        status: "changed",
+        kind: "modified",
+        conflicts: 0,
+        changes: 1,
+      },
+    ],
+    conflictCount: 1,
+    changedCount: 1,
+    indexReadable: true,
+    indexPresent: true,
+  };
 }
 
 export function createDefaultSettings(): Settings {
@@ -404,6 +465,8 @@ export function createDefaultSettings(): Settings {
       workspaces: [],
       bookmarks: [],
       viewPresets: [],
+      pinnedDestinations: [],
+      recentDestinations: [],
     },
   };
 }
@@ -483,11 +546,14 @@ export {
 export {
   mockGetElevatedVolumeScanCount,
   mockGetVolumeImageScanLog,
+  mockMarkVolumeEncrypted,
   mockSetVolumeDevices,
+  mockSetVolumeHelperAvailable,
+  mockSetVolumeHelperCapabilities,
+  mockVolumeRuntimeState,
 } from "./mock_phase15";
 export { mockSetSearchDelay } from "./mock_search";
-
-export { mockCancelEntryStream, mockStreamEntries };
+export { mockCancelEntryStream, mockStreamEntries, mockStreamVolumeEntries };
 
 export function mockSetClipboard(
   payload: ClipboardPayload,
@@ -551,12 +617,13 @@ function mergeSettings(base: Settings, patch: Partial<Settings>): Settings {
     const value = patch[key];
     if (value && typeof value === "object" && !Array.isArray(value)) {
       // Section-level partial merge while preserving base defaults.
-      (out as unknown as Record<string, unknown>)[key] = {
-        ...(out as unknown as Record<string, Record<string, unknown>>)[key],
-        ...(value as unknown as Record<string, unknown>),
-      };
+      const existing = Reflect.get(out, key);
+      Reflect.set(out, key, {
+        ...(existing && typeof existing === "object" ? existing : {}),
+        ...value,
+      });
     } else if (value !== undefined) {
-      (out as unknown as Record<string, unknown>)[key] = value;
+      Reflect.set(out, key, value);
     }
   }
   return out;
@@ -714,6 +781,35 @@ export function validateSettings(settings: Settings): string | null {
     }
     if (!Array.isArray(extras.viewPresets) || extras.viewPresets.length > 30) {
       errors.push("extras.viewPresets is invalid");
+    }
+    if (!Array.isArray(extras.pinnedDestinations) || extras.pinnedDestinations.length > 30) {
+      errors.push("extras.pinnedDestinations is invalid");
+    } else {
+      const ids = new Set<string>();
+      for (const pin of extras.pinnedDestinations) {
+        if (
+          !pin?.id?.trim() ||
+          pin.id.length > 60 ||
+          ids.has(pin.id) ||
+          !pin.name?.trim() ||
+          pin.name.length > 120 ||
+          !pin.path?.trim() ||
+          pin.path.length > 1024
+        ) {
+          errors.push("extras.pinnedDestinations contains an invalid destination");
+          break;
+        }
+        ids.add(pin.id);
+      }
+    }
+    if (!Array.isArray(extras.recentDestinations) || extras.recentDestinations.length > 12) {
+      errors.push("extras.recentDestinations is invalid");
+    } else if (
+      extras.recentDestinations.some(
+        (path) => typeof path !== "string" || !path.trim() || path.length > 1024,
+      )
+    ) {
+      errors.push("extras.recentDestinations contains an invalid path");
     }
   }
   const rawRepository = settings.updates.repository;
@@ -1202,7 +1298,7 @@ export async function mockInvoke(
       const repositoryUrl = githubRepo ? `https://github.com/${githubRepo}` : null;
       const info: AppInfo = {
         name: "Kestrel",
-        version: "1.7.0",
+        version: "2.0.0",
         bundleId: "app.kestrel.desktop",
         os: isWindowsUa() ? "windows" : "linux",
         arch: "x86_64",
@@ -1255,9 +1351,7 @@ export async function mockInvoke(
       if (!(key in defaults) || key === "schemaVersion") {
         throw envelope("INVALID_INPUT", "Unknown settings section.", section);
       }
-      (current as unknown as Record<string, unknown>)[key] = structuredClone(
-        (defaults as unknown as Record<string, unknown>)[key],
-      );
+      Reflect.set(current, key, structuredClone(Reflect.get(defaults, key)));
       writeStoredSettings(current);
       mockConfigureNearby(current.nearbyTransfer);
       return structuredClone(current);
@@ -1316,8 +1410,16 @@ export async function mockInvoke(
       return mockVolumeKey(String(args?.path ?? ""));
     case "get_browser_bootstrap":
       return mockBootstrap(String(args?.windowLabel ?? "main"));
-    case "resolve_path_input":
-      return mockResolvePathInput(String(args?.input ?? ""));
+    case "get_browser_roots":
+      return mockGetRoots();
+    case "resolve_path_input": {
+      const input = String(args?.input ?? "");
+      if (input.trim().toLowerCase().startsWith("kestrel://volume/")) {
+        const location = mockResolveVolumeUri(input);
+        if (location) return location;
+      }
+      return mockResolvePathInput(input);
+    }
     case "local_parent_location":
       return mockParentLocation(args?.location as TabLocation);
     case "cancel_stream":
@@ -1369,8 +1471,14 @@ export async function mockInvoke(
         (args?.requests as { requestId: string; path: string; size: number }[] | undefined) ?? [];
       return mockGetThumbnails(requests);
     }
-    case "get_preview":
-      return mockGetPreview(String(args?.requestId ?? ""), String(args?.path ?? ""));
+    case "get_preview": {
+      const previewPath = String(args?.path ?? "");
+      if (previewPath.startsWith("volume-entry:")) {
+        const volumePreview = mockGetVolumePreview(previewPath);
+        if (volumePreview) return volumePreview;
+      }
+      return mockGetPreview(String(args?.requestId ?? ""), previewPath);
+    }
     case "cancel_preview":
       return mockCancelPreview(String(args?.requestId ?? ""));
     case "get_preview_cache_info":
@@ -1410,21 +1518,32 @@ export async function mockInvoke(
       return mockCalculateFolderSizes(paths);
     }
     // ---- Phase 5 — operations, Trash and undo --------------------------------
-    case "start_operation":
-      return mockStartOperation(args?.request as OperationRequest);
+    case "start_operation": {
+      const request = args?.request as OperationRequest;
+      if (request?.volume) return mockStartVolumeOperation(request);
+      return mockStartOperation(request);
+    }
     case "list_operations":
-      return mockListOperations();
+      return [...mockListOperations(), ...mockListVolumeOperations()];
     case "pause_operation":
       return mockPauseOperation(String(args?.jobId ?? ""));
     case "resume_operation":
       return mockResumeOperation(String(args?.jobId ?? ""));
-    case "cancel_operation":
-      return mockCancelOperation(String(args?.jobId ?? ""));
-    case "resolve_operation_conflict":
-      return mockResolveOperationConflict(
-        String(args?.jobId ?? ""),
-        args?.resolution as ConflictResolution,
-      );
+    case "cancel_operation": {
+      const jobId = String(args?.jobId ?? "");
+      if (jobId.startsWith("mock-vol-op-")) {
+        return mockCancelVolumeOperation(jobId);
+      }
+      return mockCancelOperation(jobId);
+    }
+    case "resolve_operation_conflict": {
+      const jobId = String(args?.jobId ?? "");
+      const resolution = args?.resolution as ConflictResolution;
+      if (jobId.startsWith("mock-vol-op-")) {
+        return mockResolveVolumeOperationConflict(jobId, resolution);
+      }
+      return mockResolveOperationConflict(jobId, resolution);
+    }
     case "resolve_operation_error":
       return mockResolveOperationError(
         String(args?.jobId ?? ""),
@@ -2058,6 +2177,8 @@ export async function mockInvoke(
       return mockFindDuplicates(args?.request as Parameters<typeof mockFindDuplicates>[0]);
     case "compare_folders":
       return mockCompareFolders(args?.request as Parameters<typeof mockCompareFolders>[0]);
+    case "apply_folder_sync":
+      return mockApplyFolderSync(args?.request as Parameters<typeof mockApplyFolderSync>[0]);
     case "scan_disk_usage":
       return mockScanDiskUsage(args?.request as Parameters<typeof mockScanDiskUsage>[0]);
     case "split_file":
@@ -2123,6 +2244,28 @@ export async function mockInvoke(
     case "launch_wsl_distro":
       pushMockLog(MOCK_TERMINAL_KEY, { action: "launch", distro: args?.distro ?? "" });
       return null;
+    case "create_wsl_distro":
+      pushMockLog(MOCK_TERMINAL_KEY, { action: "create", distro: args?.distro ?? "" });
+      return null;
+    case "import_wsl_distro":
+      pushMockLog(MOCK_TERMINAL_KEY, {
+        action: "import",
+        distro: args?.distro ?? "",
+        installLocation: args?.installLocation ?? "",
+        tarPath: args?.tarPath ?? "",
+        version: args?.version ?? 2,
+      });
+      return null;
+    case "export_wsl_distro":
+      pushMockLog(MOCK_TERMINAL_KEY, {
+        action: "export",
+        distro: args?.distro ?? "",
+        tarPath: args?.tarPath ?? "",
+      });
+      return null;
+    case "unregister_wsl_distro":
+      pushMockLog(MOCK_TERMINAL_KEY, { action: "unregister", distro: args?.distro ?? "" });
+      return null;
     case "list_external_index_connectors":
       return mockListExternalIndexConnectors();
     case "search_external_index":
@@ -2138,7 +2281,30 @@ export async function mockInvoke(
       return mockScanVolumeDevicesElevated();
     case "scan_volume_image":
       return mockScanVolumeImage(String(args?.path ?? ""));
-    // ---- Release-readiness: About, links, logs and updates ------------------
+    case "get_volume_helper_status":
+      return mockGetVolumeHelperStatus();
+    case "open_volume":
+      return mockOpenVolume(
+        String(args?.stableId ?? ""),
+        args?.password as string | null | undefined,
+        args?.selector as never,
+      );
+    case "enable_volume_write":
+      return mockEnableVolumeWrite(args?.location as TabLocation, args?.remember === true);
+    case "volume_location_info":
+      return mockVolumeLocationInfo(args?.location as TabLocation);
+    case "volume_parent_location":
+      return mockVolumeParentLocation(args?.location as TabLocation);
+    case "stage_volume_entry":
+      return mockStageVolumeEntry(String(args?.entryId ?? ""));
+    case "unlock_volume":
+      return mockUnlockVolume(String(args?.stableId ?? ""), String(args?.password ?? ""));
+    case "safely_eject_volume":
+      return mockSafelyEjectVolume(String(args?.stableId ?? ""));
+    // ---- Arke-inspired developer context: read-only Git status ----------------
+    case "get_vcs_context":
+      return mockGetVcsContext(String(args?.path ?? ""));
+    // ---- Release-readiness: About, links, logs and logs and updates ---------
     case "open_external_url": {
       const url = String(args?.url ?? "");
       const allowed = url.startsWith("https://") || url === "mailto:contact@rajatmalik.dev";
@@ -2165,7 +2331,7 @@ export async function mockInvoke(
       if (!repository) {
         return {
           status: "not_configured",
-          currentVersion: "1.7.0",
+          currentVersion: "2.0.0",
           channel: settings.updates.channel,
           repository: "",
           checkedAtMs: Date.now(),
@@ -2174,7 +2340,7 @@ export async function mockInvoke(
       }
       return {
         status: "up_to_date",
-        currentVersion: "1.7.0",
+        currentVersion: "2.0.0",
         channel: settings.updates.channel,
         repository,
         checkedAtMs: Date.now(),
@@ -2194,6 +2360,7 @@ export async function mockInvoke(
         bytes: update.asset.sizeBytes,
         sha256: "a".repeat(64),
         digestVerified: Boolean(update.asset.sha256),
+        signatureVerified: Boolean(update.asset.signature),
       };
       mockUpdateDownloadResult = result;
       return structuredClone(result);

@@ -15,6 +15,11 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+/// Maximum accepted query length (characters) and nesting depth. Bounds the
+/// recursive-descent parser so hostile input cannot overflow the stack.
+pub const MAX_QUERY_CHARS: usize = 2048;
+pub const MAX_QUERY_DEPTH: usize = 32;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueryError {
@@ -313,6 +318,12 @@ fn tokenize(input: &str) -> Result<Vec<Token>, QueryError> {
 }
 
 pub fn parse_query(input: &str, default_op: DefaultOp) -> Result<Option<Expr>, QueryError> {
+    if input.chars().count() > MAX_QUERY_CHARS {
+        return Err(QueryError {
+            message: format!("The search query is too long (limit {MAX_QUERY_CHARS} characters)."),
+            position: MAX_QUERY_CHARS,
+        });
+    }
     let tokens = tokenize(input)?;
     if tokens.is_empty() {
         return Ok(None);
@@ -321,6 +332,7 @@ pub fn parse_query(input: &str, default_op: DefaultOp) -> Result<Option<Expr>, Q
         tokens,
         position: 0,
         default_op,
+        depth: 0,
     };
     let expr = parser.parse_or()?;
     if let Some(token) = parser.peek() {
@@ -360,6 +372,7 @@ struct Parser {
     tokens: Vec<Token>,
     position: usize,
     default_op: DefaultOp,
+    depth: usize,
 }
 
 impl Parser {
@@ -460,7 +473,7 @@ impl Parser {
                     position: pos,
                 });
             }
-            let inner = self.parse_not()?;
+            let inner = self.parse_nested(pos, Parser::parse_not)?;
             return Ok(Expr::Not(Box::new(inner)));
         }
         if let Some(Token::Word(word, pos)) = self.peek() {
@@ -487,6 +500,27 @@ impl Parser {
         Ok(Expr::Filter(Filter::Text(word)))
     }
 
+    /// Runs a recursive parse step with a hard nesting limit so crafted input
+    /// (e.g. thousands of `(` or `NOT`) cannot overflow the stack.
+    fn parse_nested(
+        &mut self,
+        position: usize,
+        parse: fn(&mut Self) -> Result<Expr, QueryError>,
+    ) -> Result<Expr, QueryError> {
+        if self.depth >= MAX_QUERY_DEPTH {
+            return Err(QueryError {
+                message: format!(
+                    "The search query is nested too deeply (limit {MAX_QUERY_DEPTH})."
+                ),
+                position,
+            });
+        }
+        self.depth += 1;
+        let result = parse(self);
+        self.depth -= 1;
+        result
+    }
+
     fn parse_primary(&mut self) -> Result<Expr, QueryError> {
         let token = self.next().ok_or_else(|| QueryError {
             message: "Expected a search term.".into(),
@@ -500,7 +534,7 @@ impl Parser {
                         position: pos,
                     });
                 }
-                let inner = self.parse_or()?;
+                let inner = self.parse_nested(pos, Parser::parse_or)?;
                 match self.next() {
                     Some(Token::RParen(_)) => Ok(inner),
                     _ => Err(QueryError {
@@ -1279,6 +1313,23 @@ mod tests {
             now_ms: ms,
             offset_secs: 0,
         }
+    }
+
+    #[test]
+    fn rejects_deeply_nested_and_oversized_queries() {
+        let too_deep = format!("{}a{}", "(".repeat(500), ")".repeat(500));
+        let error = parse_query(&too_deep, DefaultOp::And).unwrap_err();
+        assert!(error.message.contains("nested too deeply"), "{error:?}");
+        let too_many_nots = format!("{}a", "NOT ".repeat(100));
+        let error = parse_query(&too_many_nots, DefaultOp::And).unwrap_err();
+        assert!(error.message.contains("nested too deeply"), "{error:?}");
+        let too_long = "a".repeat(MAX_QUERY_CHARS + 1);
+        let error = parse_query(&too_long, DefaultOp::And).unwrap_err();
+        assert!(error.message.contains("too long"), "{error:?}");
+        let within_limits = format!("{}a{}", "(".repeat(8), ")".repeat(8));
+        assert!(parse_query(&within_limits, DefaultOp::And)
+            .unwrap()
+            .is_some());
     }
 
     fn row(name: &str) -> MatchRow {

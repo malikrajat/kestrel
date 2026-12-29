@@ -205,6 +205,26 @@ pub struct ArchiveListResult {
     pub rar_adapter: bool,
 }
 
+/// Password wrapper that zeroizes its buffer when dropped or removed.
+struct SecretString(String);
+
+impl SecretString {
+    fn new(value: &str) -> Self {
+        Self(value.to_string())
+    }
+
+    fn expose(&self) -> String {
+        self.0.clone()
+    }
+}
+
+impl Drop for SecretString {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.0.zeroize();
+    }
+}
+
 #[derive(Debug, Clone)]
 struct CacheEntry {
     fingerprint: u64,
@@ -221,7 +241,7 @@ struct NestedCacheEntry {
 /// materialization root. Passwords are never persisted or logged.
 pub struct ArchiveService {
     cache: Mutex<HashMap<u64, CacheEntry>>,
-    passwords: Mutex<HashMap<String, String>>,
+    passwords: Mutex<HashMap<String, SecretString>>,
     nested: Mutex<HashMap<String, NestedCacheEntry>>,
     temp_root: PathBuf,
     max_entries: usize,
@@ -322,7 +342,7 @@ impl ArchiveService {
         }
         self.passwords
             .lock()
-            .insert(archive_path.to_string(), password.to_string());
+            .insert(archive_path.to_string(), SecretString::new(password));
     }
 
     pub fn forget_password(&self, archive_path: &str) {
@@ -333,7 +353,10 @@ impl ArchiveService {
         if let Some(password) = explicit.filter(|value| !value.is_empty()) {
             return Some(password.to_string());
         }
-        self.passwords.lock().get(archive_path).cloned()
+        self.passwords
+            .lock()
+            .get(archive_path)
+            .map(SecretString::expose)
     }
 
     /// Returns the index of the innermost archive described by `archive_path`,
@@ -1502,12 +1525,15 @@ fn run_7zip_list(
 ) -> Result<String, KestrelError> {
     let mut command = Command::new(exe);
     command.arg("l").arg("-slt").arg("-sccUTF-8").arg("-y");
+    // 7-Zip only accepts passwords as an argv switch (`-p...`); the cache
+    // above zeroizes stored copies and error details never echo process output.
     if let Some(password) = password.filter(|value| !value.is_empty()) {
         command.arg(format!("-p{password}"));
     } else {
         command.arg("-p-");
     }
     command
+        .arg("--")
         .arg(archive)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1534,7 +1560,7 @@ fn run_7zip_list(
             ErrorCode::ArchiveCorrupt,
             "7-Zip could not read this archive.",
         )
-        .with_detail(stderr.trim().to_string())
+        .with_detail("7zip-list-failed")
         .with_location(archive.display().to_string()));
     }
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
@@ -1953,6 +1979,7 @@ fn extract_rar_entry(
         command.arg("-p-");
     }
     command
+        .arg("--")
         .arg(archive)
         .arg(entry_path)
         .stdin(Stdio::null())
@@ -1992,7 +2019,7 @@ fn extract_rar_entry(
             ErrorCode::ArchiveCorrupt,
             "7-Zip could not extract this entry.",
         )
-        .with_detail(String::from_utf8_lossy(&output.stderr).trim().to_string()));
+        .with_detail("7zip-extract-failed"));
     }
     Ok(0)
 }

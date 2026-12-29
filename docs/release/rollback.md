@@ -12,9 +12,16 @@ signing keys are required for a fully signed v1.0.0 release.
 | `stable` | Normal GitHub Release tag `vX.Y.Z` | Promoted only after beta has no open P0/P1 bugs and owner sign-off. `v1.0.0-rc.N` tags stay pre-release until accepted. |
 | Microsoft Store | MSIX submission | Store handles staged rollout percentages and certification; Store-installed builds never self-update (they open the Store). |
 
-- Every release tag runs `.github/workflows/release.yml`, which builds Windows MSI + MSIX and Linux
-  AppImage/deb/rpm, regenerates `sbom.cdx.json`, writes `checksums.sha256`, optionally signs artifacts,
-  and uploads all assets to the GitHub Release.
+- Every release tag runs `.github/workflows/release.yml`, whose `verify` gate first checks the
+  tag matches all declared versions (`package.json`, `Cargo.toml`, `tauri.conf.json`), runs the
+  static security audit, dependency audits, frontend/Rust tests and Playwright smoke tests. Build
+  jobs then build Windows NSIS EXE setup + MSI fallback + MSIX, Linux AppImage/deb/rpm and the
+  universal macOS DMG, regenerate the SBOM (`SOURCE_DATE_EPOCH`/commit timestamp for reproducible
+  output), and write per-platform `checksums-<platform>.sha256` and `sbom-<platform>.cdx.json`
+  assets. Missing signing secrets fail the release job unless a manual `workflow_dispatch` run
+  explicitly sets `allow_unsigned=true` (which never publishes). `publish-github-release` requires
+  the update signing keys, signs/verifies `update-manifest.json`, creates a draft GitHub Release,
+  uploads every asset, and only then flips the release to published.
 - The app only offers an update when the release tag's SemVer is strictly newer than the running
   version (`semver` crate); pre-releases are ignored on the stable channel and considered on beta.
 - Update downloads are host/repository allowlisted (`api.github.com`, `github.com/<owner>/<repo>`),
@@ -44,14 +51,18 @@ signing keys are required for a fully signed v1.0.0 release.
 |---|---|---|---|
 | Windows EXE + MSI fallback | Authenticode with SHA-256 + RFC 3161 timestamping | `WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PASSWORD` (EV/OV code-signing cert); imported into `Cert:\CurrentUser\My`; release workflow passes `certificateThumbprint` + `timestampUrl` to Tauri and packs MSIX with `signtool /tr http://timestamp.digicert.com /td sha256` | Hook implemented; certificate is an owner/external prerequisite. Unsigned local builds remain for development. |
 | MSIX (sideload) / Microsoft Store | Package signature; Store submissions are re-signed by Microsoft | Optional local/CI `signtool` via `pnpm msix -- --sign --thumbprint <sha1>` or PFX; Store identity values live in `apps/desktop/msix/store.config.json` | Store config ready; real Store identity/certificate external. |
-| Linux AppImage/deb/rpm | Detached GPG signatures over artifacts + `checksums.sha256` | `LINUX_GPG_PRIVATE_KEY`, `LINUX_GPG_PASSPHRASE`, `LINUX_GPG_KEY_ID`; release workflow signs when present | Hook implemented; GPG key is an owner/external prerequisite. |
-| Update/signing feed | Detached signature over manifest/artifacts | `docs/release/update-manifest.schema.json` (`signature`, `manifestSignature`, `rollbackFrom`); SHA-256 digest verification is active today on GitHub Releases | Schema finalized in Phase 13; dedicated signing key/Tauri minisign key pending owner certificate setup. Owner decision 2026-12-17: temporary self-signed signing validation skipped; real certificates/Store identity/update key remain owner-provided. |
+| Linux AppImage/deb/rpm | Detached GPG signatures over artifacts + `checksums.sha256` | `LINUX_GPG_PRIVATE_KEY`, `LINUX_GPG_PASSPHRASE`, `LINUX_GPG_KEY_ID`; release workflow signs when present; RPM `postRemoveScript` removes the empty `/usr/share/licenses/kestrel` directory on uninstall (verified 2026-12-26) | Hook implemented; GPG key is an owner/external prerequisite. |
+| Update/signing feed | Detached Ed25519 signature over the canonical manifest + per-artifact signature over each raw SHA-256 digest | `docs/release/update-manifest.schema.json`; `scripts/update-manifest.mjs` signs/verifies `update-manifest.json`; `scripts/generate-update-key.mjs` generates the keypair; `KESTREL_UPDATE_PUBLIC_KEY` build env embeds the public key into `update_signing.rs`; secrets `UPDATE_PUBLIC_KEY` + `UPDATE_SIGNING_KEY` drive release workflow sign/verify/upload; SHA-256 digest + size verification stays active on GitHub Releases | Pipeline implemented and unit/integration-tested 2026-12-26 (including fail-closed missing/tampered manifest and Node↔Rust canonical parity); real Ed25519 signing key/certificate remains owner-provided. Owner decision 2026-12-17: temporary self-signed signing validation skipped. |
 
 ## SBOM, checksums and licenses
 
 - `pnpm generate:sbom` writes CycloneDX 1.5 `docs/release/sbom.cdx.json` (599 components: Rust + npm
   production).
 - `pnpm checksums` writes `target/release/bundle/checksums.sha256` and copies the SBOM beside the
-  bundles; the release workflow uploads both with every release.
+  bundles. Multi-platform release jobs pass `--platform windows|linux|macos`, producing unique
+  `checksums-<platform>.sha256` and `sbom-<platform>.cdx.json` assets so the merged GitHub Release
+  upload never overwrites another platform. `pnpm generate:sbom --offline` avoids network fetches,
+  while the default `cargo metadata --locked` can fetch missing crates on fresh CI runners; the
+  SBOM timestamp uses `SOURCE_DATE_EPOCH` or the last git commit time.
 - Dependency vulnerability/audit checks: `cargo audit` (0 vulnerabilities after upgrading `rustls` to
   0.23.46; 3 transitive unmaintained warnings documented), `pnpm audit --prod` (0 vulnerabilities).

@@ -1,10 +1,8 @@
-// biome-ignore-all lint/a11y/useSemanticElements: virtualized WAI-ARIA grids/rows cannot use native table semantics
-// biome-ignore-all lint/a11y/useFocusableInteractive: the focusable view container owns keyboard navigation; items are pointer conveniences
-// biome-ignore-all lint/a11y/useKeyWithClickEvents: keyboard navigation lives on the focusable container; item clicks are pointer conveniences
 // Phase 3 Icons view (item 3.04) + Stacks mode (item 3.13).
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo, useState } from "react";
 import { EntryCheckbox, EntryVisual } from "@/components/browser/EntryVisual";
+import { VcsEntryMark } from "@/components/browser/VcsEntryMark";
 import {
   currentDropTargetProps,
   dragSourcePointerDown,
@@ -21,6 +19,7 @@ import {
   useMarqueeSelection,
   useTypeAhead,
   useViewScroll,
+  viewEntryDomId,
 } from "@/components/browser/viewShared";
 import { ChevronDownIcon, ChevronRightIcon, FolderIcon } from "@/components/icons";
 import { EntryTagDots } from "@/components/tags/TagChecklist";
@@ -59,7 +58,7 @@ export function IconsView({ tab }: { tab: TabState }) {
   const [containerRef, size] = useElementSize<HTMLDivElement>();
   const scrollRef = containerRef;
   const { onScroll } = useViewScroll(tab, "icons", containerRef);
-  const { contextTarget, setContextTarget, handleContextMenu } = useEntryContextMenu(tab);
+  const { contextTarget, handleContextMenu, menuOpen, handleOpenChange } = useEntryContextMenu(tab);
   const [expandedStackId, setExpandedStackId] = useState<string | null>(null);
   const [activeStackIndex, setActiveStackIndex] = useState(0);
   const [groupingNow] = useState(() => Date.now());
@@ -337,8 +336,10 @@ export function IconsView({ tab }: { tab: TabState }) {
     const selected = selectedSet.has(entry.id);
     const active = activeTabId === tab.id && tab.activeId === entry.id;
     return (
+      // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useKeyWithClickEvents lint/a11y/useSemanticElements: focusable container owns keyboard navigation; keyboard navigation lives on the container
       <div
         key={entry.id}
+        id={viewEntryDomId(tab.id, entry.id)}
         role="gridcell"
         aria-selected={selected}
         data-entry-id={entry.id}
@@ -399,6 +400,7 @@ export function IconsView({ tab }: { tab: TabState }) {
             {displayNameFor(entry, showExtensions)}
           </span>
           <span className="flex items-center justify-center gap-1">
+            <VcsEntryMark folderPath={tab.location.path} entryName={entry.name} iconOnly />
             <EntryTagDots names={entry.tags} />
             {entry.folderLabel ? (
               <span className="truncate-1 text-[length:10px] text-[var(--text-tertiary)]">
@@ -425,6 +427,7 @@ export function IconsView({ tab }: { tab: TabState }) {
     const isFolderStack = stack.entries.every((entry) => entry.kind === "folder");
     const cardWidth = rows.stackWidth;
     return (
+      // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
       <button
         key={stack.id}
         type="button"
@@ -489,12 +492,9 @@ export function IconsView({ tab }: { tab: TabState }) {
     "scroll-area relative min-h-0 flex-1 overflow-auto bg-[var(--bg-content)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]";
 
   return (
-    <ContextMenu
-      onOpenChange={(open) => {
-        if (!open) setContextTarget(null);
-      }}
-    >
+    <ContextMenu onOpenChange={handleOpenChange}>
       <ContextMenuTrigger asChild>
+        {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
         <div
           ref={scrollRef}
           data-testid="icons-view"
@@ -502,6 +502,11 @@ export function IconsView({ tab }: { tab: TabState }) {
           tabIndex={0}
           aria-label={tab.title}
           aria-multiselectable="true"
+          aria-activedescendant={
+            activeTabId === tab.id && tab.activeId
+              ? viewEntryDomId(tab.id, tab.activeId)
+              : undefined
+          }
           onKeyDown={handleKeyDown}
           onContextMenu={handleContextMenu}
           onScroll={onScroll}
@@ -539,6 +544,7 @@ export function IconsView({ tab }: { tab: TabState }) {
               if (row.kind === "header" && row.group) {
                 const collapsed = tab.collapsedGroups.includes(row.group.id);
                 return (
+                  // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
                   <div
                     key={row.key}
                     role="row"
@@ -548,6 +554,7 @@ export function IconsView({ tab }: { tab: TabState }) {
                       transform: `translateY(${virtualRow.start + spacing.pad}px)`,
                     }}
                   >
+                    {/* biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation; custom WAI-ARIA widget semantics */}
                     <div role="gridcell" aria-colindex={1} className="flex">
                       <button
                         type="button"
@@ -573,6 +580,7 @@ export function IconsView({ tab }: { tab: TabState }) {
               if (row.kind === "stacks" && row.stacks) {
                 const stacksRow = row.stacks;
                 return (
+                  // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
                   <div
                     key={row.key}
                     role="row"
@@ -592,6 +600,7 @@ export function IconsView({ tab }: { tab: TabState }) {
               }
               if (!row.entries) return null;
               return (
+                // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
                 <div
                   key={row.key}
                   role="row"
@@ -624,7 +633,7 @@ export function IconsView({ tab }: { tab: TabState }) {
           {marqueeOverlay}
         </div>
       </ContextMenuTrigger>
-      <EntryMenuContent tab={tab} contextTarget={contextTarget} />
+      <EntryMenuContent tab={tab} contextTarget={contextTarget} open={menuOpen} />
     </ContextMenu>
   );
 }

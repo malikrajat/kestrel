@@ -25,6 +25,7 @@ pub enum ProviderKind {
     Home,
     Recents,
     Computer,
+    Volume,
 }
 
 impl ProviderKind {
@@ -43,6 +44,7 @@ impl ProviderKind {
             Self::Home => "home",
             Self::Recents => "recents",
             Self::Computer => "computer",
+            Self::Volume => "volume",
         }
     }
 
@@ -61,6 +63,7 @@ impl ProviderKind {
             "home" => Self::Home,
             "recents" => Self::Recents,
             "computer" => Self::Computer,
+            "volume" => Self::Volume,
             _ => return None,
         })
     }
@@ -181,6 +184,7 @@ fn default_display(provider: ProviderKind, path: &str) -> String {
         ProviderKind::Archive => "Archive".to_string(),
         ProviderKind::Shell => "Shell".to_string(),
         ProviderKind::Wsl => "Linux".to_string(),
+        ProviderKind::Volume => "Volume".to_string(),
     }
 }
 
@@ -292,6 +296,7 @@ mod tests {
             ProviderKind::Home,
             ProviderKind::Recents,
             ProviderKind::Computer,
+            ProviderKind::Volume,
         ];
         for p in all {
             assert_eq!(ProviderKind::from_scheme(p.scheme()), Some(p));

@@ -61,4 +61,4 @@ New frontend coverage: `selection.test.ts`, `keymap.test.ts`, `actions.test.ts`,
 - OS drag-out advertises copy/move effects and drag-in consumes Tauri native drag events; physical cross-app drag gestures (Explorer/Nautilus/Dolphin) remain a manual/desktop-session QA item because Linux WebKitGTK CDP automation is unavailable and a blocking OLE drag loop cannot be driven through headless CDP. The platform drag-out primitives and Windows native drag QA remain covered by the Phase 1 spike tests/scripts.
 - Quick Look (Space), rename (F2/Enter in macOS-style) and properties are spec-compliant placeholders with clear feedback until Phases 6/7; shortcuts are enabled/disabled through the central action matrix.
 - Trackpad pinch zoom uses browser Ctrl+wheel events and is covered by the Icons/Tiles/Gallery zoom path; touch long-press context menu is implemented with a 550 ms timer and documented for manual device QA.
-- Remote GitHub Actions run still pending push (no remote configured).
+- Local CI reproduction passed; remote GitHub Actions has not yet validated the current uncommitted working tree (history through 1.7.0 is on origin/main).

@@ -29,9 +29,13 @@ pub fn platform() -> &'static dyn PlatformIntegration {
     {
         kestrel_platform_win::platform()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     {
         kestrel_platform_linux::platform()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        kestrel_platform_macos::platform()
     }
 }
 
@@ -698,7 +702,7 @@ mod tests {
     fn platform_bridge_reports_capabilities_without_os_branching_in_callers() {
         let caps = platform().capabilities();
         assert!(!caps.platform.is_empty());
-        assert!(caps.supports_default_file_manager || !cfg!(windows));
+        assert!(caps.supports_default_file_manager || cfg!(target_os = "macos"));
     }
 
     #[test]

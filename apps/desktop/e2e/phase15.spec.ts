@@ -85,4 +85,45 @@ test.describe("Phase 15.1 read-only volume discovery", () => {
     await expect(section.getByTestId("volume-device-physical-1")).toHaveCount(0);
     await expect(section.getByTestId("volume-device-physical-sdc")).toHaveCount(0);
   });
+
+  test("opens APFS child volumes read-only and enables FAT32 editing only after confirmation", async ({
+    page,
+  }) => {
+    const section = await openThisPc(page);
+
+    // Inspect a disk image and open its APFS container (child choose dialog).
+    await section.getByTestId("volume-inspect-image").click();
+    const dialog = page.getByTestId("volume-image-dialog");
+    await dialog.getByTestId("volume-image-path").fill("C:\\images\\phase15.img");
+    await dialog.getByTestId("volume-image-submit").click();
+    const result = dialog.getByTestId("volume-image-result");
+    await result.getByTestId("volume-open-image-2").click();
+    const choose = page.getByTestId("volume-choose-dialog");
+    await expect(choose).toBeVisible();
+    await choose.locator('button[data-testid^="volume-choose-vol-"]').first().click();
+    await expect(page.getByTestId("status-volume-fs")).toHaveText("APFS");
+    await expect(page.getByTestId("status-volume-readonly")).toBeVisible();
+
+    // Return to This PC and open the FAT32 EFI partition from the same image.
+    await page.getByTestId("sidebar-computer").click();
+    const sectionAgain = page.getByTestId("computer-volumes-section");
+    await sectionAgain.getByTestId("volume-inspect-image").click();
+    const dialogAgain = page.getByTestId("volume-image-dialog");
+    await dialogAgain.getByTestId("volume-image-path").fill("C:\\images\\phase15.img");
+    await dialogAgain.getByTestId("volume-image-submit").click();
+    await dialogAgain.getByTestId("volume-image-result").getByTestId("volume-open-image-1").click();
+    await expect(page.getByTestId("status-volume-fs")).toHaveText("FAT32");
+    await expect(page.getByTestId("status-volume-readonly")).toBeVisible();
+    await page.getByTestId("volume-enable-write").click();
+    const confirm = page.getByTestId("volume-enable-write-dialog");
+    await expect(confirm).toContainText("FAT32");
+    await expect(confirm.getByTestId("volume-remember-consent")).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    await confirm.getByTestId("volume-enable-write-confirm").click();
+    await expect(page.getByTestId("status-volume-writable")).toBeVisible();
+    await page.getByTestId("volume-safely-eject").click();
+    await expect(page.getByTestId("volume-tab-controls")).toHaveCount(0);
+  });
 });

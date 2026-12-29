@@ -199,42 +199,8 @@ fn all_tags(content: &str, tag: &str) -> Vec<String> {
     out
 }
 
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0usize;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let Ok(hex) = std::str::from_utf8(&bytes[index + 1..index + 3]) {
-                if let Ok(value) = u8::from_str_radix(hex, 16) {
-                    out.push(value);
-                    index += 3;
-                    continue;
-                }
-            }
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).to_string()
-}
-
 fn file_url_to_path(url: &str) -> Option<String> {
-    let lower = url.to_ascii_lowercase();
-    if !lower.starts_with("file://") {
-        return None;
-    }
-    let rest = &url["file://".len()..];
-    // file:///C:/Users -> strip leading slash before drive letter.
-    let decoded = percent_decode(rest);
-    let bytes = decoded.as_bytes();
-    if bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' {
-        return Some(decoded[1..].replace('/', "\\"));
-    }
-    if decoded.starts_with('/') {
-        return Some(decoded);
-    }
-    None
+    crate::file_uri::file_uri_to_local_path(url)
 }
 
 /// Parses a Windows `.library-ms` XML document into a [`LibraryInfo`]. Pure so

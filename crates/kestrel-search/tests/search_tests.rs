@@ -27,17 +27,21 @@ fn enrich_for<'a>(
     move |path, _meta, is_dir| {
         let key = path.to_string_lossy().to_string();
         let identity = path_key(&key);
-        let metadata_json = if is_dir {
-            "{}".to_string()
+        let (mime, metadata_json) = if is_dir {
+            (None, "{}".to_string())
         } else {
             let meta = kestrel_metadata::extract_file(path);
-            serde_json::to_string(&meta).unwrap_or_else(|_| "{}".into())
+            (
+                meta.mime.clone(),
+                serde_json::to_string(&meta).unwrap_or_else(|_| "{}".into()),
+            )
         };
         CrawlEnrichment {
             identity_key: format!("id:{identity}"),
             tags: tags.get(&path_key(&key)).cloned().unwrap_or_default(),
             comment: comments.get(&path_key(&key)).cloned().unwrap_or_default(),
             metadata_json,
+            mime,
             hidden: path
                 .file_name()
                 .map(|n| n.to_string_lossy().starts_with('.'))
@@ -412,10 +416,18 @@ fn indexed_and_unindexed_search_agree_for_name_size_kind_live() {
     for query in [
         "name:plan",
         "kind:image",
+        "kind:media",
+        "kind:file",
+        "kind:image OR kind:audio",
+        "ext:png,mp3",
         "size:<10KB",
+        "size:1B..100KB",
         "modified:today",
+        "-modified:today",
+        "modified:today OR kind:image",
         "tag:work",
         "comment:milestone",
+        "folder:Documents",
         "plan OR report",
         "-kind:folder",
         "photo",
@@ -660,6 +672,495 @@ fn exclusion_patterns_and_wildcards() {
 }
 
 #[test]
+fn indexed_search_column_scoped_fts_and_deferred_fields() {
+    let index = SearchIndex::open_in_memory();
+    let file = |name: &str, content: &str, tags: Vec<String>, metadata_json: &str| {
+        kestrel_search::IndexedFile {
+            location_key: "/root".into(),
+            identity_key: format!("id-{name}"),
+            path: format!("/root/{name}"),
+            name: name.into(),
+            folder: "/root".into(),
+            kind: "document".into(),
+            extension: name
+                .rsplit_once('.')
+                .map(|(_, ext)| ext)
+                .unwrap_or("")
+                .into(),
+            size: 12,
+            created_ms: Some(1_700_000_000_000),
+            modified_ms: Some(1_700_000_000_000),
+            metadata_json: metadata_json.into(),
+            tags,
+            comment: String::new(),
+            hidden: false,
+            system: false,
+            content: Some(content.into()),
+            content_truncated: false,
+        }
+    };
+    index
+        .upsert_files(&[
+            file(
+                "notes.txt",
+                "quarterly invoice number seven",
+                vec![],
+                "{}",
+            ),
+            file(
+                "invoice-2026.pdf",
+                "unrelated body",
+                vec![],
+                r#"{"mime":"application/pdf","kindLabel":"PDF","dateTaken":"2026-01-02T03:04:05Z"}"#,
+            ),
+            file(
+                "other.txt",
+                "nothing here",
+                vec!["Finance".into()],
+                "{}",
+            ),
+        ])
+        .unwrap();
+    let ctx = EvalContext::now();
+    let run = |query: &str, sort_key: &str, sort_dir: &str| {
+        let expr = parse_query(query, DefaultOp::And).unwrap();
+        index
+            .search(
+                expr.as_ref(),
+                &[],
+                true,
+                false,
+                false,
+                sort_key,
+                sort_dir,
+                100,
+                0,
+                &ctx,
+            )
+            .unwrap()
+    };
+
+    // `name:invoice` must not return `notes.txt` just because its content
+    // mentions "invoice"; metadata/tags are still populated for the final page.
+    let (items, total) = run("name:invoice", "name", "asc");
+    assert_eq!(total, 1);
+    assert_eq!(items[0].name, "invoice-2026.pdf");
+    assert_eq!(items[0].mime.as_deref(), Some("application/pdf"));
+    assert_eq!(items[0].kind_label.as_deref(), Some("PDF"));
+    assert_eq!(items[0].taken_ms, Some(1_767_323_045_000));
+
+    // Content search returns the deferred snippet from content_text.
+    let (items, total) = run("content:quarterly", "name", "asc");
+    assert_eq!(total, 1);
+    assert_eq!(items[0].name, "notes.txt");
+    assert!(items[0]
+        .snippet
+        .as_deref()
+        .is_some_and(|snippet| snippet.contains("quarterly")));
+
+    // Tag FTS is scoped to the tags column and tags are populated.
+    let (items, total) = run("tag:finance", "name", "asc");
+    assert_eq!(total, 1);
+    assert_eq!(items[0].name, "other.txt");
+    assert_eq!(items[0].tags, vec!["Finance".to_string()]);
+
+    // Descending numeric sort still works with precomputed sort keys.
+    let (items, total) = run("kind:document", "modified", "desc");
+    assert_eq!(total, 3);
+    assert_eq!(items.len(), 3);
+    // Short (<3 chars) terms bypass the trigram FTS prefilter and use the Rust matcher.
+    let (items, total) = run("qu", "name", "asc");
+    assert_eq!(total, 1);
+    assert_eq!(items[0].name, "notes.txt");
+}
+
+#[test]
+fn schema_v1_database_migrates_folded_sort_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("index.db");
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta (key, value) VALUES ('schema_version', '1');
+             CREATE TABLE files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                location_key TEXT NOT NULL DEFAULT '',
+                identity_key TEXT NOT NULL,
+                path TEXT NOT NULL,
+                path_key TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                folder TEXT NOT NULL,
+                folder_key TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                extension TEXT NOT NULL DEFAULT '',
+                size INTEGER NOT NULL DEFAULT 0,
+                created_ms INTEGER,
+                modified_ms INTEGER,
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                comment TEXT NOT NULL DEFAULT '',
+                hidden INTEGER NOT NULL DEFAULT 0,
+                system INTEGER NOT NULL DEFAULT 0,
+                indexed_at INTEGER NOT NULL,
+                content_indexed INTEGER NOT NULL DEFAULT 0,
+                content_truncated INTEGER NOT NULL DEFAULT 0,
+                content_text TEXT
+             );
+             INSERT INTO files (identity_key, path, path_key, name, folder, folder_key, kind, extension, size, indexed_at)
+             VALUES ('id-1', '/tmp/Zeta.txt', '/tmp/zeta.txt', 'Zeta.txt', '/tmp', '/tmp', 'text', 'txt', 1, 1),
+                    ('id-2', '/tmp/Éclair.txt', '/tmp/éclair.txt', 'Éclair.txt', '/tmp', '/tmp', 'text', 'txt', 1, 1),
+                    ('id-3', '/tmp/apple.txt', '/tmp/apple.txt', 'apple.txt', '/tmp', '/tmp', 'text', 'txt', 1, 1);",
+        )
+        .unwrap();
+    }
+    let index = SearchIndex::open(&db_path);
+    assert_eq!(index.get_meta("schema_version").as_deref(), Some("2"));
+    let ctx = EvalContext::now();
+    let expr = parse_query("kind:file", DefaultOp::And).unwrap();
+    let (items, total) = index
+        .search(
+            expr.as_ref(),
+            &[],
+            true,
+            false,
+            false,
+            "name",
+            "asc",
+            10,
+            0,
+            &ctx,
+        )
+        .unwrap();
+    assert_eq!(total, 3);
+    let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(names, vec!["apple.txt", "Éclair.txt", "Zeta.txt"]);
+    drop(index);
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let (name_fold, path_fold): (String, String) = conn
+        .query_row(
+            "SELECT name_fold, path_fold FROM files WHERE name = 'Éclair.txt'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(name_fold, "eclair.txt");
+    assert!(path_fold.ends_with("eclair.txt"));
+}
+
+#[test]
+fn sql_pushdown_preserves_date_null_hidden_and_or_semantics() {
+    let index = SearchIndex::open_in_memory();
+    let now_ms = EvalContext::now().now_ms;
+    let file = |name: &str, kind: &str, modified_ms: Option<i64>, hidden: bool| {
+        kestrel_search::IndexedFile {
+            location_key: "/root".into(),
+            identity_key: format!("id-{name}"),
+            path: format!("/root/{name}"),
+            name: name.into(),
+            folder: "/root".into(),
+            kind: kind.into(),
+            extension: name
+                .rsplit_once('.')
+                .map(|(_, ext)| ext)
+                .unwrap_or("")
+                .into(),
+            size: 100,
+            created_ms: modified_ms,
+            modified_ms,
+            metadata_json: "{}".into(),
+            tags: vec![],
+            comment: String::new(),
+            hidden,
+            system: false,
+            content: None,
+            content_truncated: false,
+        }
+    };
+    index
+        .upsert_files(&[
+            file("today.txt", "text", Some(now_ms), false),
+            file("old.txt", "text", Some(now_ms - 10 * 86_400_000), false),
+            file("unknown.txt", "other", None, false),
+            file("secret.txt", "text", Some(now_ms), true),
+            file("photo.png", "image", Some(now_ms), false),
+        ])
+        .unwrap();
+    let ctx = EvalContext::now();
+    let run = |query: &str, include_hidden: bool| {
+        let expr = parse_query(query, DefaultOp::And).unwrap();
+        let (items, total) = index
+            .search(
+                expr.as_ref(),
+                &[],
+                true,
+                include_hidden,
+                false,
+                "name",
+                "asc",
+                100,
+                0,
+                &ctx,
+            )
+            .unwrap();
+        let mut names: Vec<String> = items.into_iter().map(|item| item.name).collect();
+        names.sort();
+        assert_eq!(
+            names.len(),
+            total,
+            "total should match returned rows for query {query}"
+        );
+        names
+    };
+
+    assert_eq!(run("modified:today", false), vec!["photo.png", "today.txt"]);
+    // NOT on a nullable date keeps rows whose modified time is unknown
+    // (Rust matcher semantics; negation is intentionally not pushed to SQL).
+    assert_eq!(
+        run("-modified:today", false),
+        vec!["old.txt", "unknown.txt"]
+    );
+    assert_eq!(
+        run("modified:today OR kind:image", false),
+        vec!["photo.png", "today.txt"]
+    );
+}
+
+#[test]
+fn sql_pushdown_or_and_hidden_filters_match_expected_rows() {
+    let index = SearchIndex::open_in_memory();
+    let now_ms = EvalContext::now().now_ms;
+    let file = |name: &str, kind: &str, hidden: bool| kestrel_search::IndexedFile {
+        location_key: "/root".into(),
+        identity_key: format!("id-{name}"),
+        path: format!("/root/{name}"),
+        name: name.into(),
+        folder: "/root".into(),
+        kind: kind.into(),
+        extension: name
+            .rsplit_once('.')
+            .map(|(_, ext)| ext)
+            .unwrap_or("")
+            .into(),
+        size: 100,
+        created_ms: Some(now_ms),
+        modified_ms: Some(now_ms),
+        metadata_json: "{}".into(),
+        tags: vec![],
+        comment: String::new(),
+        hidden,
+        system: false,
+        content: None,
+        content_truncated: false,
+    };
+    index
+        .upsert_files(&[
+            file("today.txt", "text", false),
+            file("photo.png", "image", false),
+            file("secret.png", "image", true),
+            file("song.mp3", "audio", false),
+        ])
+        .unwrap();
+    let ctx = EvalContext::now();
+    let run = |query: &str, include_hidden: bool| {
+        let expr = parse_query(query, DefaultOp::And).unwrap();
+        let (items, total) = index
+            .search(
+                expr.as_ref(),
+                &[],
+                true,
+                include_hidden,
+                false,
+                "name",
+                "asc",
+                100,
+                0,
+                &ctx,
+            )
+            .unwrap();
+        let mut names: Vec<String> = items.into_iter().map(|item| item.name).collect();
+        names.sort();
+        assert_eq!(names.len(), total);
+        names
+    };
+    assert_eq!(
+        run("kind:image OR kind:audio", false),
+        vec!["photo.png", "song.mp3"]
+    );
+    assert_eq!(
+        run("kind:media", true),
+        vec!["photo.png", "secret.png", "song.mp3"]
+    );
+    assert_eq!(run("hidden:true", true), vec!["secret.png"]);
+    assert_eq!(run("hidden:true", false), Vec::<String>::new());
+    assert_eq!(run("ext:png,mp3", false), vec!["photo.png", "song.mp3"]);
+}
+
+#[test]
+fn subtree_scopes_and_renames_treat_wildcard_characters_literally() {
+    let index = SearchIndex::open_in_memory();
+    let now_ms = EvalContext::now().now_ms;
+    let make = |path: &str| {
+        let name = path.rsplit('/').next().unwrap_or(path).to_string();
+        kestrel_search::IndexedFile {
+            location_key: "/root".into(),
+            identity_key: format!("id:{path}"),
+            path: path.into(),
+            name,
+            folder: kestrel_search::index::parent_folder(path),
+            kind: "text".into(),
+            extension: "txt".into(),
+            size: 1,
+            created_ms: Some(now_ms),
+            modified_ms: Some(now_ms),
+            metadata_json: "{}".into(),
+            tags: vec![],
+            comment: String::new(),
+            hidden: false,
+            system: false,
+            content: None,
+            content_truncated: false,
+        }
+    };
+    index
+        .upsert_files(&[
+            make("/root/a_b/file.txt"),
+            make("/root/aXb/file.txt"),
+            make("/root/100%/x.txt"),
+            make("/root/1000/x.txt"),
+        ])
+        .unwrap();
+    let ctx = EvalContext::now();
+    // A scoped search under a_b must not match the sibling aXb (LIKE `_` wildcard).
+    let roots = vec![ScopeRoot {
+        path: "/root/a_b".into(),
+        recursive: true,
+    }];
+    let (items, total) = index
+        .search(
+            None, &roots, false, false, false, "name", "asc", 100, 0, &ctx,
+        )
+        .unwrap();
+    assert_eq!(total, 1, "{items:?}");
+    assert_eq!(items[0].path, "/root/a_b/file.txt");
+    // A literal `%` in a scope root must not act as a wildcard either.
+    let percent_roots = vec![ScopeRoot {
+        path: "/root/100%".into(),
+        recursive: true,
+    }];
+    let (items, total) = index
+        .search(
+            None,
+            &percent_roots,
+            false,
+            false,
+            false,
+            "name",
+            "asc",
+            100,
+            0,
+            &ctx,
+        )
+        .unwrap();
+    assert_eq!(total, 1, "{items:?}");
+    assert_eq!(items[0].path, "/root/100%/x.txt");
+
+    // remove_tree("a_b") removes only the literal subtree.
+    assert_eq!(index.remove_tree("/root/a_b").unwrap(), 1);
+    let paths = index.all_paths();
+    assert!(
+        paths.contains(&"/root/aXb/file.txt".to_string()),
+        "{paths:?}"
+    );
+
+    // rename_path on the literal `100%` directory updates only that subtree.
+    assert_eq!(index.rename_path("/root/100%", "/root/renamed").unwrap(), 1);
+    let paths = index.all_paths();
+    assert!(
+        paths.contains(&"/root/renamed/x.txt".to_string()),
+        "{paths:?}"
+    );
+    assert!(paths.contains(&"/root/1000/x.txt".to_string()), "{paths:?}");
+    assert!(!paths.iter().any(|path| path.starts_with("/root/100%/")));
+}
+
+#[test]
+fn failed_schema_migration_does_not_bump_schema_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("index.db");
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta (key, value) VALUES ('schema_version', '1');
+             CREATE TABLE files (id INTEGER PRIMARY KEY);",
+        )
+        .unwrap();
+    }
+    let index = SearchIndex::open(&db);
+    assert_eq!(
+        index.get_meta("schema_version").as_deref(),
+        Some("1"),
+        "a failed v1->v2 migration must roll back instead of bumping the version"
+    );
+}
+
+#[test]
+fn rename_path_handles_trailing_slash_and_non_ascii_paths() {
+    let index = SearchIndex::open_in_memory();
+    let now_ms = EvalContext::now().now_ms;
+    let make = |path: String, name: &str| kestrel_search::IndexedFile {
+        location_key: "/data".into(),
+        identity_key: format!("id:{path}"),
+        folder: kestrel_search::index::parent_folder(&path),
+        path,
+        name: name.into(),
+        kind: "text".into(),
+        extension: name.rsplit_once('.').map(|(_, e)| e).unwrap_or("").into(),
+        size: 10,
+        created_ms: Some(now_ms),
+        modified_ms: Some(now_ms),
+        metadata_json: "{}".into(),
+        tags: vec![],
+        comment: String::new(),
+        hidden: false,
+        system: false,
+        content: None,
+        content_truncated: false,
+    };
+    let old_dir = "/data/OldRoot";
+    let new_dir = "/data/NewRoot";
+    let unicode_old = "/data/Données";
+    let unicode_new = "/data/Renommé";
+    index
+        .upsert_files(&[
+            make(format!("{old_dir}/note.txt"), "note.txt"),
+            make(format!("{old_dir}/sub/plan.md"), "plan.md"),
+            make(format!("{unicode_old}/résumé.txt"), "résumé.txt"),
+        ])
+        .unwrap();
+
+    // Trailing slash on old_path used to shift the suffix by one byte.
+    let renamed = index.rename_path(&format!("{old_dir}/"), new_dir).unwrap();
+    assert_eq!(renamed, 2, "both entries under the folder must be renamed");
+    let renamed_unicode = index.rename_path(unicode_old, unicode_new).unwrap();
+    assert_eq!(renamed_unicode, 1);
+
+    let paths = index.all_paths();
+    assert!(paths.contains(&format!("{new_dir}/note.txt")), "{paths:?}");
+    assert!(
+        paths.contains(&format!("{new_dir}/sub/plan.md")),
+        "{paths:?}"
+    );
+    assert!(
+        paths.contains(&format!("{unicode_new}/résumé.txt")),
+        "{paths:?}"
+    );
+    assert!(!paths.iter().any(|path| path.starts_with(old_dir)));
+    assert!(!paths.iter().any(|path| path.starts_with(unicode_old)));
+}
+
+#[test]
 #[ignore = "large latency benchmark (run explicitly: cargo test -p kestrel-search --release -- --ignored)"]
 fn benchmark_search_latency_100k_and_500k() {
     for count in [100_000usize, 500_000] {
@@ -724,6 +1225,7 @@ fn benchmark_search_latency_100k_and_500k() {
             ("tag:finance", "filter"),
             ("kind:image", "empty"),
             ("modified:today", "date"),
+            ("kind:file", "all"),
         ];
         let mut timings = Vec::new();
         for (query, label) in queries {

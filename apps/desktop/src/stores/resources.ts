@@ -236,23 +236,6 @@ export function cancelPendingThumbnail(requestId: string): void {
   pendingThumbRequests.delete(requestId);
 }
 
-/** Drops cached thumbnails (and overlays) for a path (watcher-driven invalidation). */
-export function invalidateThumbnailPath(path: string): void {
-  useResourceStore.setState((state) => {
-    const thumbnails: Record<string, string | null> = {};
-    const prefix = `${path}|`;
-    for (const [key, value] of Object.entries(state.thumbnails)) {
-      if (!key.startsWith(prefix)) thumbnails[key] = value;
-    }
-    let overlays = state.overlays;
-    if (Object.hasOwn(overlays, path)) {
-      overlays = { ...overlays };
-      delete overlays[path];
-    }
-    return { thumbnails, overlays };
-  });
-}
-
 export function resetResourceState(): void {
   pendingIconKeys.clear();
   pendingOverlayKeys.clear();

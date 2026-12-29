@@ -24,8 +24,8 @@ kill criteria defined in ADR-002 / Section 3.3.
      be automated in this environment; it remains in the Phase 9/13 manual QA matrix.
   2. GitHub Actions workflow was validated with `actionlint 1.7.12` and every job step was reproduced locally on
      Windows 11 and WSL2 Ubuntu 24.04 (frontend lint/typecheck/45 Vitest/3 Playwright/build, Rust fmt/clippy/56
-     Windows + 55 Linux tests/build, Windows + Linux bundles, supply-chain configs). A remote GitHub run requires
-     pushing the repository to a GitHub remote, which is an owner-side step (no remote configured).
+     Windows + 55 Linux tests/build, Windows + Linux bundles, supply-chain configs). A remote GitHub Actions
+     run for the current post-1.7.0 uncommitted working tree is pending push (history through 1.7.0 is on origin/main).
   3. Idle memory measurement early in Phase 1 (382 MB tree working set / 206.6 MB private commit across 7 processes)
      exceeds the ≤150 MB Windows target in Section 4.8. This is a performance-budget item tracked for Phase 13
      optimization/budget revision with measured evidence (it does not affect functional parity or spike pass/fail).

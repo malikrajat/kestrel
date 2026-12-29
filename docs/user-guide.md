@@ -19,16 +19,17 @@ Smart Folders, aliases, Stacks) without any Apple frameworks or cloud dependency
    settings JSON in Advanced.
 4. **Windows quick launch:** press **Win+Shift+E** to open or focus Kestrel from anywhere (Windows keeps
    Win+E for File Explorer). After the first launch a lightweight background helper keeps the shortcut
-   active even after you close the Kestrel window, and it starts automatically when you sign in to
-   Windows so the shortcut also works right after a PC restart. Right-click its taskbar icon for Jump List tasks —
+   active even after you close the Kestrel window. Sign-in auto-start is opt-in (set
+   `KESTREL_ENABLE_HOTKEY_AUTOSTART=1` in the environment before launching Kestrel), so the shortcut can
+   also work right after a PC restart without silently writing the Run key. Right-click its taskbar icon for Jump List tasks —
    New Window, New Tab, Open Home/Desktop/Documents/Downloads/Pictures, Settings and recent places.
    The taskbar hover tooltip shows the active tab plus Kestrel (Win+Shift+E), and the shortcut is listed
    in Help (F1), Settings → Integrations and About & Updates.
 
 ## Browsing and views
 
-- **Seven views:** switch from the View menu/View switcher or shortcuts: Icons (with size zoom),
-  Tiles, Content, List, Details, Columns (Miller columns) and Gallery (large preview + filmstrip).
+- **Eight views:** switch from the View menu/View switcher or shortcuts: Icons (with size zoom),
+  Tiles, Content, List, Details, Columns (Miller columns), Rows and Gallery (large preview + filmstrip).
   Each folder remembers its view, sort, grouping and column widths.
 - **Sort, group, stacks:** click column headers to sort; View → Group by, Stacks (Icons/Tiles) and
   View Options (`View → View options`) control per-folder layout; Settings → Views sets global defaults.

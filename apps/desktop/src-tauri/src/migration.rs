@@ -317,6 +317,8 @@ fn merge_identity_array(path: &str, current: &Value, legacy: &Value) -> Option<V
         "extras.workspaces" => (Some("id"), 20),
         "extras.keybindings" => (Some("action"), 100),
         "extras.viewPresets" => (Some("id"), 30),
+        "extras.pinnedDestinations" => (Some("id"), 30),
+        "extras.recentDestinations" => (None, 12),
         "actions.customActions" => (Some("id"), 1000),
         "nearbyTransfer.allowedDevices" => (None, 100),
         "search.indexedLocations" => (None, 100),
@@ -1043,8 +1045,8 @@ mod tests {
         let mut settings = Settings::default();
         settings.appearance.theme = "dark".into();
         settings.extras.bookmarks = vec![
-            bookmark("bm-1", "project", r"D:\project"),
-            bookmark("bm-2", "libs", r"D:\project\libs"),
+            bookmark("bm-1", "project", r"C:\fixtures\legacy"),
+            bookmark("bm-2", "libs", r"C:\fixtures\legacy\libs"),
         ];
         settings.updates.repository = LEGACY_GITHUB_REPO.into();
         fs::write(legacy.settings_file(), settings.to_json_pretty().unwrap()).unwrap();
@@ -1052,7 +1054,7 @@ mod tests {
         let content = ContentStore::open_at(&legacy.config_dir.join("content.db"));
         content
             .set_tags(
-                &[r"D:\project\explorer-2\pnpm-lock.yaml".to_string()],
+                &[r"C:\fixtures\legacy\explorer-2\pnpm-lock.yaml".to_string()],
                 &["blue".to_string()],
                 &[],
                 false,
@@ -1062,17 +1064,17 @@ mod tests {
 
         fs::write(
             legacy.config_dir.join("favorites.json"),
-            serde_json::json!({"items": [{"id": "fav-1", "path": r"D:\project", "name": "project", "kind": "folder"}]}).to_string(),
+            serde_json::json!({"items": [{"id": "fav-1", "path": r"C:\fixtures\legacy", "name": "project", "kind": "folder"}]}).to_string(),
         )
         .unwrap();
         fs::write(
             legacy.config_dir.join("recents.json"),
-            serde_json::json!({"items": [{"path": r"D:\project", "name": "project", "kind": "folder", "accessedAtMs": 100}]}).to_string(),
+            serde_json::json!({"items": [{"path": r"C:\fixtures\legacy", "name": "project", "kind": "folder", "accessedAtMs": 100}]}).to_string(),
         )
         .unwrap();
         fs::write(
             legacy.config_dir.join("session.json"),
-            serde_json::json!({"windows": {"main": {"tabs": [{"location": {"provider": "local", "path": r"D:\project", "display": r"D:\project"}, "title": "project"}], "activeTabIndex": 0}}}).to_string(),
+            serde_json::json!({"windows": {"main": {"tabs": [{"location": {"provider": "local", "path": r"C:\fixtures\legacy", "display": r"C:\fixtures\legacy"}, "title": "project"}], "activeTabIndex": 0}}}).to_string(),
         )
         .unwrap();
         legacy
@@ -1111,11 +1113,11 @@ mod tests {
 
         let migrated_content = ContentStore::open_at(&current.config_dir.join("content.db"));
         let map = migrated_content.tags_for_paths(
-            &[r"D:\project\explorer-2\pnpm-lock.yaml".to_string()],
+            &[r"C:\fixtures\legacy\explorer-2\pnpm-lock.yaml".to_string()],
             false,
         );
         let tags = map
-            .get(r"D:\project\explorer-2\pnpm-lock.yaml")
+            .get(r"C:\fixtures\legacy\explorer-2\pnpm-lock.yaml")
             .expect("tag assignment migrated");
         assert!(tags.iter().any(|tag| tag.id == "blue"));
         drop(migrated_content);
@@ -1138,7 +1140,7 @@ mod tests {
             &fs::read_to_string(current.config_dir.join("recents.json")).unwrap(),
         )
         .unwrap();
-        assert_eq!(recents["items"][0]["path"], r"D:\project");
+        assert_eq!(recents["items"][0]["path"], r"C:\fixtures\legacy");
     }
 
     #[test]
@@ -1247,7 +1249,7 @@ mod tests {
         current.extras.bookmarks = vec![bookmark("bm-new", "new", r"D:\new")];
         let mut legacy = Settings::default();
         legacy.extras.bookmarks = vec![
-            bookmark("bm-1", "project", r"D:\project"),
+            bookmark("bm-1", "project", r"C:\fixtures\legacy"),
             bookmark("bm-new", "duplicate", r"D:\dup"),
         ];
         legacy.updates.repository = LEGACY_GITHUB_REPO.into();

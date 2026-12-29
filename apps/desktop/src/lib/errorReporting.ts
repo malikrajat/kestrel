@@ -41,11 +41,12 @@ export function installGlobalErrorReporting(): void {
   if (installed || typeof window === "undefined") return;
   installed = true;
   window.addEventListener("error", (event) => {
-    const target = event.target as HTMLElement | null;
-    if (target && target !== (window as unknown as EventTarget) && "src" in target) {
+    const target = event.target;
+    if (target instanceof HTMLElement && "src" in target) {
+      const src = (target as HTMLElement & { src?: unknown }).src;
       reportClientError(
         "resource-error",
-        new Error(`Failed to load resource: ${String((target as HTMLImageElement).src ?? "")}`),
+        new Error(`Failed to load resource: ${String(src ?? "")}`),
         target.tagName.toLowerCase(),
       );
       return;

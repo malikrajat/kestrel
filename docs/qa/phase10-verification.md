@@ -63,4 +63,4 @@
 - Network discovery in the real smoke environment returned normalized `source=timeout` (no LAN SMB server responding); real LAN host/share expansion remains manual QA.
 - Linux interactive desktop checks — GVFS SMB connect via `gio mount`/Connect to Server, GNOME Disks format delegation, USB udisks2 mount/unmount/eject with polkit prompts — require a Linux desktop session and remain manual QA; WSL2 runs cover parsers, argument builders, GVFS path mapping, cloud fixture detection and polling watcher.
 - Portable devices/MTP are intentionally deferred to Phase 14.07 per ADR-008 with the "Open in system file manager" fallback verified in tests/smoke.
-- Remote GitHub Actions run remains pending push (local reproduction only).
+- Local CI reproduction passed; remote GitHub Actions has not yet validated the current uncommitted working tree (history through 1.7.0 is on origin/main).

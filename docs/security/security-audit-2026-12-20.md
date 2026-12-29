@@ -1,6 +1,6 @@
 # Kestrel — Security audit report (2026-12-20)
 
-**Application:** Kestrel 1.6.0 (audited 1.4.0 baseline + 1.5.0 security changes + 1.6.0 sidebar/preview UI changes; Tauri 2 + Rust + React/TypeScript)
+**Application:** Kestrel 2.0.0 (audited 1.4.0 baseline + 1.5.0 security changes + 1.6.0 sidebar/preview UI changes; Tauri 2 + Rust + React/TypeScript)
 **Platforms reviewed:** Windows 11 x64 (primary test host), Linux (code paths reviewed; WSL2 Ubuntu 24.04 test host)
 **Audit type:** Strict pre-deployment source/config/dependency review requested by the owner before recommending installation inside a company. This is an independent developer self-audit plus automated gates — not a third-party penetration test or compliance certification.
 **Scope:** Tauri shell/capabilities/CSP, typed IPC command surface, local filesystem/archive/preview handling, updater, Nearby Transfer, custom actions/plugins, platform integrations, credential handling, dependency supply chain, and the new automatic maintenance/garbage-collection code.
@@ -9,7 +9,7 @@
 
 | Area | Result |
 |---|---|
-| Static security gate (`pnpm verify:security`) | **26 / 26 checks PASS** (`scripts/security-audit.mjs`) |
+| Static security gate (`pnpm verify:security`) | **27 / 27 checks PASS** (`scripts/security-audit.mjs`) |
 | Rust dependency scan (`cargo audit`, RustSec DB loaded 2026-12-20) | **0 vulnerabilities**; 3 unmaintained transitive warnings (`zbus_names`, `zvariant`, `zvariant_derive` pulled in via Tauri/GTK on Linux — no fixed release available, not reachable from app input; accepted/documented) |
 | Frontend production dependencies (`pnpm audit --prod`) | **0 advisories** across 57 production packages |
 | Webview capability surface | Only `core:default` + 9 core window controls; no fs/shell/http/process/dialog/clipboard/opener permissions |
@@ -26,7 +26,7 @@
 2. Traced untrusted input flows: filenames/paths, archive entries, preview HTML/Markdown/SVG, update manifests/assets, Nearby Transfer frames/manifests, settings/actions/plugins JSON, and webview IPC parameters.
 3. Verified path-traversal, command-argument, shell-injection, sanitizer, archive zip-slip/bomb/symlink, update digest/URL/host, Nearby pairing/TLS and credential-handling controls in source and existing tests.
 4. Ran automated gates and dependency audits:
-   - `node scripts/security-audit.mjs` — 26 checks PASS
+   - `node scripts/security-audit.mjs` — 27 checks PASS
    - `cargo audit` — 0 vulnerabilities; 3 unmaintained transitive warnings (accepted)
    - `pnpm audit --prod --json` — 0 advisories
    - `cargo test --workspace`, desktop/unit tests, Biome and TypeScript checks (final results recorded at the end of §8 and in the plan progress log).
@@ -44,7 +44,7 @@ All findings below were fixed in the working tree (uncommitted per repository po
 | **KA-2026-04** | **Medium** | `kestrel-power::set_plugin_enabled(plugins_dir, plugin_id, enabled)` joined `plugin_id` without validating it. | A crafted id containing `..`/separators could rewrite a `plugin.json` outside the plugins directory (path traversal limited to files named `plugin.json`). | Added the same `is_valid_id` validation used by the other plugin commands; added traversal rejection test. |
 | **KA-2026-05** | **Medium** | Plugin stdout/stderr capture used `fs::read(path)` before truncating to 64 KiB. | A malicious plugin could write a multi-GB output file and exhaust app memory/disk before the cap was applied. | Output is now read through `.take(64 KiB)`; added bounded-reader test. |
 | **KA-2026-06** | **Low** | `apply_desktop_ini_icon` inserted `icon_path` into `desktop.ini` without rejecting CR/LF/NUL. | Malformed path could inject extra INI lines into an app-generated `desktop.ini` (Windows filenames normally block this). | Reject control characters in `icon_path`; INI writing remains line-preserving for unrelated keys. |
-| **KA-2026-07** | **Low / hygiene** | `Open With`/editor batch handling, plugin output, keyring and `desktop.ini` review also prompted static gate expansion: frontend secret scan, no-manual-`cmd.exe` wrapper scan, Windows Open With allowlist scan, keyring IPC scan. | Future regressions could silently reopen fixed issues. | Added checks to `scripts/security-audit.mjs` (21 → 26 checks) and `security_tests.rs`. |
+| **KA-2026-07** | **Low / hygiene** | `Open With`/editor batch handling, plugin output, keyring and `desktop.ini` review also prompted static gate expansion: frontend secret scan, no-manual-`cmd.exe` wrapper scan, Windows Open With allowlist scan, keyring IPC scan. | Future regressions could silently reopen fixed issues. | Added checks to `scripts/security-audit.mjs` (21 → 27 checks) and `security_tests.rs`. |
 
 ### Confirmed secure controls (no change needed)
 
@@ -73,7 +73,7 @@ $ pnpm audit --prod --json
     {"metadata":{"vulnerabilities":{"info":0,"low":0,"moderate":0,"high":0,"critical":0},"dependencies":57}}
 
 $ node scripts/security-audit.mjs
-    SECURITY_AUDIT_OK (26 checks)
+    SECURITY_AUDIT_OK (27 checks)
 ```
 
 The three RustSec warnings are unmaintained-crate notices for transitive GTK/zbus dependencies on Linux with no fixed upgrade path; they are not vulnerability advisories and the affected crates are not exposed to app input. `cargo-deny`/Dependabot configuration and the CycloneDX SBOM remain part of the repository; `cargo-deny` is not installed on this Windows host (CI installs/runs it).
@@ -119,7 +119,7 @@ These are documented rather than hidden; they matter for enterprise acceptance d
 
 ## 8. Verification evidence (2026-12-20)
 
-- Static security gate: `node scripts/security-audit.mjs` — **SECURITY_AUDIT_OK (26 checks)**.
+- Static security gate: `node scripts/security-audit.mjs` — **SECURITY_AUDIT_OK (27 checks)**.
 - Dependency scans: `cargo audit` — **0 vulnerabilities** (3 allowed unmaintained warnings); `pnpm audit --prod` — **0 advisories** (57 production packages).
 - Frontend: `pnpm exec biome check .` — **279 files clean**; `pnpm --filter @kestrel/desktop typecheck` — clean; `pnpm --filter @kestrel/desktop test` — **46 files / 267 tests passed**; `pnpm --filter @kestrel/desktop build` — production build succeeded; Playwright `pnpm --filter @kestrel/desktop test:e2e` — **52 passed, 6 skipped gated benchmarks, 1 a11y timeout flake that passed standalone (17.9 s), and 2 pre-existing host visual-snapshot comparator failures** (`Class constructor Inflate cannot be invoked without 'new'`, documented host Node issue from earlier releases).
 - Windows Rust: `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets -- -D warnings` — clean; `cargo test --workspace --no-fail-fast` — **392 passed, 0 failed, 2 ignored** (including new maintenance, plugin, Open With, editor batch-injection, metadata-cache, undo-expiry, archive-temp and Nearby-job-cap tests).

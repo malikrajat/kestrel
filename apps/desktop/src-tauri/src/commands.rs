@@ -81,7 +81,7 @@ pub struct AppState {
     pub paths: AppPaths,
     pub recovery: RwLock<Option<RecoveryNote>>,
     pub cancel_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    pub browser: BrowserDataStore,
+    pub browser: Arc<BrowserDataStore>,
     /// SQLite-backed per-folder view preferences (Phase 3).
     pub view_memory: ViewMemoryStore,
     /// Native icon and thumbnail caches (Phase 3).
@@ -113,17 +113,23 @@ pub struct AppState {
     pub archive: Arc<kestrel_archive::ArchiveService>,
     /// Phase 12 Nearby Transfer discovery/pairing/transfer service.
     pub nearby: Arc<crate::nearby_service::NearbyService>,
+    /// Phase 15 universal volume browser/session manager.
+    pub volume: Arc<kestrel_volume::VolumeManager>,
 }
 
 impl AppState {
-    pub fn new(store: SettingsStore, paths: AppPaths, recovery: Option<RecoveryNote>) -> Self {
+    pub fn new(
+        store: SettingsStore,
+        paths: AppPaths,
+        recovery: Option<RecoveryNote>,
+    ) -> Result<Self, KestrelError> {
         let store = Arc::new(store);
         let initial_settings = store.get();
         let nearby = Arc::new(crate::nearby_service::NearbyService::new(
             &paths,
             &initial_settings,
-        ));
-        let browser = BrowserDataStore::load(&paths);
+        )?);
+        let browser = Arc::new(BrowserDataStore::load(&paths));
         let view_memory = ViewMemoryStore::open(&paths);
         let content = Arc::new(ContentStore::open(&paths));
         let search = SearchService::new(paths.clone(), Arc::clone(&store), Arc::clone(&content));
@@ -137,13 +143,16 @@ impl AppState {
         let journal_trait: Arc<dyn OperationJournal> = operation_journal.clone();
         let settings = store.get();
         let archive = crate::phase11::new_archive_service(&paths.cache_dir);
-        let operations = Arc::new(OperationEngine::new(EngineConfig {
+        let volume = crate::phase15::build_volume_manager(&paths);
+        crate::phase15::clear_volume_staging_dir(&paths);
+        let operations = Arc::new(OperationEngine::try_new(EngineConfig {
             event_sink: None,
             journal: Some(journal_trait),
             elevation: Some(Arc::new(DesktopElevationRunner)),
             fault_injector: None,
             archive: Some(Arc::clone(&archive)),
-        }));
+            volume: Some(Arc::clone(&volume)),
+        })?);
         operations.set_default_transfer_flags(TransferFlags {
             preserve_timestamps: settings.operations.preserve_timestamps,
             verify_copy: settings.operations.verify_copy,
@@ -155,7 +164,7 @@ impl AppState {
             Some(recovery_info)
         };
         let phase10 = Arc::new(Phase10Store::load(&paths));
-        Self {
+        Ok(Self {
             store,
             paths,
             recovery: RwLock::new(recovery),
@@ -177,7 +186,8 @@ impl AppState {
             phase10,
             archive,
             nearby,
-        }
+            volume,
+        })
     }
 
     /// Releases background work on application shutdown: cancels activity
@@ -190,6 +200,7 @@ impl AppState {
         self.cancel_flags.lock().clear();
         self.watchers.lock().clear();
         self.search.shutdown();
+        self.volume.close_all();
         crate::maintenance::run_shutdown_maintenance(self);
         // Start listener teardown on the async runtime and wait briefly so the
         // process exits with sockets/tasks already aborted.
@@ -208,6 +219,7 @@ impl Drop for AppState {
     fn drop(&mut self) {
         let root = self.archive.temp_root().to_path_buf();
         let _ = std::fs::remove_dir_all(root);
+        crate::phase15::clear_volume_staging_dir(&self.paths);
     }
 }
 
@@ -1009,24 +1021,14 @@ fn build_file_properties(
         .remove(path_text);
     let mut portable_present = false;
     if portable_sync {
-        #[cfg(windows)]
-        let portable_value = kestrel_platform_win::read_portable_metadata(path, "kestrel.tags")
-            .ok()
-            .flatten();
-        #[cfg(not(windows))]
-        let portable_value = kestrel_platform_linux::read_portable_metadata(path, "kestrel.tags")
-            .ok()
-            .flatten();
+        let portable_value =
+            crate::content_store::platform_read_portable_metadata(path, "kestrel.tags")
+                .ok()
+                .flatten();
         portable_present = portable_value.is_some();
         if comments.is_none() {
-            #[cfg(windows)]
             let portable_comments =
-                kestrel_platform_win::read_portable_metadata(path, "kestrel.comments")
-                    .ok()
-                    .flatten();
-            #[cfg(not(windows))]
-            let portable_comments =
-                kestrel_platform_linux::read_portable_metadata(path, "kestrel.comments")
+                crate::content_store::platform_read_portable_metadata(path, "kestrel.comments")
                     .ok()
                     .flatten();
             comments = portable_comments.filter(|value| !value.trim().is_empty());
@@ -1102,7 +1104,18 @@ pub struct FileAttributesPatch {
 }
 
 #[tauri::command]
-pub fn update_file_attributes(
+pub async fn update_file_attributes(
+    path: String,
+    patch: FileAttributesPatch,
+) -> Result<FileAttributesInfo, KestrelError> {
+    tokio::task::spawn_blocking(move || update_file_attributes_blocking(path, patch))
+        .await
+        .map_err(|error| {
+            KestrelError::internal("File attributes task failed.").with_detail(error.to_string())
+        })?
+}
+
+fn update_file_attributes_blocking(
     path: String,
     patch: FileAttributesPatch,
 ) -> Result<FileAttributesInfo, KestrelError> {
@@ -1144,7 +1157,7 @@ pub fn update_file_attributes(
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         if patch.hidden.is_some() {
             return Err(KestrelError::unsupported(
-                "Hidden attributes are not available on Linux; names starting with a dot are hidden.",
+                "The hidden flag cannot be changed through Kestrel on macOS/Linux; names starting with a dot are hidden.",
             ));
         }
         if patch.system.is_some() || patch.archive.is_some() {
@@ -1323,21 +1336,86 @@ pub fn open_with_chooser(path: String) -> Result<(), KestrelError> {
     crate::platform_bridge::platform().open_with_chooser(Path::new(&path))
 }
 
+/// Validates the explicit "Other…" program chosen for Open With. Only an
+/// absolute, existing executable file is accepted (never a bare command or
+/// shell template).
+fn validate_program_path(program: &str, path: &str) -> Result<(), KestrelError> {
+    let trimmed = program.trim();
+    if trimmed.is_empty()
+        || trimmed != program
+        || trimmed.len() > 4096
+        || trimmed.chars().any(|ch| ch.is_control())
+    {
+        return Err(KestrelError::invalid_input(
+            "Choose a valid program executable.",
+        ));
+    }
+    if path.trim().is_empty() {
+        return Err(KestrelError::invalid_input("A path is required."));
+    }
+    let program_path = Path::new(trimmed);
+    if !program_path.is_absolute() || !program_path.is_file() {
+        return Err(KestrelError::not_found(
+            "The selected program was not found. Choose an executable file.",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let executable = program_path
+            .metadata()
+            .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false);
+        if !executable {
+            return Err(KestrelError::invalid_input(
+                "The selected file is not an executable program.",
+            ));
+        }
+    }
+    #[cfg(windows)]
+    {
+        let extension = program_path
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if !matches!(extension.as_str(), "exe" | "com" | "bat" | "cmd") {
+            return Err(KestrelError::invalid_input(
+                "Choose an executable program (.exe, .com, .bat or .cmd).",
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn open_with_program(program: String, path: String) -> Result<(), KestrelError> {
+    validate_program_path(&program, &path)?;
     crate::platform_bridge::platform().open_with_program(Path::new(&program), Path::new(&path))
 }
 
 #[tauri::command]
-pub fn list_new_templates() -> Vec<NewTemplate> {
-    #[cfg(windows)]
-    {
-        kestrel_platform_win::list_new_templates()
-    }
-    #[cfg(not(windows))]
-    {
-        kestrel_platform_linux::list_new_templates()
-    }
+pub async fn list_new_templates() -> Vec<NewTemplate> {
+    tokio::task::spawn_blocking(|| {
+        #[cfg(windows)]
+        {
+            kestrel_platform_win::list_new_templates()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            kestrel_platform_linux::list_new_templates()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            kestrel_platform_macos::list_new_templates()
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        {
+            Vec::new()
+        }
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -1357,7 +1435,15 @@ pub fn open_native_properties(
 /// Line-based safe update of a folder's `desktop.ini` IconResource entry.
 /// Preserves unrelated sections and keys; never used implicitly.
 #[tauri::command]
-pub fn apply_desktop_ini_icon(folder: String, icon_path: String) -> Result<(), KestrelError> {
+pub async fn apply_desktop_ini_icon(folder: String, icon_path: String) -> Result<(), KestrelError> {
+    tokio::task::spawn_blocking(move || apply_desktop_ini_icon_blocking(folder, icon_path))
+        .await
+        .map_err(|error| {
+            KestrelError::internal("Desktop.ini update task failed.").with_detail(error.to_string())
+        })?
+}
+
+fn apply_desktop_ini_icon_blocking(folder: String, icon_path: String) -> Result<(), KestrelError> {
     if icon_path.contains(['\r', '\n', '\0']) {
         return Err(KestrelError::invalid_input(
             "The icon path contains invalid characters.",
@@ -1478,7 +1564,9 @@ pub async fn update_settings(
     apply_settings_side_effects(&state, &updated);
     let nearby = Arc::clone(&state.nearby);
     let config_settings = updated.clone();
-    let _ = nearby.apply_settings(&config_settings).await;
+    if let Err(error) = nearby.apply_settings(&config_settings).await {
+        tracing::warn!(%error, "could not apply Nearby Transfer settings");
+    }
     Ok(updated)
 }
 
@@ -1491,7 +1579,9 @@ pub async fn reset_settings(
     apply_settings_side_effects(&state, &updated);
     let nearby = Arc::clone(&state.nearby);
     let config_settings = updated.clone();
-    let _ = nearby.apply_settings(&config_settings).await;
+    if let Err(error) = nearby.apply_settings(&config_settings).await {
+        tracing::warn!(%error, "could not apply Nearby Transfer settings");
+    }
     Ok(updated)
 }
 
@@ -1618,11 +1708,42 @@ fn platform_start_drag_out(
         kestrel_platform_linux::start_drag_out_with_effects(&gtk_window, paths, allow_move)?;
         Ok("started".to_string())
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        for path in paths {
+            if !path.exists() {
+                return Err(
+                    KestrelError::not_found("The selected item no longer exists.")
+                        .with_location(path.display().to_string()),
+                );
+            }
+        }
+        let options = drag::Options {
+            mode: if allow_move {
+                drag::DragMode::Move
+            } else {
+                drag::DragMode::Copy
+            },
+            ..drag::Options::default()
+        };
+        drag::start_drag(
+            window,
+            drag::DragItem::Files(paths.to_vec()),
+            drag::Image::Raw(include_bytes!("../icons/32x32.png").to_vec()),
+            |_result, _position| {},
+            options,
+        )
+        .map_err(|error| {
+            KestrelError::internal("Could not start the native macOS drag.")
+                .with_detail(error.to_string())
+        })?;
+        Ok("started".to_string())
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = (window, paths, allow_move);
         Err(KestrelError::unsupported(
-            "Drag-out is supported on Windows and Linux only.",
+            "Drag-out is supported on Windows, Linux and macOS only.",
         ))
     }
 }
@@ -1653,41 +1774,61 @@ pub fn start_drag_out(
 
 /// Reads files + cut/copy state from the OS clipboard (Phase 4, 4.05).
 #[tauri::command]
-pub fn get_clipboard_files() -> Result<ClipboardPayload, KestrelError> {
-    #[cfg(windows)]
-    {
-        kestrel_platform_win::get_clipboard_payload()
-    }
-    #[cfg(target_os = "linux")]
-    {
-        kestrel_platform_linux::get_clipboard_payload()
-    }
-    #[cfg(not(any(windows, target_os = "linux")))]
-    {
-        Err(KestrelError::unsupported(
-            "Clipboard interop is supported on Windows and Linux only.",
-        ))
-    }
+pub async fn get_clipboard_files() -> Result<ClipboardPayload, KestrelError> {
+    tokio::task::spawn_blocking(|| {
+        #[cfg(windows)]
+        {
+            kestrel_platform_win::get_clipboard_payload()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            kestrel_platform_linux::get_clipboard_payload()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            kestrel_platform_macos::get_clipboard_payload()
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        {
+            Err(KestrelError::unsupported(
+                "Clipboard interop is supported on Windows, Linux and macOS only.",
+            ))
+        }
+    })
+    .await
+    .map_err(|error| {
+        KestrelError::internal("Clipboard read task failed.").with_detail(error.to_string())
+    })?
 }
 
 /// Writes files + cut/copy state to the OS clipboard (Phase 4, 4.05).
 #[tauri::command]
-pub fn set_clipboard_files(payload: ClipboardPayload) -> Result<(), KestrelError> {
-    #[cfg(windows)]
-    {
-        kestrel_platform_win::set_clipboard_payload(&payload)
-    }
-    #[cfg(target_os = "linux")]
-    {
-        kestrel_platform_linux::set_clipboard_payload(&payload)
-    }
-    #[cfg(not(any(windows, target_os = "linux")))]
-    {
-        let _ = payload;
-        Err(KestrelError::unsupported(
-            "Clipboard interop is supported on Windows and Linux only.",
-        ))
-    }
+pub async fn set_clipboard_files(payload: ClipboardPayload) -> Result<(), KestrelError> {
+    tokio::task::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            kestrel_platform_win::set_clipboard_payload(&payload)
+        }
+        #[cfg(target_os = "linux")]
+        {
+            kestrel_platform_linux::set_clipboard_payload(&payload)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            kestrel_platform_macos::set_clipboard_payload(&payload)
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        {
+            let _ = payload;
+            Err(KestrelError::unsupported(
+                "Clipboard interop is supported on Windows, Linux and macOS only.",
+            ))
+        }
+    })
+    .await
+    .map_err(|error| {
+        KestrelError::internal("Clipboard write task failed.").with_detail(error.to_string())
+    })?
 }
 
 /// Returns a stable volume identifier for a path (Phase 4 drag modifiers).
@@ -1704,11 +1845,15 @@ pub fn get_volume_key(path: String) -> Result<String, KestrelError> {
     {
         Ok(kestrel_platform_linux::volume_key(Path::new(&path)))
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        Ok(kestrel_platform_macos::volume_key(Path::new(&path)))
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = path;
         Err(KestrelError::unsupported(
-            "Volume detection is supported on Windows and Linux only.",
+            "Volume detection is supported on Windows, Linux and macOS only.",
         ))
     }
 }
@@ -1755,11 +1900,37 @@ pub struct BrowserBootstrap {
     pub session: Option<WindowSession>,
 }
 
+/// Probes a recent item's existence without letting network/removable paths
+/// block a UI-adjacent call. Returns `None` when the path is on a share or
+/// non-fixed volume (the UI treats unknown as present rather than missing).
+fn recent_path_exists(path: &str) -> Option<bool> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Some(false);
+    }
+    let path = Path::new(trimmed);
+    #[cfg(windows)]
+    if !kestrel_platform_win::is_fixed_local_path(path) {
+        return None;
+    }
+    #[cfg(not(windows))]
+    {
+        if trimmed.starts_with("//")
+            || trimmed.contains("/gvfs/")
+            || trimmed.starts_with("/run/user/")
+            || trimmed.starts_with("/net/")
+        {
+            return None;
+        }
+    }
+    Some(path.exists())
+}
+
 fn recents_with_existence(items: Vec<RecentItem>) -> Vec<RecentItem> {
     items
         .into_iter()
         .map(|mut item| {
-            item.exists = Some(Path::new(&item.path).exists());
+            item.exists = recent_path_exists(&item.path);
             item
         })
         .collect()
@@ -1767,7 +1938,11 @@ fn recents_with_existence(items: Vec<RecentItem>) -> Vec<RecentItem> {
 
 #[tauri::command]
 pub fn get_browser_bootstrap(state: State<'_, AppState>, window_label: String) -> BrowserBootstrap {
-    let recents = recents_with_existence(state.browser.recents());
+    // This command runs on the UI thread: keep it strictly to in-memory state
+    // and cheap environment lookups. Recent existence checks and drive/root
+    // enumeration are hydrated asynchronously via `get_recents` and
+    // `get_browser_roots` so an unreachable share/WSL path or slow drive can
+    // never hold the startup loader.
     // "Restore previous session" gates the main window's startup restore; secondary
     // windows created during this run always receive their freshly seeded session.
     let restore_enabled = state.store.get().general.restore_session;
@@ -1780,18 +1955,30 @@ pub fn get_browser_bootstrap(state: State<'_, AppState>, window_label: String) -
         platform: std::env::consts::OS.to_string(),
         home: path_rules::home_dir().unwrap_or_default(),
         standard_locations: standard_locations(),
-        roots: platform_list_roots(),
+        roots: Vec::new(),
         favorites: state.browser.favorites(),
-        recents,
+        recents: state.browser.recents(),
         session,
     }
+}
+
+/// Enumerates drive/mount roots off the UI thread; the browser store hydrates
+/// them after first paint so slow or disconnected drives never delay startup.
+#[tauri::command]
+pub async fn get_browser_roots() -> Vec<RootInfo> {
+    tokio::task::spawn_blocking(platform_list_roots)
+        .await
+        .unwrap_or_default()
 }
 
 /// Normalizes user-entered path text (including `~`, `file://`, Windows
 /// separators, archive URIs and archive files) and validates that it points to
 /// an existing folder or archive.
 #[tauri::command]
-pub fn resolve_path_input(input: String) -> Result<LocationRef, KestrelError> {
+pub fn resolve_path_input(
+    state: State<'_, AppState>,
+    input: String,
+) -> Result<LocationRef, KestrelError> {
     let mut effective = input.trim().to_string();
     let raw_lower = effective.to_ascii_lowercase();
     if raw_lower.starts_with("shell:") {
@@ -1823,6 +2010,23 @@ pub fn resolve_path_input(input: String) -> Result<LocationRef, KestrelError> {
             KestrelError::not_found("That standard folder does not exist.")
                 .with_location(path.display().to_string()),
         );
+    }
+    if trimmed
+        .to_ascii_lowercase()
+        .starts_with("kestrel://volume/")
+    {
+        let location = LocationRef::parse_uri(trimmed)
+            .ok_or_else(|| KestrelError::invalid_input("The volume location URI is not valid."))?;
+        if location.provider != ProviderKind::Volume {
+            return Err(KestrelError::invalid_input(
+                "The location URI is not a volume path.",
+            ));
+        }
+        let (session, inner) = state
+            .volume
+            .session_for_location(&location)
+            .map_err(|error| error.to_kestrel())?;
+        return Ok(session.location(&inner));
     }
     if trimmed.starts_with("kestrel://archive/") {
         let location = LocationRef::parse_uri(trimmed)
@@ -2029,15 +2233,24 @@ pub async fn list_child_folders(
 
 /// Opens a local item with the default OS application and records it in recents.
 #[tauri::command]
-pub fn open_item(state: State<'_, AppState>, path: String) -> Result<(), KestrelError> {
+pub async fn open_item(state: State<'_, AppState>, path: String) -> Result<(), KestrelError> {
     let path_buf = PathBuf::from(&path);
-    platform_open_with_default_app(&path_buf)?;
+    tokio::task::spawn_blocking(move || platform_open_with_default_app(&path_buf))
+        .await
+        .map_err(|error| {
+            KestrelError::internal("Open item task failed.").with_detail(error.to_string())
+        })??;
     let settings = state.store.get();
     if settings.recents.track_recent_files {
         let name = path_rules::display_name_for_path(&path);
-        if let Err(error) = state.browser.add_recent("file", &path, &name) {
-            tracing::warn!(%error, "could not record recent file");
-        }
+        let browser = Arc::clone(&state.browser);
+        let recent_path = path.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Err(error) = browser.add_recent("file", &recent_path, &name) {
+                tracing::warn!(%error, "could not record recent file");
+            }
+        })
+        .await;
     }
     Ok(())
 }
@@ -2056,86 +2269,121 @@ pub fn set_favorites(
 }
 
 #[tauri::command]
-pub fn get_recents(state: State<'_, AppState>) -> Vec<RecentItem> {
-    recents_with_existence(state.browser.recents())
+pub async fn get_recents(state: State<'_, AppState>) -> Result<Vec<RecentItem>, KestrelError> {
+    let browser = Arc::clone(&state.browser);
+    tokio::task::spawn_blocking(move || recents_with_existence(browser.recents()))
+        .await
+        .map_err(|error| {
+            KestrelError::internal("Recent items task failed.").with_detail(error.to_string())
+        })
 }
 
 #[tauri::command]
-pub fn record_recent(
+pub async fn record_recent(
     state: State<'_, AppState>,
     kind: String,
     path: String,
     name: String,
 ) -> Result<Vec<RecentItem>, KestrelError> {
-    if !state.store.get().recents.track_recent_files {
-        return Ok(recents_with_existence(state.browser.recents()));
-    }
-    let items = state.browser.add_recent(&kind, &path, &name)?;
-    Ok(recents_with_existence(items))
+    let track = state.store.get().recents.track_recent_files;
+    let browser = Arc::clone(&state.browser);
+    tokio::task::spawn_blocking(move || {
+        if !track {
+            return Ok(recents_with_existence(browser.recents()));
+        }
+        let items = browser.add_recent(&kind, &path, &name)?;
+        Ok(recents_with_existence(items))
+    })
+    .await
+    .map_err(|error| {
+        KestrelError::internal("Recent items task failed.").with_detail(error.to_string())
+    })?
 }
 
 #[tauri::command]
-pub fn remove_recent(
+pub async fn remove_recent(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<Vec<RecentItem>, KestrelError> {
-    let items = state.browser.remove_recent(&path)?;
-    Ok(recents_with_existence(items))
+    let browser = Arc::clone(&state.browser);
+    tokio::task::spawn_blocking(move || {
+        let items = browser.remove_recent(&path)?;
+        Ok(recents_with_existence(items))
+    })
+    .await
+    .map_err(|error| {
+        KestrelError::internal("Recent items task failed.").with_detail(error.to_string())
+    })?
 }
 
 #[tauri::command]
-pub fn clear_recents(state: State<'_, AppState>) -> Result<Vec<RecentItem>, KestrelError> {
-    state.browser.clear_recents()?;
-    Ok(Vec::new())
+pub async fn clear_recents(state: State<'_, AppState>) -> Result<Vec<RecentItem>, KestrelError> {
+    let browser = Arc::clone(&state.browser);
+    tokio::task::spawn_blocking(move || {
+        browser.clear_recents()?;
+        Ok(Vec::new())
+    })
+    .await
+    .map_err(|error| {
+        KestrelError::internal("Recent items task failed.").with_detail(error.to_string())
+    })?
 }
 
 /// Replaces the set of watched folders for a window (each local tab folder).
 #[tauri::command]
-pub fn set_watched_paths(
+pub async fn set_watched_paths(
     app: AppHandle,
     state: State<'_, AppState>,
     window_label: String,
     paths: Vec<String>,
 ) -> Result<(), KestrelError> {
-    let mut handles: Vec<Box<dyn WatchHandle>> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for path in paths.into_iter().take(24) {
-        if path.is_empty() || !seen.insert(path.clone()) {
-            continue;
+    let label_for_task = window_label.clone();
+    let handles = tokio::task::spawn_blocking(move || {
+        let mut handles: Vec<Box<dyn WatchHandle>> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for path in paths.into_iter().take(24) {
+            if path.is_empty() || !seen.insert(path.clone()) {
+                continue;
+            }
+            if !Path::new(&path).is_dir() {
+                continue;
+            }
+            let emit_label = label_for_task.clone();
+            let app_for_cb = app.clone();
+            let network_path = if cfg!(windows) {
+                path.starts_with(r"\\")
+            } else {
+                path.contains("/gvfs/")
+            };
+            let watched = if network_path {
+                // Network/UNC/GVFS FUSE folders use the bounded polling fallback.
+                watch_directory_polling(
+                    LocationRef::local(&path),
+                    Duration::from_secs(2),
+                    move |event| {
+                        let _ = app_for_cb.emit_to(&emit_label, "directory-changed", &event);
+                    },
+                )
+            } else {
+                watch_directory(
+                    LocationRef::local(&path),
+                    Duration::from_millis(150),
+                    move |event| {
+                        let _ = app_for_cb.emit_to(&emit_label, "directory-changed", &event);
+                    },
+                )
+            };
+            match watched {
+                Ok(handle) => handles.push(handle),
+                Err(error) => tracing::warn!(%error, path = %path, "could not watch folder"),
+            }
         }
-        if !Path::new(&path).is_dir() {
-            continue;
-        }
-        let emit_label = window_label.clone();
-        let app_for_cb = app.clone();
-        let network_path = if cfg!(windows) {
-            path.starts_with(r"\\")
-        } else {
-            path.contains("/gvfs/")
-        };
-        let watched = if network_path {
-            // Network/UNC/GVFS FUSE folders use the bounded polling fallback.
-            watch_directory_polling(
-                LocationRef::local(&path),
-                Duration::from_secs(2),
-                move |event| {
-                    let _ = app_for_cb.emit_to(&emit_label, "directory-changed", &event);
-                },
-            )
-        } else {
-            watch_directory(
-                LocationRef::local(&path),
-                Duration::from_millis(150),
-                move |event| {
-                    let _ = app_for_cb.emit_to(&emit_label, "directory-changed", &event);
-                },
-            )
-        };
-        match watched {
-            Ok(handle) => handles.push(handle),
-            Err(error) => tracing::warn!(%error, path = %path, "could not watch folder"),
-        }
-    }
+        handles
+    })
+    .await
+    .map_err(|error| {
+        KestrelError::internal("Folder watcher task failed.").with_detail(error.to_string())
+    })?;
     let mut registry = state.watchers.lock();
     let old = registry.remove(&window_label);
     drop(old);
@@ -2144,6 +2392,16 @@ pub fn set_watched_paths(
 }
 
 fn build_kestrel_window(app: &AppHandle, label: &str) -> Result<(), KestrelError> {
+    #[cfg(target_os = "macos")]
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+        .title("Kestrel")
+        .inner_size(1280.0, 800.0)
+        .min_inner_size(720.0, 520.0)
+        .decorations(true)
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .center();
+    #[cfg(not(target_os = "macos"))]
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title("Kestrel")
         .inner_size(1280.0, 800.0)
@@ -2415,9 +2673,9 @@ pub async fn check_for_update(
             "update check finished"
         );
     }
-    let mut next = state.store.get();
-    next.updates.last_checked_ms = Some(result.checked_at_ms);
-    if let Err(error) = state.store.update(next) {
+    if let Err(error) = state.store.modify(|next| {
+        next.updates.last_checked_ms = Some(result.checked_at_ms);
+    }) {
         tracing::warn!(%error, "could not persist the last update check time");
     }
     Ok(result)
@@ -2456,6 +2714,7 @@ pub async fn download_update(
                 path = %download.path,
                 bytes = download.bytes,
                 digest_verified = download.digest_verified,
+                signature_verified = download.signature_verified,
                 "update downloaded"
             );
         }
@@ -2577,7 +2836,22 @@ pub async fn get_preview(
     let options = preview_options_from_settings(&settings);
     let limit = preview_cache_limit_bytes(&settings);
     let archive_entry = kestrel_archive::parse_archive_entry_id(&path);
+    let volume_entry = path.starts_with("volume-entry:");
+    let volume = Arc::clone(&state.volume);
+    let staging_root = state.paths.cache_dir.join("volume-staging");
     let result = tokio::task::spawn_blocking(move || -> Result<PreviewDocument, KestrelError> {
+        let cancel = || flag.load(Ordering::SeqCst);
+        if volume_entry {
+            return Ok(crate::phase15::preview_volume_entry(
+                &volume,
+                &path,
+                &service,
+                &options,
+                limit,
+                &cancel,
+                &staging_root,
+            ));
+        }
         let target_path = if let Some((location_path, inner)) = archive_entry {
             let archive_path = kestrel_archive::ArchivePath::parse(&location_path)?;
             archive
@@ -2587,7 +2861,6 @@ pub async fn get_preview(
         } else {
             path.clone()
         };
-        let cancel = || flag.load(Ordering::SeqCst);
         Ok(service.preview(&target_path, &options, &cancel, limit))
     })
     .await;
@@ -2695,8 +2968,15 @@ pub fn cancel_search(state: State<'_, AppState>, request_id: String) -> bool {
 }
 
 #[tauri::command]
-pub fn get_index_status(state: State<'_, AppState>) -> IndexStatusResponse {
-    state.search.status()
+pub async fn get_index_status(
+    state: State<'_, AppState>,
+) -> Result<IndexStatusResponse, KestrelError> {
+    let search = Arc::clone(&state.search);
+    tokio::task::spawn_blocking(move || search.status())
+        .await
+        .map_err(|error| {
+            KestrelError::internal("Search status task failed.").with_detail(error.to_string())
+        })
 }
 
 #[tauri::command]
@@ -2741,8 +3021,15 @@ pub fn clear_index(state: State<'_, AppState>) -> Result<IndexStatusResponse, Ke
 }
 
 #[tauri::command]
-pub fn list_smart_folders(state: State<'_, AppState>) -> Vec<SmartFolder> {
-    state.search.list_smart_folders()
+pub async fn list_smart_folders(
+    state: State<'_, AppState>,
+) -> Result<Vec<SmartFolder>, KestrelError> {
+    let search = Arc::clone(&state.search);
+    tokio::task::spawn_blocking(move || search.list_smart_folders())
+        .await
+        .map_err(|error| {
+            KestrelError::internal("Smart folders task failed.").with_detail(error.to_string())
+        })
 }
 
 #[tauri::command]
@@ -2791,8 +3078,15 @@ pub fn import_smart_folders(
 }
 
 #[tauri::command]
-pub fn list_recent_searches(state: State<'_, AppState>) -> Vec<RecentSearch> {
-    state.search.list_recent_searches()
+pub async fn list_recent_searches(
+    state: State<'_, AppState>,
+) -> Result<Vec<RecentSearch>, KestrelError> {
+    let search = Arc::clone(&state.search);
+    tokio::task::spawn_blocking(move || search.list_recent_searches())
+        .await
+        .map_err(|error| {
+            KestrelError::internal("Recent searches task failed.").with_detail(error.to_string())
+        })
 }
 
 #[tauri::command]
@@ -2814,8 +3108,15 @@ pub fn clear_recent_searches(state: State<'_, AppState>) -> Vec<RecentSearch> {
 }
 
 #[tauri::command]
-pub fn get_gallery_sources(state: State<'_, AppState>) -> Vec<GallerySource> {
-    state.search.gallery_sources()
+pub async fn get_gallery_sources(
+    state: State<'_, AppState>,
+) -> Result<Vec<GallerySource>, KestrelError> {
+    let search = Arc::clone(&state.search);
+    tokio::task::spawn_blocking(move || search.gallery_sources())
+        .await
+        .map_err(|error| {
+            KestrelError::internal("Gallery sources task failed.").with_detail(error.to_string())
+        })
 }
 
 #[tauri::command]
@@ -2857,8 +3158,10 @@ pub fn get_platform_capabilities() -> PlatformCapabilities {
 }
 
 #[tauri::command]
-pub fn get_system_appearance() -> SystemAppearance {
-    platform_bridge::platform().system_appearance()
+pub async fn get_system_appearance() -> SystemAppearance {
+    tokio::task::spawn_blocking(|| platform_bridge::platform().system_appearance())
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -2944,8 +3247,41 @@ pub fn invalidate_shell_menu_cache(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-pub fn list_terminals() -> Vec<TerminalInfo> {
-    platform_bridge::platform().list_terminals()
+pub async fn list_terminals() -> Vec<TerminalInfo> {
+    tokio::task::spawn_blocking(|| platform_bridge::platform().list_terminals())
+        .await
+        .unwrap_or_default()
+}
+
+/// Resolves the terminal to launch. A webview-supplied override must match one
+/// of the currently detected terminals (id, kind or name); arbitrary executable
+/// paths from IPC are rejected. The user-configured settings override is still
+/// honored when no IPC override is supplied.
+fn resolve_terminal_override(
+    override_id: Option<String>,
+    setting_override: &str,
+    terminals: &[TerminalInfo],
+) -> Result<Option<String>, KestrelError> {
+    if let Some(requested) = override_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        let lower = requested.to_ascii_lowercase();
+        let known = terminals.iter().any(|terminal| {
+            terminal.available
+                && (terminal.id.eq_ignore_ascii_case(&requested)
+                    || terminal.kind.eq_ignore_ascii_case(&lower)
+                    || terminal.name.eq_ignore_ascii_case(&requested))
+        });
+        if !known {
+            return Err(KestrelError::invalid_input(
+                "That terminal is not available on this computer.",
+            ));
+        }
+        return Ok(Some(requested));
+    }
+    let setting = setting_override.trim();
+    Ok((!setting.is_empty()).then(|| setting.to_string()))
 }
 
 #[tauri::command]
@@ -2958,10 +3294,9 @@ pub async fn open_in_terminal(
         return Err(KestrelError::invalid_input("A path is required."));
     }
     let setting_override = state.store.get().integrations.terminal_override;
-    let override_value = override_id
-        .filter(|v| !v.trim().is_empty())
-        .or_else(|| (!setting_override.trim().is_empty()).then_some(setting_override));
     tokio::task::spawn_blocking(move || {
+        let terminals = platform_bridge::platform().list_terminals();
+        let override_value = resolve_terminal_override(override_id, &setting_override, &terminals)?;
         platform_bridge::platform().open_terminal(Path::new(&path), override_value.as_deref())
     })
     .await
@@ -2998,12 +3333,46 @@ pub async fn open_windows_shell_verb(
     if path.trim().is_empty() {
         return Err(KestrelError::invalid_input("A path is required."));
     }
-    if verb.trim().is_empty() || verb.chars().any(|c| c.is_control()) {
+    let verb = verb.trim().to_string();
+    if verb.is_empty()
+        || verb.len() > 64
+        || !verb
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+    {
         return Err(KestrelError::invalid_input("Invalid shell verb."));
+    }
+    let normalized = verb.to_ascii_lowercase();
+    const ALLOWED_SHELL_VERBS: &[&str] = &[
+        "open",
+        "openas",
+        "opennewtab",
+        "edit",
+        "print",
+        "printto",
+        "play",
+        "preview",
+        "explore",
+        "find",
+        "properties",
+        "copy",
+        "cut",
+        "paste",
+        "share",
+        "pintohome",
+        "pintostart",
+        "pintotaskbar",
+        "pintoquickaccess",
+        "addtoplaylist",
+    ];
+    if !ALLOWED_SHELL_VERBS.contains(&normalized.as_str()) {
+        return Err(KestrelError::invalid_input(
+            "This shell verb is not allowed. Use the shell context menu for other actions.",
+        ));
     }
     let owner = platform_bridge::window_hwnd(&window);
     tokio::task::spawn_blocking(move || {
-        platform_bridge::platform().execute_shell_verb(Path::new(&path), verb.trim(), owner)
+        platform_bridge::platform().execute_shell_verb(Path::new(&path), &verb, owner)
     })
     .await
     .map_err(|error| {
@@ -3111,7 +3480,7 @@ pub async fn set_default_file_manager(
     })??;
     let mut settings = state.store.get();
     settings.integrations.default_file_manager = status.active;
-    let _ = state.store.update(settings);
+    state.store.update(settings)?;
     Ok(status)
 }
 
@@ -3125,13 +3494,21 @@ pub async fn get_wsl_distros() -> Result<WslDiscovery, KestrelError> {
 }
 
 #[tauri::command]
-pub fn get_wsl_path(distro: String) -> Option<String> {
-    platform_bridge::platform().wsl_path_for(&distro)
+pub async fn get_wsl_path(distro: String) -> Option<String> {
+    tokio::task::spawn_blocking(move || platform_bridge::platform().wsl_path_for(&distro))
+        .await
+        .ok()
+        .flatten()
 }
 
 #[tauri::command]
-pub fn resolve_wsl_path(path: String) -> Option<WslPath> {
-    platform_bridge::platform().wsl_linux_path(Path::new(&path))
+pub async fn resolve_wsl_path(path: String) -> Option<WslPath> {
+    tokio::task::spawn_blocking(move || {
+        platform_bridge::platform().wsl_linux_path(Path::new(&path))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
@@ -3460,6 +3837,19 @@ pub async fn connect_network(
             }
         }
     }
+    // Defense in depth: never persist, return or display an embedded password
+    // even if a platform URI normalizer leaves one in userinfo.
+    let raw_uri = connection.uri.clone();
+    let clean_uri = kestrel_core::phase10::strip_uri_password(&raw_uri);
+    if clean_uri != raw_uri {
+        connection.uri = clean_uri.clone();
+        if connection.id == raw_uri {
+            connection.id = clean_uri.clone();
+        }
+        if connection.display == raw_uri {
+            connection.display = clean_uri.clone();
+        }
+    }
     let label = network_service_label(&connection.uri);
     if let Err(error) = phase10.record_recent_server(&connection.uri, &label) {
         tracing::warn!(%error, "could not persist recent network server");
@@ -3764,7 +4154,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = test_paths(dir.path());
         let (store, note) = SettingsStore::load(paths.clone());
-        let state = AppState::new(store, paths, note);
+        let state = AppState::new(store, paths, note).unwrap();
         assert!(state.recovery.read().is_none());
         assert_eq!(state.store.get(), Settings::default());
         assert!(state.cancel_flags.lock().is_empty());
@@ -3840,6 +4230,7 @@ mod tests {
             "https://www.rajatmalik.dev/",
             "https://github.com/malikrajat/kestrel/releases",
             "https://github.com/malikrajat/kestrel/issues/new/choose",
+            "https://github.com/sponsors/malikrajat",
             "https://www.linkedin.com/in/errajatmalik/",
             "https://twitter.com/er_rajatmalik",
             "https://medium.com/@codewithrajat",
@@ -3871,6 +4262,63 @@ mod tests {
     }
 
     #[test]
+    fn validates_open_with_program_paths_and_terminal_overrides() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.txt");
+        std::fs::write(&target, b"x").unwrap();
+        let target_text = target.to_string_lossy().to_string();
+        let executable = if cfg!(windows) { "tool.exe" } else { "tool" };
+        let program = dir.path().join(executable);
+        std::fs::write(&program, b"binary").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let program_text = program.to_string_lossy().to_string();
+        assert!(validate_program_path(&program_text, &target_text).is_ok());
+
+        // Reject bare command names, non-executable files and missing paths.
+        assert!(validate_program_path("notepad.exe", &target_text).is_err());
+        let plain = dir.path().join("notes.txt");
+        std::fs::write(&plain, b"text").unwrap();
+        assert!(validate_program_path(&plain.to_string_lossy(), &target_text).is_err());
+        assert!(validate_program_path(&program_text, "").is_err());
+        assert!(validate_program_path(&format!("{program_text}\n"), &target_text).is_err());
+
+        let terminals = vec![TerminalInfo {
+            id: "windows-terminal".into(),
+            name: "Windows Terminal".into(),
+            kind: "windows-terminal".into(),
+            available: true,
+            preferred: true,
+            path: None,
+        }];
+        assert_eq!(
+            resolve_terminal_override(Some("WINDOWS-TERMINAL".into()), "", &terminals)
+                .unwrap()
+                .as_deref(),
+            Some("WINDOWS-TERMINAL")
+        );
+        assert_eq!(
+            resolve_terminal_override(Some("Windows Terminal".into()), "", &terminals).unwrap(),
+            Some("Windows Terminal".into())
+        );
+        // Arbitrary executable paths from IPC are rejected.
+        assert!(resolve_terminal_override(Some("/tmp/evil".into()), "", &terminals).is_err());
+        assert!(resolve_terminal_override(Some("cmd.exe /c calc".into()), "", &terminals).is_err());
+        // User-configured settings override is honored when no IPC override is given.
+        assert_eq!(
+            resolve_terminal_override(None, " /usr/bin/kitty ", &terminals).unwrap(),
+            Some("/usr/bin/kitty".into())
+        );
+        assert_eq!(
+            resolve_terminal_override(None, "   ", &terminals).unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn platform_dispatch_is_available_on_this_os() {
         // Native icon extraction is implemented on both supported platforms:
         // Windows shell APIs and the Linux freedesktop theme provider.
@@ -3894,6 +4342,30 @@ mod tests {
                 result.unwrap_err().code,
                 kestrel_core::ErrorCode::ProviderUnsupported
             );
+        }
+    }
+    #[test]
+    fn recent_existence_skips_remote_and_non_fixed_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let existing = temp.path().join("present.txt");
+        std::fs::write(&existing, b"x").unwrap();
+        assert_eq!(recent_path_exists(&existing.to_string_lossy()), Some(true));
+        assert_eq!(
+            recent_path_exists(&temp.path().join("missing").to_string_lossy()),
+            Some(false)
+        );
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                recent_path_exists(r"\\wsl.localhost\Ubuntu-24.04\home\user\proj"),
+                None
+            );
+            assert_eq!(recent_path_exists(r"\\server\share\file"), None);
+        }
+        #[cfg(unix)]
+        {
+            assert_eq!(recent_path_exists("//server/share/file"), None);
+            assert_eq!(recent_path_exists("/run/user/1000/gvfs/smb-share/x"), None);
         }
     }
 }

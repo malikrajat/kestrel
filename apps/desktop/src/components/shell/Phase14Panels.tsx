@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from "react";
 import { Banner, Button, Input, Select, Spinner, Switch } from "@/components/ui";
-import { formatBytes, t } from "@/i18n";
+import { formatBytes, type MessageKey, t } from "@/i18n";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import type {
   ExternalIndexConnector,
@@ -24,8 +24,10 @@ import {
   type KeymapAction,
   shortcutLabel,
 } from "@/lib/keymap";
+import { viewDefinition, viewPresetFields } from "@/lib/views";
 import { localLocation, useBrowserStore } from "@/stores/browser";
 import { usePlatformStore } from "@/stores/platform";
+import { usePluginsStore } from "@/stores/plugins";
 import { useSettingsStore } from "@/stores/settings";
 import { useToastStore } from "@/stores/toast";
 import { useUiStore } from "@/stores/ui";
@@ -106,20 +108,25 @@ export function SettingsExtrasPanel() {
 
   const applyPreset = (preset: ViewPreset) => {
     if (!activeTab) return;
-    useBrowserStore.getState().updateViewPrefs(activeTab.id, {
-      viewMode: preset.viewMode,
-      iconSize: preset.iconSize,
-      textSize: preset.textSize,
-      gridSpacing: preset.gridSpacing,
-      sortKey: preset.sortKey as never,
-      sortDir: preset.sortDir,
-      groupBy: preset.groupBy,
-      stacks: preset.stacks,
-    });
+    useBrowserStore.getState().updateViewPrefs(activeTab.id, viewPresetFields(preset));
     useToastStore.getState().push({
       title: t("phase14.extras.presetApplied", { name: preset.name }),
       tone: "success",
       durationMs: 2200,
+    });
+  };
+
+  const bindPreset = (preset: ViewPreset) => {
+    if (!activeTab) return;
+    useBrowserStore.getState().updateViewPrefs(activeTab.id, {
+      ...viewPresetFields(preset),
+      presetId: preset.id,
+    });
+    useToastStore.getState().push({
+      title: t("phase14.extras.presetBound", { name: preset.name }),
+      tone: "success",
+      durationMs: 2400,
+      force: true,
     });
   };
 
@@ -241,9 +248,7 @@ export function SettingsExtrasPanel() {
                   {preset.name}
                 </span>
                 <span className="text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
-                  {t(
-                    `settings.views.view${preset.viewMode.charAt(0).toUpperCase()}${preset.viewMode.slice(1)}`,
-                  )}
+                  {t(viewDefinition(preset.viewMode).labelKey)}
                 </span>
                 <Button
                   size="sm"
@@ -253,6 +258,17 @@ export function SettingsExtrasPanel() {
                   onClick={() => applyPreset(preset)}
                 >
                   {t("phase14.extras.applyPreset")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!activeTab || activeTab.presetId === preset.id}
+                  data-testid={`view-preset-bind-${preset.id}`}
+                  onClick={() => bindPreset(preset)}
+                >
+                  {activeTab?.presetId === preset.id
+                    ? t("phase14.extras.presetBoundBadge")
+                    : t("phase14.extras.bindPreset")}
                 </Button>
                 <Button
                   size="sm"
@@ -508,6 +524,7 @@ export function SettingsPluginsPanel() {
     setError(null);
     try {
       setCatalog(await api.listPlugins());
+      void usePluginsStore.getState().loadCatalog(true);
     } catch (reason) {
       setError(toErrorEnvelope(reason).message);
     } finally {
@@ -875,6 +892,42 @@ export function SettingsProvidersPanel() {
   };
 
   const wslDistros = wsl?.distros ?? [];
+  const [newDistro, setNewDistro] = useState("");
+  const [importDistro, setImportDistro] = useState("");
+  const [importLocation, setImportLocation] = useState("");
+  const [importTar, setImportTar] = useState("");
+  const [importVersion, setImportVersion] = useState("2");
+  const [exportDistro, setExportDistro] = useState("");
+  const [exportTar, setExportTar] = useState("");
+  const [unregisterDistro, setUnregisterDistro] = useState("");
+  const [confirmUnregister, setConfirmUnregister] = useState(false);
+  const [wslBusy, setWslBusy] = useState(false);
+  const [wslError, setWslError] = useState<string | null>(null);
+  const [wslNotice, setWslNotice] = useState<string | null>(null);
+
+  const runWslAction = async (
+    action: () => Promise<null>,
+    successKey: MessageKey,
+    vars?: Record<string, string>,
+  ) => {
+    setWslBusy(true);
+    setWslError(null);
+    setWslNotice(null);
+    try {
+      await action();
+      setWslNotice(t(successKey, vars));
+      await refreshWsl();
+    } catch (reason) {
+      setWslError(toErrorEnvelope(reason).message);
+    } finally {
+      setWslBusy(false);
+    }
+  };
+
+  const allDistroOptions = wslDistros.map((distro) => ({
+    value: distro.name,
+    label: distro.name,
+  }));
 
   return (
     <div className="flex max-w-[720px] flex-col gap-5" data-testid="settings-providers-panel">
@@ -1094,6 +1147,183 @@ export function SettingsProvidersPanel() {
             ))}
           </ul>
         )}
+        {wslError ? <Banner tone="danger" title={wslError} /> : null}
+        {wslNotice ? <Banner tone="success" title={wslNotice} /> : null}
+        <div className="flex flex-wrap items-end gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] p-3">
+          <div className="min-w-[180px] flex-1">
+            <Input
+              label={t("phase14.providers.wslCreateLabel")}
+              data-testid="provider-wsl-create-name"
+              value={newDistro}
+              placeholder="Ubuntu-24.04"
+              onChange={(event) => setNewDistro(event.target.value)}
+            />
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            data-testid="provider-wsl-create"
+            disabled={wslBusy || !newDistro.trim()}
+            onClick={() =>
+              void runWslAction(
+                () => api.createWslDistro(newDistro.trim()),
+                "phase14.providers.wslCreated",
+                { distro: newDistro.trim() },
+              )
+            }
+          >
+            {t("phase14.providers.wslCreate")}
+          </Button>
+        </div>
+        <div className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] p-3">
+          <span className="text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)]">
+            {t("phase14.providers.wslImportHeading")}
+          </span>
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            <Input
+              label={t("phase14.providers.wslDistroName")}
+              data-testid="provider-wsl-import-name"
+              value={importDistro}
+              onChange={(event) => setImportDistro(event.target.value)}
+            />
+            <Input
+              label={t("phase14.providers.wslImportLocation")}
+              data-testid="provider-wsl-import-location"
+              value={importLocation}
+              onChange={(event) => setImportLocation(event.target.value)}
+            />
+            <Input
+              label={t("phase14.providers.wslTarPath")}
+              data-testid="provider-wsl-import-tar"
+              value={importTar}
+              onChange={(event) => setImportTar(event.target.value)}
+            />
+            <Select
+              label={t("phase14.providers.wslVersion")}
+              data-testid="provider-wsl-import-version"
+              value={importVersion}
+              onValueChange={setImportVersion}
+              options={[
+                { value: "2", label: "WSL 2" },
+                { value: "1", label: "WSL 1" },
+              ]}
+            />
+          </div>
+          <div>
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="provider-wsl-import"
+              disabled={
+                wslBusy || !importDistro.trim() || !importLocation.trim() || !importTar.trim()
+              }
+              onClick={() =>
+                void runWslAction(
+                  () =>
+                    api.importWslDistro(
+                      importDistro.trim(),
+                      importLocation.trim(),
+                      importTar.trim(),
+                      Number(importVersion) || 2,
+                    ),
+                  "phase14.providers.wslImported",
+                  { distro: importDistro.trim() },
+                )
+              }
+            >
+              {t("phase14.providers.wslImport")}
+            </Button>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] p-3 md:grid-cols-2">
+          <div className="flex flex-col gap-2">
+            <span className="text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)]">
+              {t("phase14.providers.wslExportHeading")}
+            </span>
+            <Select
+              label={t("phase14.providers.wslDistroName")}
+              data-testid="provider-wsl-export-distro"
+              value={exportDistro}
+              onValueChange={setExportDistro}
+              options={allDistroOptions}
+              placeholder={t("phase14.providers.wslChooseDistro")}
+            />
+            <Input
+              label={t("phase14.providers.wslTarPath")}
+              data-testid="provider-wsl-export-tar"
+              value={exportTar}
+              onChange={(event) => setExportTar(event.target.value)}
+            />
+            <div>
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="provider-wsl-export"
+                disabled={wslBusy || !exportDistro || !exportTar.trim()}
+                onClick={() =>
+                  void runWslAction(
+                    () => api.exportWslDistro(exportDistro, exportTar.trim()),
+                    "phase14.providers.wslExported",
+                    { distro: exportDistro },
+                  )
+                }
+              >
+                {t("phase14.providers.wslExport")}
+              </Button>
+            </div>
+          </div>
+          <div className="flex flex-col gap-2">
+            <span className="text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)]">
+              {t("phase14.providers.wslUnregisterHeading")}
+            </span>
+            <Select
+              label={t("phase14.providers.wslDistroName")}
+              data-testid="provider-wsl-unregister-distro"
+              value={unregisterDistro}
+              onValueChange={(value) => {
+                setUnregisterDistro(value);
+                setConfirmUnregister(false);
+              }}
+              options={allDistroOptions}
+              placeholder={t("phase14.providers.wslChooseDistro")}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant={confirmUnregister ? "danger" : "secondary"}
+                data-testid="provider-wsl-unregister"
+                disabled={wslBusy || !unregisterDistro}
+                onClick={() => {
+                  if (!unregisterDistro) return;
+                  if (!confirmUnregister) {
+                    setConfirmUnregister(true);
+                    return;
+                  }
+                  setConfirmUnregister(false);
+                  void runWslAction(
+                    () => api.unregisterWslDistro(unregisterDistro),
+                    "phase14.providers.wslUnregistered",
+                    { distro: unregisterDistro },
+                  );
+                }}
+              >
+                {confirmUnregister
+                  ? t("phase14.providers.wslUnregisterConfirm", { distro: unregisterDistro })
+                  : t("phase14.providers.wslUnregister")}
+              </Button>
+              {confirmUnregister ? (
+                <Button
+                  size="sm"
+                  variant="subtle"
+                  data-testid="provider-wsl-unregister-cancel"
+                  onClick={() => setConfirmUnregister(false)}
+                >
+                  {t("common.cancel")}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        </div>
       </section>
 
       <section className="flex flex-col gap-2">

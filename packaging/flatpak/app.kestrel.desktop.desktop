@@ -2,7 +2,7 @@
 Type=Application
 Name=Kestrel
 GenericName=File Manager
-Comment=Windows power. Finder flow. Kestrel speed — a swift file manager for Windows 11+ and Linux
+Comment=Windows power. Finder flow. Kestrel speed - a swift file manager for Windows 11+ and Linux
 Exec=kestrel %U
 Icon=app.kestrel.desktop
 Terminal=false

@@ -168,6 +168,35 @@ pub fn launch_wsl_distro(_distro: &str) -> Result<(), KestrelError> {
     ))
 }
 
+pub fn create_wsl_distro(_distro: &str) -> Result<(), KestrelError> {
+    Err(KestrelError::unsupported(
+        "WSL management is only available on Windows.",
+    ))
+}
+
+pub fn import_wsl_distro(
+    _distro: &str,
+    _install_location: &str,
+    _tar_path: &str,
+    _version: u8,
+) -> Result<(), KestrelError> {
+    Err(KestrelError::unsupported(
+        "WSL management is only available on Windows.",
+    ))
+}
+
+pub fn export_wsl_distro(_distro: &str, _tar_path: &str) -> Result<(), KestrelError> {
+    Err(KestrelError::unsupported(
+        "WSL management is only available on Windows.",
+    ))
+}
+
+pub fn unregister_wsl_distro(_distro: &str) -> Result<(), KestrelError> {
+    Err(KestrelError::unsupported(
+        "WSL management is only available on Windows.",
+    ))
+}
+
 pub fn list_external_index_connectors() -> Vec<ExternalIndexConnector> {
     let tracker = find_program("tracker3").is_some() || find_program("tracker").is_some();
     let recoll = find_program("recoll").is_some();

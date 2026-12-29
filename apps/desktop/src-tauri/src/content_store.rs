@@ -39,19 +39,88 @@ pub fn path_key(path: &str) -> String {
     }
 }
 
-/// Stable file identity with a path fallback when the OS identity API fails.
-pub fn identity_for_path(path: &str) -> FileIdentity {
+fn platform_file_identity(path: &Path) -> Option<FileIdentity> {
     #[cfg(windows)]
     {
-        if let Ok(identity) = kestrel_platform_win::file_identity(Path::new(path)) {
-            return identity;
-        }
+        return kestrel_platform_win::file_identity(path).ok();
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     {
-        if let Ok(identity) = kestrel_platform_linux::file_identity(Path::new(path)) {
-            return identity;
-        }
+        return kestrel_platform_linux::file_identity(path).ok();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return kestrel_platform_macos::file_identity(path).ok();
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = path;
+        None
+    }
+}
+
+pub(crate) fn platform_read_portable_metadata(
+    path: &Path,
+    name: &str,
+) -> Result<Option<String>, KestrelError> {
+    #[cfg(windows)]
+    {
+        return kestrel_platform_win::read_portable_metadata(path, name);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        return kestrel_platform_linux::read_portable_metadata(path, name);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return kestrel_platform_macos::read_portable_metadata(path, name);
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (path, name);
+        Ok(None)
+    }
+}
+
+pub(crate) fn platform_write_portable_metadata(
+    path: &Path,
+    name: &str,
+    value: &str,
+) -> Result<bool, KestrelError> {
+    #[cfg(windows)]
+    {
+        return kestrel_platform_win::write_portable_metadata(path, name, value);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        return kestrel_platform_linux::write_portable_metadata(path, name, value);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return kestrel_platform_macos::write_portable_metadata(path, name, value);
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (path, name, value);
+        Ok(false)
+    }
+}
+
+/// Stable file identity with a path fallback when the OS identity API fails.
+/// One pending metadata-cache row for batched persistence during indexing.
+pub struct MetadataCacheEntry {
+    pub path: String,
+    pub identity_key: String,
+    pub modified_ms: Option<i64>,
+    pub size: Option<u64>,
+    pub metadata: ExtractedMetadata,
+}
+
+type MetadataCacheRow = (String, String, Option<i64>, Option<i64>, String, i64);
+
+pub fn identity_for_path(path: &str) -> FileIdentity {
+    if let Some(identity) = platform_file_identity(Path::new(path)) {
+        return identity;
     }
     FileIdentity::path_fallback(path)
 }
@@ -563,16 +632,7 @@ impl ContentStore {
     }
 
     fn merge_portable_tags_locked(conn: &mut Connection, path: &str) {
-        let portable = {
-            #[cfg(windows)]
-            {
-                kestrel_platform_win::read_portable_metadata(Path::new(path), "kestrel.tags")
-            }
-            #[cfg(not(windows))]
-            {
-                kestrel_platform_linux::read_portable_metadata(Path::new(path), "kestrel.tags")
-            }
-        };
+        let portable = platform_read_portable_metadata(Path::new(path), "kestrel.tags");
         let Ok(Some(value)) = portable else {
             return;
         };
@@ -931,20 +991,9 @@ impl ContentStore {
                     })).collect::<Vec<_>>()
                 });
                 let text = payload.to_string();
-                #[cfg(windows)]
-                let written = kestrel_platform_win::write_portable_metadata(
-                    Path::new(path),
-                    "kestrel.tags",
-                    &text,
-                )
-                .unwrap_or(false);
-                #[cfg(not(windows))]
-                let written = kestrel_platform_linux::write_portable_metadata(
-                    Path::new(path),
-                    "kestrel.tags",
-                    &text,
-                )
-                .unwrap_or(false);
+                let written =
+                    platform_write_portable_metadata(Path::new(path), "kestrel.tags", &text)
+                        .unwrap_or(false);
                 if written {
                     portable_written += 1;
                 } else {
@@ -1264,18 +1313,8 @@ impl ContentStore {
         if portable_sync {
             for path in paths {
                 let value = if trimmed.is_empty() { "" } else { trimmed };
-                #[cfg(windows)]
-                let _ = kestrel_platform_win::write_portable_metadata(
-                    Path::new(path),
-                    "kestrel.comments",
-                    value,
-                );
-                #[cfg(not(windows))]
-                let _ = kestrel_platform_linux::write_portable_metadata(
-                    Path::new(path),
-                    "kestrel.comments",
-                    value,
-                );
+                let _ =
+                    platform_write_portable_metadata(Path::new(path), "kestrel.comments", value);
             }
         }
         Ok(updated)
@@ -1516,30 +1555,68 @@ impl ContentStore {
         size: Option<u64>,
         metadata: &ExtractedMetadata,
     ) {
-        let Ok(json) = serde_json::to_string(metadata) else {
+        let identity = identity_for_path(path);
+        self.store_metadata_batch(&[MetadataCacheEntry {
+            path: path.to_string(),
+            identity_key: identity.key,
+            modified_ms,
+            size,
+            metadata: metadata.clone(),
+        }]);
+    }
+
+    /// Stores many metadata cache rows in one transaction (used by the index
+    /// crawler). Per-file autocommit writes dominated the 100k crawl time.
+    pub fn store_metadata_batch(&self, entries: &[MetadataCacheEntry]) {
+        if entries.is_empty() {
+            return;
+        }
+        let now = now_ms();
+        let mut rows: Vec<MetadataCacheRow> = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let Ok(json) = serde_json::to_string(&entry.metadata) else {
+                continue;
+            };
+            rows.push((
+                path_key(&entry.path),
+                entry.identity_key.clone(),
+                entry.modified_ms,
+                entry.size.map(|value| value as i64),
+                json,
+                now,
+            ));
+        }
+        if rows.is_empty() {
+            return;
+        }
+        let mut conn = self.conn.lock();
+        let Ok(tx) = conn.transaction() else {
             return;
         };
-        let conn = self.conn.lock();
-        let identity = identity_for_path(path);
-        let _ = conn.execute(
-            "INSERT INTO metadata_cache
-             (path_key, identity_key, modified_ms, size, metadata_json, extracted_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(path_key) DO UPDATE SET
-               identity_key = excluded.identity_key,
-               modified_ms = excluded.modified_ms,
-               size = excluded.size,
-               metadata_json = excluded.metadata_json,
-               extracted_at = excluded.extracted_at",
-            params![
-                path_key(path),
-                identity.key,
-                modified_ms,
-                size.map(|value| value as i64),
-                json,
-                now_ms()
-            ],
-        );
+        {
+            let Ok(mut statement) = tx.prepare(
+                "INSERT INTO metadata_cache
+                 (path_key, identity_key, modified_ms, size, metadata_json, extracted_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(path_key) DO UPDATE SET
+                   identity_key = excluded.identity_key,
+                   modified_ms = excluded.modified_ms,
+                   size = excluded.size,
+                   metadata_json = excluded.metadata_json,
+                   extracted_at = excluded.extracted_at",
+            ) else {
+                return;
+            };
+            for row in &rows {
+                if statement
+                    .execute(params![row.0, row.1, row.2, row.3, row.4, row.5])
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }
+        let _ = tx.commit();
     }
 
     // ---- Operation reconciliation -----------------------------------------
@@ -1724,15 +1801,6 @@ impl ContentStore {
         let conn = self.conn.lock();
         conn.query_row("SELECT COUNT(*) FROM file_tags", [], |row| row.get(0))
             .unwrap_or(0)
-    }
-}
-
-impl ContentStore {
-    /// Test-only helper mirroring the app event-sink reconciliation hook.
-    #[allow(dead_code)]
-    pub fn clear_folder_customization(&self, path: &str) -> Result<(), KestrelError> {
-        self.set_folder_customization(path, None, None, None)
-            .map(|_| ())
     }
 }
 
@@ -2049,6 +2117,57 @@ mod tests {
         assert_eq!(hit.dimensions.as_deref(), Some("10 Ã— 20"));
         assert!(store.cached_metadata(path, Some(2000), Some(512)).is_none());
         assert!(store.cached_metadata(path, Some(1000), Some(513)).is_none());
+    }
+
+    #[test]
+    fn metadata_cache_batch_store_upserts_and_reads_back() {
+        let (_dir, store) = temp_store();
+        let entries: Vec<MetadataCacheEntry> = (0..600)
+            .map(|index| MetadataCacheEntry {
+                path: format!("/tmp/batch-{index}.txt"),
+                identity_key: format!("id-batch-{index}"),
+                modified_ms: Some(1000 + index as i64),
+                size: Some(index as u64),
+                metadata: ExtractedMetadata {
+                    mime: Some("text/plain".to_string()),
+                    encoding: Some(format!("enc-{index}")),
+                    ..ExtractedMetadata::default()
+                },
+            })
+            .collect();
+        store.store_metadata_batch(&entries);
+        for index in [0usize, 255, 599] {
+            let hit = store
+                .cached_metadata(
+                    &format!("/tmp/batch-{index}.txt"),
+                    Some(1000 + index as i64),
+                    Some(index as u64),
+                )
+                .unwrap();
+            assert_eq!(
+                hit.encoding.as_deref(),
+                Some(format!("enc-{index}").as_str())
+            );
+        }
+        // Re-storing the same path updates in place rather than duplicating.
+        store.store_metadata_batch(&[MetadataCacheEntry {
+            path: "/tmp/batch-0.txt".into(),
+            identity_key: "id-batch-0".into(),
+            modified_ms: Some(2000),
+            size: Some(1),
+            metadata: ExtractedMetadata {
+                mime: Some("text/plain".to_string()),
+                encoding: Some("updated".into()),
+                ..ExtractedMetadata::default()
+            },
+        }]);
+        assert!(store
+            .cached_metadata("/tmp/batch-0.txt", Some(1000), Some(0))
+            .is_none());
+        let updated = store
+            .cached_metadata("/tmp/batch-0.txt", Some(2000), Some(1))
+            .unwrap();
+        assert_eq!(updated.encoding.as_deref(), Some("updated"));
     }
 
     #[test]

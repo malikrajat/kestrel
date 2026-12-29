@@ -108,7 +108,8 @@ pub fn stat_location(location: &LocationRef) -> Result<Entry, KestrelError> {
         return Err(KestrelError::invalid_input("The path is empty."));
     }
     let path = Path::new(&location.path);
-    let meta = fs::symlink_metadata(path).map_err(|e| KestrelError::from_io(&e, Some(path)))?;
+    let lookup = kestrel_core::paths::extended_length_path(path);
+    let meta = fs::symlink_metadata(&lookup).map_err(|e| KestrelError::from_io(&e, Some(path)))?;
     let ft = meta.file_type();
     let is_symlink = ft.is_symlink();
     let kind = if is_symlink {
@@ -183,7 +184,8 @@ pub fn list_child_folders(
     show_hidden: bool,
     max_items: usize,
 ) -> Result<Vec<ChildFolder>, KestrelError> {
-    let meta = fs::metadata(directory).map_err(|e| KestrelError::from_io(&e, Some(directory)))?;
+    let lookup = kestrel_core::paths::extended_length_path(directory);
+    let meta = fs::metadata(&lookup).map_err(|e| KestrelError::from_io(&e, Some(directory)))?;
     if !meta.is_dir() {
         return Err(KestrelError::new(
             kestrel_core::ErrorCode::NotADirectory,
@@ -191,8 +193,7 @@ pub fn list_child_folders(
         )
         .with_location(directory.display().to_string()));
     }
-    let read_dir =
-        fs::read_dir(directory).map_err(|e| KestrelError::from_io(&e, Some(directory)))?;
+    let read_dir = fs::read_dir(&lookup).map_err(|e| KestrelError::from_io(&e, Some(directory)))?;
     let mut folders: Vec<ChildFolder> = Vec::new();
     for item in read_dir {
         let Ok(entry) = item else { continue };
@@ -214,26 +215,31 @@ pub fn list_child_folders(
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
+        #[cfg(windows)]
         if !show_hidden {
             if name.starts_with('.') {
                 continue;
             }
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-                const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
-                if let Ok(meta) = entry.metadata() {
-                    let attrs = meta.file_attributes();
-                    if attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0 {
-                        continue;
-                    }
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+            const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
+            if let Ok(meta) = entry.metadata() {
+                let attrs = meta.file_attributes();
+                if attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0 {
+                    continue;
                 }
             }
         }
+        #[cfg(not(windows))]
+        if !show_hidden && name.starts_with('.') {
+            continue;
+        }
         folders.push(ChildFolder {
             name,
-            path: entry.path().to_string_lossy().to_string(),
+            path: directory
+                .join(entry.file_name())
+                .to_string_lossy()
+                .to_string(),
         });
     }
     folders.sort_by(|a, b| {

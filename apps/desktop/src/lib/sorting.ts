@@ -129,5 +129,17 @@ export function sortEntries(
       (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
     );
   };
+  // Search/listing backends already return sorted rows in the common case;
+  // an O(n) check avoids re-sorting thousands of results with Intl.Collator.
+  let sorted = true;
+  for (let index = 1; index < entries.length; index += 1) {
+    const previous = entries[index - 1];
+    const current = entries[index];
+    if (previous && current && compare(previous, current) > 0) {
+      sorted = false;
+      break;
+    }
+  }
+  if (sorted) return [...entries];
   return [...entries].sort(compare);
 }

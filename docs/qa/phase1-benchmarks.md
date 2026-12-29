@@ -154,7 +154,7 @@ windows_drag_in.ps1  -> drag: explorer(1627,299) -> app(1166,581)
 | Tauri release build + bundles | NSIS 1.65 MiB, MSI 2.39 MiB (exe 4.53 MB) | AppImage 77.44 MiB, deb 2.37 MiB, rpm 2.38 MiB |
 | Tauri release app launch | Pass (runtime smoke; NSIS install/uninstall pass) | Pass under WSLg (alive, shell-ready 522 ms, settings/log created) |
 | Native OS drag-drop gestures | Pass both directions (`scripts/qa/*.ps1`) | GTK bridge compiled + unit-tested; manual desktop gesture pending |
-| CI workflow | `.github/workflows/ci.yml` validated with `actionlint 1.7.12`; every job step reproduced locally on both OSes; remote GitHub run requires pushing to a GitHub remote (owner-side step, no remote configured) | |
+| CI workflow | `.github/workflows/ci.yml` validated with `actionlint 1.7.12`; every job step reproduced locally on both OSes; remote GitHub Actions for the current post-1.7.0 working tree is pending push (history through 1.7.0 is on origin/main) | |
 | Supply-chain tooling | `deny.toml`, license inventory (`scripts/license_report.py`: 411 Rust crates + 59 npm prod packages), Dependabot + CI supply-chain job; `cargo deny`/`pnpm audit` execute in CI (not installed locally) | |
 
 ## 8. Phase 1 exit gate status

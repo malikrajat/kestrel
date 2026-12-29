@@ -17,6 +17,7 @@
       },
       "rpm": {
         "depends": [],
+        "postRemoveScript": "linux/rpm-post-remove.sh",
         "files": {
           "/usr/share/metainfo/app.kestrel.desktop.metainfo.xml": "linux/app.kestrel.desktop.metainfo.xml",
           "/usr/share/licenses/kestrel/LICENSE": "../../../LICENSE"

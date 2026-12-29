@@ -251,7 +251,8 @@ mod platform_copy {
 
     pub fn rename_replace_os(source: &Path, destination: &Path) -> Result<(), KestrelError> {
         use windows::Win32::Storage::FileSystem::{
-            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+            MoveFileExW, ReplaceFileW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+            REPLACEFILE_WRITE_THROUGH,
         };
         let _ = clear_readonly(destination);
         let src_wide = wide(&fs_path(source));
@@ -267,24 +268,30 @@ mod platform_copy {
         if result.is_ok() {
             return Ok(());
         }
-        let first_error =
-            io::Error::from_raw_os_error(result.err().map(|e| e.code().0).unwrap_or(0));
-        // Fallback: remove then rename; still surfaces a typed error if blocked.
+        let mut last_code = result.err().map(|e| e.code().0).unwrap_or(0);
+        // Fallback: atomically replace the existing file with ReplaceFileW.
+        // Never delete the destination first — a failed replace must leave the
+        // original file untouched.
         if fs::symlink_metadata(fs_path(destination)).is_ok() {
-            clear_readonly(destination);
-            let _ = fs::remove_file(fs_path(destination));
+            // SAFETY: destination and source are NUL-terminated UTF-16 paths;
+            // no backup path is requested.
+            let replaced = unsafe {
+                ReplaceFileW(
+                    PCWSTR(dst_wide.as_ptr()),
+                    PCWSTR(src_wide.as_ptr()),
+                    PCWSTR::null(),
+                    REPLACEFILE_WRITE_THROUGH,
+                    None,
+                    None,
+                )
+            };
+            if replaced.is_ok() {
+                return Ok(());
+            }
+            last_code = replaced.err().map(|e| e.code().0).unwrap_or(last_code);
         }
-        match fs::rename(fs_path(source), fs_path(destination)) {
-            Ok(()) => Ok(()),
-            Err(error) => Err(io_err(
-                if error.raw_os_error().is_none() {
-                    &first_error
-                } else {
-                    &error
-                },
-                destination,
-            )),
-        }
+        let io_error = io::Error::from_raw_os_error(last_code);
+        Err(io_err(&io_error, destination))
     }
 }
 
@@ -306,12 +313,11 @@ mod platform_copy {
             .open(fs_path(destination_temp))
             .map_err(|error| io_err(&error, destination_temp))?;
 
-        let mut copied: u64 = 0;
-        let mut needs_fallback = true;
-
         #[cfg(target_os = "linux")]
         {
             use std::os::fd::AsRawFd;
+            let mut copied: u64 = 0;
+            let mut needs_fallback = true;
             let src_fd = source_file.as_raw_fd();
             let dst_fd = dest_file.as_raw_fd();
             let mut off_in: libc::loff_t = 0;
@@ -386,7 +392,6 @@ mod platform_copy {
                 destination_temp,
             )?;
         }
-        let _ = needs_fallback;
         dest_file
             .flush()
             .map_err(|error| io_err(&error, destination_temp))?;
@@ -458,6 +463,12 @@ pub fn copy_single_file(
         cleanup(&temp);
         return Err(error);
     }
+    // Flush copied data to stable storage before the temp file is renamed over
+    // the destination (a cross-volume move deletes the source right after).
+    if let Err(error) = sync_file_data(&temp) {
+        cleanup(&temp);
+        return Err(error);
+    }
     if let Err(error) = apply_file_metadata(source, &temp, &source_meta, hooks) {
         cleanup(&temp);
         return Err(error);
@@ -492,8 +503,40 @@ pub fn copy_single_file(
         cleanup(&temp);
         return Err(error);
     }
+    sync_parent_directory(destination);
     (hooks.on_temp_removed)(&temp);
     Ok(())
+}
+
+/// Ensures the copied temp file's bytes are flushed to disk before rename.
+fn sync_file_data(path: &Path) -> Result<(), KestrelError> {
+    #[cfg(windows)]
+    let opened = {
+        // CopyFileExW may have copied the read-only attribute; clear it so a
+        // write handle can flush the file (metadata is re-applied afterwards).
+        let _ = clear_readonly(path);
+        OpenOptions::new().write(true).open(fs_path(path))
+    };
+    #[cfg(not(windows))]
+    let opened = File::open(fs_path(path));
+    let file = opened.map_err(|error| io_err(&error, path))?;
+    file.sync_all().map_err(|error| io_err(&error, path))
+}
+
+/// Best-effort directory fsync on POSIX so a completed rename survives a crash.
+fn sync_parent_directory(destination: &Path) {
+    #[cfg(unix)]
+    {
+        if let Some(parent) = destination.parent() {
+            if !parent.as_os_str().is_empty() {
+                if let Ok(dir) = File::open(parent) {
+                    let _ = dir.sync_all();
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = destination;
 }
 
 #[allow(clippy::permissions_set_readonly_false)]
@@ -506,9 +549,12 @@ fn apply_file_metadata(
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // Never propagate setuid/setgid/sticky bits: an elevated helper runs
+        // as root/Administrator, so preserving them would let a standard user
+        // create a root-owned setuid executable through an elevated copy.
         fs::set_permissions(
             fs_path(destination_temp),
-            fs::Permissions::from_mode(source_meta.mode() & 0o7777),
+            fs::Permissions::from_mode(source_meta.mode() & 0o777),
         )
         .map_err(|error| io_err(&error, destination_temp))?;
     }
@@ -631,7 +677,7 @@ fn set_dir_metadata(
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let _ = fs::set_permissions(
             fs_path(destination),
-            fs::Permissions::from_mode(source_meta.mode() & 0o7777),
+            fs::Permissions::from_mode(source_meta.mode() & 0o777),
         );
     }
     #[cfg(windows)]
@@ -672,6 +718,21 @@ pub fn copy_node_tree(
     destination: &Path,
     hooks: &CopyHooks<'_>,
 ) -> Result<(), KestrelError> {
+    copy_node_tree_inner(source, destination, hooks, 0)
+}
+
+fn copy_node_tree_inner(
+    source: &Path,
+    destination: &Path,
+    hooks: &CopyHooks<'_>,
+    depth: u32,
+) -> Result<(), KestrelError> {
+    if depth > 512 {
+        return Err(
+            KestrelError::invalid_input("The folder tree is too deep to copy safely.")
+                .with_location(source.display().to_string()),
+        );
+    }
     hooks.control.checkpoint()?;
     (hooks.on_current)(source, destination);
     let source_meta =
@@ -699,7 +760,7 @@ pub fn copy_node_tree(
         let child_name = child.file_name();
         let child_source = source.join(&child_name);
         let child_dest = destination.join(&child_name);
-        copy_node_tree(&child_source, &child_dest, hooks)?;
+        copy_node_tree_inner(&child_source, &child_dest, hooks, depth + 1)?;
     }
     set_dir_metadata(source, destination, &source_meta, hooks.flags);
     Ok(())
@@ -931,6 +992,45 @@ mod tests {
             })
             .collect();
         assert!(leftovers.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copies_do_not_propagate_setuid_or_setgid_bits() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let src = temp.path().join("suid.bin");
+        fs::write(&src, b"payload").unwrap();
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o4755)).unwrap();
+        let control = TransferControl::new();
+        let hooks = noop_hooks(&control, TransferFlags::default(), "job-suid");
+        let single_dst = temp.path().join("copy.bin");
+        copy_single_file(&src, &single_dst, &hooks).unwrap();
+        let single_mode = fs::metadata(&single_dst).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(
+            single_mode, 0o755,
+            "setuid/setgid bits must not be propagated to copies"
+        );
+
+        let dir_src = temp.path().join("tree-src");
+        fs::create_dir(&dir_src).unwrap();
+        fs::write(dir_src.join("file.txt"), b"x").unwrap();
+        fs::set_permissions(dir_src.join("file.txt"), fs::Permissions::from_mode(0o6755)).unwrap();
+        fs::set_permissions(&dir_src, fs::Permissions::from_mode(0o2775)).unwrap();
+        let dir_dst = temp.path().join("tree-dst");
+        copy_node_tree(&dir_src, &dir_dst, &hooks).unwrap();
+        assert_eq!(
+            fs::metadata(dir_dst.join("file.txt"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o755
+        );
+        assert_eq!(
+            fs::metadata(&dir_dst).unwrap().permissions().mode() & 0o7777,
+            0o775
+        );
     }
 
     #[test]

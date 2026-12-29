@@ -100,8 +100,13 @@ uniqueness, but keeping ids unique is recommended.
 | Archive | `archiveProviders` | `extensions` must be non-empty (same rules as preview). | `run_plugin_provider(pluginId, "archive", providerId, paths)` |
 
 A provider's stdout becomes `PluginProviderResult.output` (trimmed, one invocation per selected path joined
-with newlines). Preview/column/archive JSON payloads are currently returned as raw output for the manager;
-see [Current desktop integration](#current-desktop-integration) for what is and is not wired into the main UI.
+with newlines). The desktop UI parses these response shapes and falls back to plain-text rendering:
+
+- **Preview:** JSON `{ "title"?: string, "preview" | "text" | "content"?: string }`; other JSON or raw text is shown as text.
+- **Column:** JSON `{ "value" | "text" | "label" | "result" | "summary"?: string | number }`; raw text is shown trimmed.
+- **Archive:** JSON array of `{ "name": string, "isDir"?: boolean, "size"?: number }` or `{ "entries": [...] }`; raw text is shown when no entries parse.
+
+See [Current desktop integration](#current-desktop-integration) for where each provider is surfaced.
 
 ## Runtimes and process execution
 
@@ -152,13 +157,22 @@ provider kinds the per-path behavior is the same.
 - Settings → **Plugins** lists every plugin with validity, declared permissions, enable switch, Remove,
   **Run** buttons for actions, and **Test** buttons for preview, column and archive providers. Target paths
   come from the active tab's selection (or its active item when nothing is selected).
+- **Item context menus → Plugin actions:** enabled plugins contribute their actions to a dedicated submenu
+  and to the Quick Look actions panel. Actions with `confirm: true` (the default) open a confirmation dialog
+  listing plugin/permissions/targets before spawning. Results/errors are surfaced as explicit action toasts.
+- **Preview providers:** a matching enabled preview provider renders in Quick Look and the Preview pane by
+  extension (sample `.kestrelnote`), replacing the generic fallback; errors fall back to a typed error card.
+- **Column providers:** enabled column providers appear as toggleable Details-view columns (default visible)
+  and resolve lazily per visible row with a per-session cache.
+- **Archive providers:** files matching an enabled archive provider extension expose **Browse with …** in the
+  context menu (opening a read-only archive dialog) and render in Quick Look/Preview with an entry table.
+  Built-in ZIP/7z/TAR extraction and compression remain unchanged.
+- **Enablement:** providers/actions only run for valid plugins with `enabled: true`; disabling/removing a
+  plugin in Settings immediately refreshes the shared catalog and clears provider caches.
 - The palette exposes a `registerPaletteCommand` seam (`apps/desktop/src/lib/palette.ts`) so plugins or future
   features can contribute commands without modifying the palette component.
-- **Not yet wired into the main browsing surfaces:** plugin actions do not automatically appear in item
-  context menus/Quick Actions, preview providers are not automatically rendered in Quick Look/preview panes by
-  extension, column providers are not shown as Details columns, and archive providers are not registered as
-  browseable archive formats. The backend executes and validates all four capability kinds; the manager is the
-  current execution surface. This follow-up is recorded in `KESTREL-PLAN.md` item 14.10.
+- **Remaining limits:** plugins still execute as the current user with advisory permissions (no OS sandbox);
+  installable third-party icon packs and API v2 sandboxing remain parked in `KESTREL-PLAN.md` item 14.10.
 
 ## Permission and capability model
 

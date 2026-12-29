@@ -22,6 +22,7 @@ import {
   TEXT_SIZES,
   VIEW_DEFINITIONS,
   viewDefinition,
+  viewPresetFields,
 } from "@/lib/views";
 import { useBrowserStore } from "@/stores/browser";
 import { useSettingsStore } from "@/stores/settings";
@@ -234,6 +235,26 @@ export function ViewOptionsDialog() {
                 </div>
               ) : null}
               <div className="mt-2 border-t border-[var(--border-subtle)] pt-3">
+                <Select
+                  label={t("browser.viewOptions.defaultPreset")}
+                  data-testid="view-options-default-preset"
+                  value={activeTab.presetId ?? ""}
+                  onValueChange={(value) => {
+                    if (!value) {
+                      update({ presetId: null });
+                      return;
+                    }
+                    const preset = settings.extras.viewPresets.find((item) => item.id === value);
+                    if (preset) update({ ...viewPresetFields(preset), presetId: preset.id });
+                  }}
+                  options={[
+                    { value: "", label: t("browser.viewOptions.defaultPresetNone") },
+                    ...settings.extras.viewPresets.map((preset) => ({
+                      value: preset.id,
+                      label: preset.name,
+                    })),
+                  ]}
+                />
                 <Switch
                   label={t("browser.viewOptions.showHidden")}
                   checked={settings.views.showHidden}
@@ -280,18 +301,7 @@ export function ViewOptionsDialog() {
               variant="secondary"
               data-testid={`view-options-preset-${preset.id}`}
               title={t("phase14.extras.applyPresetNamed", { name: preset.name })}
-              onClick={() =>
-                update({
-                  viewMode: preset.viewMode,
-                  iconSize: preset.iconSize,
-                  textSize: preset.textSize,
-                  gridSpacing: preset.gridSpacing,
-                  sortKey: preset.sortKey as SortKey,
-                  sortDir: preset.sortDir,
-                  groupBy: preset.groupBy,
-                  stacks: preset.stacks,
-                })
-              }
+              onClick={() => update(viewPresetFields(preset))}
             >
               {preset.name}
             </Button>

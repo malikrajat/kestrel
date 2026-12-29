@@ -788,27 +788,6 @@ impl PlatformIntegration for LinuxPlatform {
     }
 }
 
-// Test helpers for isolated XDG directories.
-#[allow(dead_code)]
-pub(crate) fn test_desktop_entry_contents(exe: &Path) -> String {
-    desktop_entry_contents(exe, None)
-}
-
-#[allow(dead_code)]
-pub(crate) fn test_set_default_fm_in(
-    dirs: &XdgDirs,
-    enabled: bool,
-    exe: &Path,
-    backup_dir: &Path,
-) -> Result<DefaultFileManagerStatus, KestrelError> {
-    set_default_fm_in(dirs, enabled, exe, backup_dir, false)
-}
-
-#[allow(dead_code)]
-pub(crate) fn test_detect_terminals_in(dirs: &[PathBuf]) -> Vec<TerminalInfo> {
-    detect_terminals_in(dirs)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

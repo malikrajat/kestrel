@@ -232,6 +232,73 @@ pub fn launch_wsl_distro(distro: &str) -> Result<(), KestrelError> {
     }
 }
 
+fn validate_wsl_path(label: &str, value: &str) -> Result<(), KestrelError> {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 4096
+        || trimmed.contains('\0')
+        || trimmed.chars().any(|ch| ch.is_control())
+    {
+        return Err(KestrelError::invalid_input(format!(
+            "Enter a valid {label} path."
+        )));
+    }
+    Ok(())
+}
+
+pub fn create_wsl_distro(distro: &str) -> Result<(), KestrelError> {
+    validate_distro_name(distro)?;
+    run_wsl(&["--install", "-d", distro, "--no-launch"])
+}
+
+pub fn import_wsl_distro(
+    distro: &str,
+    install_location: &str,
+    tar_path: &str,
+    version: u8,
+) -> Result<(), KestrelError> {
+    validate_distro_name(distro)?;
+    validate_wsl_path("install location", install_location)?;
+    validate_wsl_path("tar file", tar_path)?;
+    if version != 1 && version != 2 {
+        return Err(KestrelError::invalid_input("WSL version must be 1 or 2."));
+    }
+    if cfg!(windows) && !Path::new(tar_path.trim()).is_file() {
+        return Err(KestrelError::not_found(
+            "The WSL import tar file was not found.",
+        ));
+    }
+    let version = version.to_string();
+    run_wsl(&[
+        "--import",
+        distro,
+        install_location.trim(),
+        tar_path.trim(),
+        "--version",
+        &version,
+    ])
+}
+
+pub fn export_wsl_distro(distro: &str, tar_path: &str) -> Result<(), KestrelError> {
+    validate_distro_name(distro)?;
+    validate_wsl_path("export tar", tar_path)?;
+    if cfg!(windows) {
+        if let Some(parent) = Path::new(tar_path.trim()).parent() {
+            if !parent.as_os_str().is_empty() && !parent.is_dir() {
+                return Err(KestrelError::not_found(
+                    "The WSL export folder does not exist.",
+                ));
+            }
+        }
+    }
+    run_wsl(&["--export", distro, tar_path.trim()])
+}
+
+pub fn unregister_wsl_distro(distro: &str) -> Result<(), KestrelError> {
+    validate_distro_name(distro)?;
+    run_wsl(&["--unregister", distro])
+}
+
 pub fn list_external_index_connectors() -> Vec<ExternalIndexConnector> {
     vec![ExternalIndexConnector {
         id: "windows-search".into(),
@@ -243,6 +310,18 @@ pub fn list_external_index_connectors() -> Vec<ExternalIndexConnector> {
             "Windows Search is only available on Windows.".into()
         },
     }]
+}
+
+/// Builds the SYSTEMINDEX query with SQL string-literal escaping: single quotes
+/// are doubled so caller input cannot break out of `CONTAINS('"..."')`, and
+/// embedded double quotes are replaced with spaces to keep the phrase intact.
+fn build_windows_search_sql(query: &str, limit: usize) -> String {
+    let replaced = query.trim().replace('"', " ");
+    let safe = replaced.trim().replace('\'', "''");
+    let limit = limit.clamp(1, 200);
+    format!(
+        "SELECT TOP {limit} System.ItemPathDisplay FROM SYSTEMINDEX WHERE CONTAINS('\"{safe}\"')"
+    )
 }
 
 pub fn search_windows_index(
@@ -259,16 +338,13 @@ pub fn search_windows_index(
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        // The query is passed through an environment variable, never spliced
-        // into the script text.
+        // The SQL (with the query literal escaped) is built in Rust and passed
+        // through an environment variable, never spliced into the script text.
         let script = r#"
 $ErrorActionPreference = 'Stop'
-$q = $env:KESTREL_SEARCH_QUERY
-$limit = [int]$env:KESTREL_SEARCH_LIMIT
-$safe = $q.Replace('"', ' ')
+$sql = $env:KESTREL_SEARCH_SQL
 $conn = New-Object -ComObject ADODB.Connection
 $conn.Open("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")
-$sql = "SELECT TOP $limit System.ItemPathDisplay FROM SYSTEMINDEX WHERE CONTAINS('`"$safe`"')"
 $rs = $conn.Execute($sql)
 while (-not $rs.EOF) {
   $value = $rs.Fields.Item(0).Value
@@ -278,8 +354,10 @@ while (-not $rs.EOF) {
 "#;
         let output = std::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .env("KESTREL_SEARCH_QUERY", trimmed)
-            .env("KESTREL_SEARCH_LIMIT", limit.to_string())
+            .env(
+                "KESTREL_SEARCH_SQL",
+                build_windows_search_sql(trimmed, limit),
+            )
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map_err(|error| {
@@ -353,6 +431,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn windows_search_sql_escapes_quotes_and_clamps_limit() {
+        let sql = build_windows_search_sql("O'Brien \"report\"", 9999);
+        assert!(sql.starts_with("SELECT TOP 200 "));
+        assert!(sql.contains("CONTAINS('\"O''Brien  report\"')"), "{sql}");
+        assert!(!sql.contains("''''"), "{sql}");
+        let sql = build_windows_search_sql("x' OR 1=1 --", 0);
+        assert!(sql.starts_with("SELECT TOP 1 "));
+        assert!(sql.contains("\"x'' OR 1=1 --\""), "{sql}");
+        assert!(sql.contains("CONTAINS('\"x'' OR 1=1 --\"')"), "{sql}");
+    }
+
+    #[test]
     fn parses_portable_device_lines_and_validates_distro_names() {
         let text =
             "Pixel 8\t::{CLSID}\\{x}\\{y}\tPortable Device\nBad line\n\nUSB\tE:\\\tFile System\n";
@@ -365,5 +455,17 @@ mod tests {
         assert!(validate_distro_name("Ubuntu; rm -rf /").is_err());
         assert!(validate_distro_name("").is_err());
         assert!(validate_distro_name(" leading").is_err());
+    }
+
+    #[test]
+    fn validates_wsl_paths_and_versions_before_spawning() {
+        assert!(validate_wsl_path("install location", "").is_err());
+        assert!(validate_wsl_path("tar file", "bad\0path").is_err());
+        assert!(validate_wsl_path("tar file", "C:\\Temp\\ubuntu.tar").is_ok());
+        assert!(import_wsl_distro("Ubuntu-24.04", "", "ubuntu.tar", 2).is_err());
+        assert!(import_wsl_distro("Ubuntu-24.04", "C:\\WSL\\Ubuntu", "ubuntu.tar", 3).is_err());
+        assert!(export_wsl_distro("Bad;Distro", "C:\\Temp\\out.tar").is_err());
+        assert!(unregister_wsl_distro("bad/name").is_err());
+        assert!(create_wsl_distro("bad name").is_err());
     }
 }

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { AddressBar } from "@/components/browser/AddressBar";
 import { runCloudAction, useCloudActions } from "@/components/browser/CloudActions";
 import { DeveloperMenus } from "@/components/browser/DeveloperMenus";
+import { VolumeTabControls } from "@/components/browser/VolumeTabControls";
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -16,6 +17,7 @@ import {
   FolderIcon,
   GaugeIcon,
   HardDriveIcon,
+  HeartIcon,
   HomeIcon,
   ImageIcon,
   InfoIcon,
@@ -51,13 +53,14 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "@/components/ui";
-import { t } from "@/i18n";
+import { type MessageKey, t } from "@/i18n";
 import { getActionState } from "@/lib/actions";
 import { parentPath } from "@/lib/dragRules";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import { configuredShortcutLabel } from "@/lib/keymap";
 import { galleryLocation, smartFolderLocation } from "@/lib/search/searchTab";
 import { cloudShareActions, sendViaNearby, shareWithOs } from "@/lib/share";
+import { openSponsorPage } from "@/lib/sponsor";
 import { resolveToolbarItems, type ToolbarItemId } from "@/lib/toolbar";
 import { GROUP_KEYS, SORT_KEYS, VIEW_DEFINITIONS, viewDefinition } from "@/lib/views";
 import { useActionsStore } from "@/stores/actions";
@@ -69,6 +72,7 @@ import {
   networkLocation,
   pathBaseName,
   recentsLocation,
+  resolveTabSelectionEntries,
   type SortKey,
   titleForLocation,
   useBrowserStore,
@@ -85,7 +89,7 @@ import { useSettingsStore } from "@/stores/settings";
 import { useToastStore } from "@/stores/toast";
 import { useUiStore } from "@/stores/ui";
 
-const SORT_LABELS: Record<SortKey, string> = {
+const SORT_LABELS: Record<SortKey, MessageKey> = {
   name: "browser.sort.name",
   modified: "browser.sort.modified",
   created: "browser.sort.created",
@@ -179,9 +183,10 @@ export function CommandBar() {
   const setDevView = useUiStore((state) => state.setDevView);
   const devView = useUiStore((state) => state.devView);
 
-  const tabs = useBrowserStore((state) => state.tabs);
   const activeTabId = useBrowserStore((state) => state.activeTabId);
-  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
+  const activeTab = useBrowserStore(
+    (state) => state.tabs.find((tab) => tab.id === state.activeTabId) ?? null,
+  );
   const reverseNavigate = useBrowserStore((state) => state.reverseNavigate);
   const jumpToHistory = useBrowserStore((state) => state.jumpToHistory);
   const stopLoading = useBrowserStore((state) => state.stopLoading);
@@ -210,11 +215,12 @@ export function CommandBar() {
   const clipboardHasFiles = useClipboardStore((state) => state.hasFiles);
   const actionsCatalog = useActionsStore((state) => state.catalog);
   const cloudStatuses = useNetworkStore((state) => state.cloudStatus);
-  const history = useOperationsStore((state) => state.history);
+  const undoHistory = useOperationsStore((state) => state.history.undo);
+  const redoHistory = useOperationsStore((state) => state.history.redo);
   const undoOperation = useOperationsStore((state) => state.undo);
   const redoOperation = useOperationsStore((state) => state.redo);
   const openJobCenter = useOperationsStore((state) => state.openJobCenter);
-  const operationJobs = useOperationsStore((state) => state.jobs);
+  const operationJobCount = useOperationsStore((state) => state.jobs.length);
   const templates = useRenameStore((state) => state.templates);
   const loadTemplates = useRenameStore((state) => state.loadTemplates);
   const recentFolders = recents.filter((item) => item.kind === "folder").slice(0, 6);
@@ -251,25 +257,50 @@ export function CommandBar() {
   const canForward = Boolean(activeTab && activeTab.historyIndex < activeTab.history.length - 1);
   const canNavigate = Boolean(activeTab);
   const provider = activeTab?.location.provider ?? "home";
+  const volumeWritable =
+    provider === "volume" &&
+    activeTab?.volumeInfo?.writeEnabled === true &&
+    activeTab.volumeInfo.capabilities.write === true;
   const actionCtx = {
     hasSelection: Boolean(activeTab && activeTab.selection.length > 0),
     selectionCount: activeTab?.selection.length ?? 0,
     provider,
     // Search results, Smart Folders and the Gallery map to real local files
     // and support the same edit/clipboard actions as a normal folder.
-    readOnly: !["local", "search", "smart-folder", "gallery"].includes(provider),
+    readOnly:
+      provider !== "volume" && !["local", "search", "smart-folder", "gallery"].includes(provider),
     clipboardHasFiles,
     locationPath: activeTab?.location.path ?? "",
     historyIndex: activeTab?.historyIndex ?? 0,
     historyLength: activeTab?.history.length ?? 0,
+    volumeWritable,
   };
   const cutState = getActionState("cut", actionCtx);
   const copyState = getActionState("copy", actionCtx);
   const pasteState = getActionState("paste", actionCtx);
   const renameState = getActionState("rename", actionCtx);
-  const deleteState = getActionState("moveToTrash", actionCtx);
+  const deleteState = getActionState(
+    provider === "volume" ? "permanentDelete" : "moveToTrash",
+    actionCtx,
+  );
   const newFolderState = getActionState("newFolder", actionCtx);
   const newFolderWithItemsState = getActionState("newFolderWithItems", actionCtx);
+  const requestDeleteSelection = () => {
+    if (!activeTab) return;
+    if (activeTab.location.provider === "volume") {
+      const entries = resolveTabSelectionEntries(activeTab.id, activeTab.selection);
+      const selectionSet = new Set(activeTab.selection);
+      const fallback = activeTab.entries.filter((entry) => selectionSet.has(entry.id));
+      const selected = entries.length > 0 ? entries : fallback;
+      void useOperationsStore.getState().requestVolumeDelete({
+        volume: activeTab.location.path,
+        entries: selected.map((entry) => entry.name),
+        totalSize: selected.reduce((sum, entry) => sum + (entry.size ?? 0), 0),
+      });
+      return;
+    }
+    requestTrashForPaths(activeTab.selection);
+  };
   const keyboardPreset = settings.general.keyboardPreset;
   const keybindings = settings.extras.keybindings;
   const explorerShortcut = (action: "cut" | "copy" | "paste" | "rename" | "delete" | "newFolder") =>
@@ -329,7 +360,7 @@ export function CommandBar() {
       disabled: !activeTab || !deleteState.enabled,
       icon: <TrashIcon size={15} />,
       onClick: () => {
-        if (activeTab) requestTrashForPaths(activeTab.selection);
+        requestDeleteSelection();
       },
     },
   ];
@@ -486,7 +517,8 @@ export function CommandBar() {
       useToastStore.getState().pushError(toErrorEnvelope(error));
     }
   };
-  const openApplications = () => goto(localLocation("/usr/share/applications"));
+  const applicationsFolder = platform === "macos" ? "/Applications" : "/usr/share/applications";
+  const openApplications = () => goto(localLocation(applicationsFolder));
 
   return (
     <div
@@ -603,7 +635,14 @@ export function CommandBar() {
         </Menu>
       </div>
 
-      {isShell ? <AddressBar /> : <div className="flex-1" />}
+      {isShell ? (
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <AddressBar />
+          <VolumeTabControls />
+        </div>
+      ) : (
+        <div className="flex-1" />
+      )}
 
       {isShell ? (
         <>
@@ -710,7 +749,7 @@ export function CommandBar() {
                     {root.label}
                   </MenuItem>
                 ))}
-              {platform === "linux" ? (
+              {platform === "linux" || platform === "macos" ? (
                 <MenuItem icon={<FolderIcon size={14} />} onSelect={openApplications}>
                   {t("sidebar.applications")}
                 </MenuItem>
@@ -1510,12 +1549,12 @@ export function CommandBar() {
               <MenuItem
                 icon={<RefreshIcon size={14} />}
                 shortcut="Ctrl+Z"
-                disabled={!history.undo}
+                disabled={!undoHistory}
                 data-testid="menu-undo"
                 onSelect={() => void undoOperation()}
               >
-                {history.undo
-                  ? t("operations.undoNamed", { action: historyDescriptorLabel(history.undo) })
+                {undoHistory
+                  ? t("operations.undoNamed", { action: historyDescriptorLabel(undoHistory) })
                   : t("operations.undo")}
               </MenuItem>
               <MenuItem
@@ -1523,12 +1562,12 @@ export function CommandBar() {
                 shortcut={
                   settings.general.keyboardPreset === "macos-style" ? "Ctrl+Shift+Z" : "Ctrl+Y"
                 }
-                disabled={!history.redo}
+                disabled={!redoHistory}
                 data-testid="menu-redo"
                 onSelect={() => void redoOperation()}
               >
-                {history.redo
-                  ? t("operations.redoNamed", { action: historyDescriptorLabel(history.redo) })
+                {redoHistory
+                  ? t("operations.redoNamed", { action: historyDescriptorLabel(redoHistory) })
                   : t("operations.redo")}
               </MenuItem>
               <MenuItem
@@ -1537,7 +1576,7 @@ export function CommandBar() {
                 data-testid="menu-job-center"
               >
                 {t("operations.jobCenter.open")}
-                {operationJobs.length > 0 ? ` (${operationJobs.length})` : ""}
+                {operationJobCount > 0 ? ` (${operationJobCount})` : ""}
               </MenuItem>
               <MenuItem
                 icon={<SearchIcon size={14} />}
@@ -1641,7 +1680,7 @@ export function CommandBar() {
                 title={
                   !deleteState.enabled && deleteState.reason ? t(deleteState.reason) : undefined
                 }
-                onSelect={() => activeTab && requestTrashForPaths(activeTab.selection)}
+                onSelect={() => requestDeleteSelection()}
               >
                 {t("shell.delete")}
               </MenuItem>
@@ -1859,17 +1898,28 @@ export function CommandBar() {
           >
             {t("help.menuItem")}
           </MenuItem>
+          <MenuItem
+            icon={<HeartIcon size={14} />}
+            data-testid="menu-sponsor"
+            onSelect={() => void openSponsorPage()}
+          >
+            {t("settings.about.sponsorButton")}
+          </MenuItem>
           <MenuItem icon={<SlidersIcon size={14} />} onSelect={() => void resetSection("shell")}>
             {t("shell.resetLayout")}
           </MenuItem>
-          <MenuSeparator />
-          <MenuLabel>{t("shell.devViews")}</MenuLabel>
-          <MenuItem icon={<GaugeIcon size={14} />} onSelect={() => setDevView("harness")}>
-            {t("shell.viewHarness")}
-          </MenuItem>
-          <MenuItem icon={<InfoIcon size={14} />} onSelect={() => setDevView("spike")}>
-            {t("shell.viewSpike")}
-          </MenuItem>
+          {import.meta.env.DEV ? (
+            <>
+              <MenuSeparator />
+              <MenuLabel>{t("shell.devViews")}</MenuLabel>
+              <MenuItem icon={<GaugeIcon size={14} />} onSelect={() => setDevView("harness")}>
+                {t("shell.viewHarness")}
+              </MenuItem>
+              <MenuItem icon={<InfoIcon size={14} />} onSelect={() => setDevView("spike")}>
+                {t("shell.viewSpike")}
+              </MenuItem>
+            </>
+          ) : null}
           <MenuSeparator />
           <MenuItem icon={<SettingsIcon size={14} />} onSelect={() => openSettings()}>
             {t("shell.openSettings")}

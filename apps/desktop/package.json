@@ -1,9 +1,9 @@
 {
   "name": "@kestrel/desktop",
   "private": true,
-  "version": "1.7.0",
+  "version": "2.0.0",
   "type": "module",
-  "description": "Kestrel desktop UI (React + TypeScript + Vite inside Tauri 2) — Windows power. Finder flow. Kestrel speed.",
+  "description": "Kestrel desktop UI (React + TypeScript + Vite inside Tauri 2) — Windows power. Finder flow. Kestrel speed. Windows, Linux and macOS universal.",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
@@ -27,9 +27,11 @@
     "smoke:phase10": "node scripts/real-smoke-phase10.mjs",
     "smoke:phase11": "node scripts/real-smoke-phase11.mjs",
     "smoke:phase12": "node scripts/real-smoke-phase12.mjs",
+    "smoke:phase15": "node scripts/real-smoke-phase15.mjs",
     "smoke:matrix": "node scripts/real-smoke-matrix.mjs",
     "bench:ui": "node scripts/measure-harness.mjs",
     "perf:audit": "node scripts/measure-performance.mjs",
+    "perf:search": "node scripts/measure-indexed-search.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -55,7 +57,7 @@
     "zustand": "5.1.0"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.1",
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.0",
     "@tailwindcss/vite": "4.3.5",
     "@tauri-apps/cli": "2.13.1",
@@ -68,7 +70,7 @@
     "@vitejs/plugin-react": "6.3.1",
     "jsdom": "31.3.0",
     "tailwindcss": "4.3.5",
-    "typescript": "~5.9.3",
+    "typescript": "5.9.3",
     "vite": "8.4.3",
     "vitest": "5.1.2"
   }

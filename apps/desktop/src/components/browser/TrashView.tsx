@@ -1,12 +1,9 @@
-// biome-ignore-all lint/a11y/useSemanticElements: WAI-ARIA grid over Trash rows mirrors the virtualized view contract
-// biome-ignore-all lint/a11y/useFocusableInteractive: the single focusable grid container owns keyboard navigation; rows are pointer targets
-// biome-ignore-all lint/a11y/useKeyWithClickEvents: keyboard navigation lives on the focusable grid container; row clicks are pointer conveniences
 // Phase 5 Trash / Recycle Bin view (item 5.05): columns Name, Original
 // Location, Date Deleted, Size, Kind; Restore/Put Back, Delete Immediately and
 // Empty Trash with confirmation; corrupt entries are reported, not hidden.
 
 import { type KeyboardEvent, type MouseEvent, useState } from "react";
-import { clearSelectionOnEmptyPointerDown } from "@/components/browser/viewShared";
+import { clearSelectionOnEmptyPointerDown, viewEntryDomId } from "@/components/browser/viewShared";
 import { AlertTriangleIcon, TrashIcon } from "@/components/icons";
 import {
   Button,
@@ -47,7 +44,8 @@ export function TrashView({ tab }: { tab: TabState }) {
   const [confirm, setConfirm] = useState<ConfirmAction>(null);
 
   const entries = tab.entries;
-  const selectedEntries = entries.filter((entry) => tab.selection.includes(entry.id));
+  const selectionSet = tab.selection.length > 0 ? new Set(tab.selection) : null;
+  const selectedEntries = selectionSet ? entries.filter((entry) => selectionSet.has(entry.id)) : [];
   const corruptCount = entries.filter((entry) => Boolean(entry.trashError)).length;
 
   const restore = (sources: string[]) => {
@@ -95,7 +93,7 @@ export function TrashView({ tab }: { tab: TabState }) {
     const target = event.target as HTMLElement | null;
     const id = target?.closest<HTMLElement>("[data-entry-id]")?.dataset.entryId;
     if (!id) return;
-    if (!tab.selection.includes(id)) selectOnly(tab.id, id);
+    if (!selectionSet?.has(id)) selectOnly(tab.id, id);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -204,35 +202,47 @@ export function TrashView({ tab }: { tab: TabState }) {
         <ContextMenu>
           <ContextMenuTrigger asChild>
             <div className="flex min-h-0 flex-1 flex-col">
+              {/* biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation */}
               <div
                 role="row"
                 className={`grid ${GRID_COLUMNS} shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-tertiary)]`}
               >
+                {/* biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation; custom WAI-ARIA widget semantics */}
                 <span role="columnheader">{t("trash.columns.name")}</span>
+                {/* biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation; custom WAI-ARIA widget semantics */}
                 <span role="columnheader">{t("trash.columns.originalLocation")}</span>
+                {/* biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation; custom WAI-ARIA widget semantics */}
                 <span role="columnheader">{t("trash.columns.dateDeleted")}</span>
+                {/* biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation; custom WAI-ARIA widget semantics */}
                 <span role="columnheader" className="text-right">
                   {t("trash.columns.size")}
                 </span>
+                {/* biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation; custom WAI-ARIA widget semantics */}
                 <span role="columnheader">{t("trash.columns.kind")}</span>
               </div>
+              {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
               <div
                 role="grid"
                 aria-label={t("trash.label")}
                 aria-rowcount={entries.length}
                 aria-colcount={5}
                 aria-multiselectable="true"
+                aria-activedescendant={
+                  tab.activeId ? viewEntryDomId(tab.id, tab.activeId) : undefined
+                }
                 tabIndex={0}
                 onKeyDown={handleKeyDown}
                 onContextMenu={handleContextMenu}
                 className="scroll-area min-h-0 flex-1 focus:outline-none"
               >
                 {entries.map((entry, index) => {
-                  const selected = tab.selection.includes(entry.id);
+                  const selected = selectionSet?.has(entry.id) ?? false;
                   const active = tab.activeId === entry.id;
                   return (
+                    // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useKeyWithClickEvents lint/a11y/useSemanticElements: focusable container owns keyboard navigation; keyboard navigation lives on the container
                     <div
                       key={entry.id}
+                      id={viewEntryDomId(tab.id, entry.id)}
                       role="row"
                       aria-rowindex={index + 2}
                       aria-selected={selected}

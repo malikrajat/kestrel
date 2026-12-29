@@ -3,8 +3,17 @@
 // split/join, secure delete disclaimer and bulk tag/comment editor.
 
 import { useEffect, useMemo, useState } from "react";
-import { Banner, Button, Checkbox, Dialog, DialogContent, Input, Spinner } from "@/components/ui";
-import { formatBytes, formatNumber, t } from "@/i18n";
+import {
+  Banner,
+  Button,
+  Checkbox,
+  Dialog,
+  DialogContent,
+  Input,
+  Select,
+  Spinner,
+} from "@/components/ui";
+import { formatBytes, formatNumber, type MessageKey, t } from "@/i18n";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import type {
   ChecksumEntry,
@@ -14,6 +23,7 @@ import type {
   DiskUsageReport,
   DuplicateReport,
   FolderComparison,
+  FolderSyncResult,
   JoinResult,
   PowerUndoRecord,
   SplitResult,
@@ -23,6 +33,26 @@ import { useSettingsStore } from "@/stores/settings";
 import { useTagsStore } from "@/stores/tags";
 import { useToastStore } from "@/stores/toast";
 import { useUiStore } from "@/stores/ui";
+
+const COMPARE_STATE_KEYS: Record<string, MessageKey> = {
+  same: "phase14.tools.compare.state.same",
+  leftOnly: "phase14.tools.compare.state.leftOnly",
+  rightOnly: "phase14.tools.compare.state.rightOnly",
+  different: "phase14.tools.compare.state.different",
+  typeMismatch: "phase14.tools.compare.state.typeMismatch",
+};
+
+const COMPARE_ACTION_KEYS: Record<string, MessageKey> = {
+  none: "phase14.tools.compare.action.none",
+  copyLeftToRight: "phase14.tools.compare.action.copyLeftToRight",
+  copyRightToLeft: "phase14.tools.compare.action.copyRightToLeft",
+  review: "phase14.tools.compare.action.review",
+};
+
+function compareLabel(map: Record<string, MessageKey>, value: string): string {
+  const key = map[value];
+  return key ? t(key) : value;
+}
 
 function parentFolder(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, "");
@@ -419,13 +449,18 @@ function ChecksumsTab({ defaultPaths }: { defaultPaths: string[] }) {
   );
 }
 
-function CompareTab({ defaultLeft }: { defaultLeft: string }) {
+function CompareTab({ defaultLeft, onChanged }: { defaultLeft: string; onChanged: () => void }) {
   const [left, setLeft] = useState(defaultLeft);
   const [right, setRight] = useState("");
   const [compareContent, setCompareContent] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<FolderComparison | null>(null);
+  const [mode, setMode] = useState("suggested");
+  const [replaceExisting, setReplaceExisting] = useState(true);
+  const [confirming, setConfirming] = useState(false);
+  const [syncResult, setSyncResult] = useState<FolderSyncResult | null>(null);
+  const [undoing, setUndoing] = useState(false);
 
   const compare = async () => {
     if (!left.trim() || !right.trim()) {
@@ -434,6 +469,8 @@ function CompareTab({ defaultLeft }: { defaultLeft: string }) {
     }
     setBusy(true);
     setError(null);
+    setConfirming(false);
+    setSyncResult(null);
     try {
       const next = await api.compareFolders({
         left: left.trim(),
@@ -447,6 +484,54 @@ function CompareTab({ defaultLeft }: { defaultLeft: string }) {
       setError(toErrorEnvelope(reason).message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const applySync = async () => {
+    if (!left.trim() || !right.trim()) {
+      setError(t("phase14.tools.compare.requireBoth"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await api.applyFolderSync({
+        left: left.trim(),
+        right: right.trim(),
+        compareContent,
+        includeHidden: false,
+        maxEntries: 200_000,
+        mode,
+        replaceExisting,
+      });
+      setSyncResult(next);
+      setConfirming(false);
+      onChanged();
+    } catch (reason) {
+      setError(toErrorEnvelope(reason).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const undoLastSync = async () => {
+    if (!syncResult?.undoId) return;
+    setUndoing(true);
+    setError(null);
+    try {
+      const undone = await api.undoPowerAction(syncResult.undoId);
+      useToastStore.getState().push({
+        title: undone.message,
+        tone: "success",
+        durationMs: 2400,
+        force: true,
+      });
+      setSyncResult(null);
+      onChanged();
+    } catch (reason) {
+      setError(toErrorEnvelope(reason).message);
+    } finally {
+      setUndoing(false);
     }
   };
 
@@ -498,8 +583,97 @@ function CompareTab({ defaultLeft }: { defaultLeft: string }) {
             })}
           </p>
           <p className="text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
-            {t("phase14.tools.compare.previewNote")}
+            {t("phase14.tools.compare.syncNote")}
           </p>
+          <div className="flex flex-wrap items-end gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+            <div className="w-[220px]">
+              <Select
+                label={t("phase14.tools.compare.syncMode")}
+                data-testid="compare-sync-mode"
+                value={mode}
+                onValueChange={(value) => {
+                  setMode(value);
+                  setConfirming(false);
+                }}
+                options={[
+                  { value: "suggested", label: t("phase14.tools.compare.modeSuggested") },
+                  { value: "leftToRight", label: t("phase14.tools.compare.modeLeftToRight") },
+                  { value: "rightToLeft", label: t("phase14.tools.compare.modeRightToLeft") },
+                ]}
+              />
+            </div>
+            <div className="pb-1.5">
+              <Checkbox
+                label={t("phase14.tools.compare.replaceExisting")}
+                data-testid="compare-replace-existing"
+                checked={replaceExisting}
+                onCheckedChange={(checked) => setReplaceExisting(checked === true)}
+              />
+            </div>
+            <Button
+              size="sm"
+              variant="primary"
+              data-testid="compare-apply"
+              disabled={busy || result.truncated}
+              title={result.truncated ? t("phase14.tools.compare.truncated") : undefined}
+              onClick={() => setConfirming(true)}
+            >
+              {t("phase14.tools.compare.applySync")}
+            </Button>
+          </div>
+          {confirming ? (
+            <Banner tone="warning" title={t("phase14.tools.compare.confirmTitle")}>
+              <p>
+                {t("phase14.tools.compare.confirmBody", { left: left.trim(), right: right.trim() })}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  data-testid="compare-apply-confirm"
+                  disabled={busy}
+                  onClick={() => void applySync()}
+                >
+                  {t("phase14.tools.compare.confirmAction")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  data-testid="compare-apply-cancel"
+                  disabled={busy}
+                  onClick={() => setConfirming(false)}
+                >
+                  {t("common.cancel")}
+                </Button>
+              </div>
+            </Banner>
+          ) : null}
+          {syncResult ? (
+            <div
+              data-testid="compare-sync-result"
+              className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-[length:var(--text-xs)] text-[var(--text-secondary)]"
+            >
+              <span>
+                {t("phase14.tools.compare.syncSummary", {
+                  copied: syncResult.copied,
+                  overwritten: syncResult.overwritten,
+                  skipped: syncResult.skipped,
+                  dirs: syncResult.directoriesCreated,
+                })}
+              </span>
+              {syncResult.undoId ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  data-testid="compare-sync-undo"
+                  disabled={undoing}
+                  onClick={() => void undoLastSync()}
+                >
+                  {t("phase14.tools.compare.undoSync")}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
           <div className="max-h-[260px] overflow-auto rounded-[var(--radius-md)] border border-[var(--border-subtle)]">
             <table className="w-full border-collapse text-left text-[length:var(--text-xs)]">
               <thead className="sticky top-0 bg-[var(--bg-surface)] text-[var(--text-tertiary)]">
@@ -519,12 +693,12 @@ function CompareTab({ defaultLeft }: { defaultLeft: string }) {
                   >
                     <td className="px-2 py-1.5 text-[var(--text-primary)]">{entry.relativePath}</td>
                     <td className="px-2 py-1.5 text-[var(--text-secondary)]">
-                      {t(`phase14.tools.compare.state.${entry.state}`)}
+                      {compareLabel(COMPARE_STATE_KEYS, entry.state)}
                     </td>
                     <td className="px-2 py-1.5 text-[var(--text-secondary)]">
                       {entry.suggestedAction === "none"
                         ? "—"
-                        : t(`phase14.tools.compare.action.${entry.suggestedAction}`)}
+                        : compareLabel(COMPARE_ACTION_KEYS, entry.suggestedAction)}
                     </td>
                   </tr>
                 ))}
@@ -1182,7 +1356,9 @@ export function PowerToolsDialog() {
         <div className="scroll-area min-h-0 flex-1 overflow-auto px-5 py-4">
           {tab === "duplicates" ? <DuplicatesTab defaultRoot={currentFolder} /> : null}
           {tab === "checksums" ? <ChecksumsTab defaultPaths={selectionPaths} /> : null}
-          {tab === "compare" ? <CompareTab defaultLeft={currentFolder} /> : null}
+          {tab === "compare" ? (
+            <CompareTab defaultLeft={currentFolder} onChanged={loadUndo} />
+          ) : null}
           {tab === "disk" ? <DiskUsageTab defaultRoot={currentFolder} /> : null}
           {tab === "splitjoin" ? (
             <SplitJoinTab defaultFile={firstFile} onChanged={loadUndo} />

@@ -1,6 +1,3 @@
-// biome-ignore-all lint/a11y/useSemanticElements: WAI-ARIA tree/list patterns over buttons/divs for the lazy folder tree
-// biome-ignore-all lint/a11y/useFocusableInteractive: tree items are buttons inside the treeitem container; the container itself is not a separate tab stop
-// biome-ignore-all lint/a11y/useKeyWithClickEvents: interactive sidebar/tree/list rows are buttons; click handlers on containers only support drag reorder
 import {
   type DragEvent,
   type KeyboardEvent,
@@ -43,7 +40,7 @@ import {
   IconButton,
   Spinner,
 } from "@/components/ui";
-import { formatBytes, t } from "@/i18n";
+import { formatBytes, type MessageKey, t } from "@/i18n";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import type { ChildFolder, DriveInfo, FavoriteItem, SmartFolder } from "@/lib/ipc/types";
 import { isPathInside, splitPathSegments } from "@/lib/pathDisplay";
@@ -246,6 +243,7 @@ function FolderTree({
     const isActive = activePath ? samePath(path, activePath, platform) : false;
     const indent = 6 + depth * 14;
     return (
+      // biome-ignore lint/a11y/useFocusableInteractive: focusable container owns keyboard navigation
       <div
         key={`${keyPrefix}:${path}`}
         role="treeitem"
@@ -335,6 +333,7 @@ function FolderTree({
           </button>
         </div>
         {isExpanded && kids && kids.length > 0 ? (
+          // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
           <div role="group">
             {kids.map((child) => renderNode(child.name, child.path, depth + 1, keyPrefix))}
           </div>
@@ -529,7 +528,7 @@ export function Sidebar() {
     return map;
   }, [standardLocations]);
 
-  const standardFolderLink = (id: string, labelKey: string, icon: ReactNode) => {
+  const standardFolderLink = (id: string, labelKey: MessageKey, icon: ReactNode) => {
     const path = standardById.get(id);
     if (!path) return null;
     const active = activeLocalPath !== null && samePath(activeLocalPath, path, platform);
@@ -623,6 +622,7 @@ export function Sidebar() {
                 {t("sidebar.favoritesEmpty")}
               </p>
             ) : (
+              // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
               <div
                 role="list"
                 aria-label={t("sidebar.favorites")}
@@ -631,6 +631,7 @@ export function Sidebar() {
                 {favorites.map((favorite, index) => (
                   <ContextMenu key={favorite.id}>
                     <ContextMenuTrigger asChild>
+                      {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
                       <div
                         role="listitem"
                         draggable
@@ -1040,6 +1041,7 @@ export function Sidebar() {
                 </ContextMenu>
               ) : null}
               {sidebar?.showCloud !== false ? (
+                // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
                 <div
                   role="group"
                   data-testid="sidebar-cloud-section"
@@ -1149,6 +1151,7 @@ export function Sidebar() {
                 </div>
               ) : null}
               {capabilities?.supportsWsl && sidebar?.showWsl !== false ? (
+                // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
                 <div role="group" data-testid="sidebar-wsl-section" aria-label={t("sidebar.wsl")}>
                   <div className="flex items-center justify-between px-2 pb-0.5 pt-1 text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-tertiary)]">
                     <span>{t("sidebar.wsl")}</span>
@@ -1263,10 +1266,20 @@ export function Sidebar() {
                   type="button"
                   data-sidebar-item="true"
                   data-drop-kind="sidebar-folder"
-                  data-drop-path="/usr/share/applications"
+                  data-drop-path={
+                    platform === "macos" ? "/Applications" : "/usr/share/applications"
+                  }
                   data-drop-label={t("sidebar.applications")}
-                  disabled={!isPathInside("/usr/share/applications", "/", platform)}
-                  onClick={() => navigateTo("/usr/share/applications")}
+                  disabled={
+                    !isPathInside(
+                      platform === "macos" ? "/Applications" : "/usr/share/applications",
+                      "/",
+                      platform,
+                    )
+                  }
+                  onClick={() =>
+                    navigateTo(platform === "macos" ? "/Applications" : "/usr/share/applications")
+                  }
                   className={`${ITEM_BASE} ${ITEM_IDLE}`}
                 >
                   <FolderIcon size={15} className="shrink-0" />
@@ -1291,12 +1304,14 @@ export function Sidebar() {
                 {t("tags.noTags")}
               </p>
             ) : (
+              // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
               <div role="list" aria-label={t("sidebar.tags")} className="flex flex-col gap-0.5">
                 {tags.map((tag) => {
                   const active = activeProvider === "tag" && activeTab?.location.path === tag.id;
                   return (
                     <ContextMenu key={tag.id}>
                       <ContextMenuTrigger asChild>
+                        {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
                         <div role="listitem" className="flex items-center">
                           <button
                             type="button"
@@ -1344,6 +1359,7 @@ export function Sidebar() {
                     </ContextMenu>
                   );
                 })}
+                {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
                 <div role="listitem" className="flex items-center">
                   <button
                     type="button"
@@ -1392,6 +1408,7 @@ export function Sidebar() {
                 {t("search.smart.pin")}
               </p>
             ) : (
+              // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
               <div
                 role="list"
                 aria-label={t("sidebar.smartFolders")}
@@ -1405,6 +1422,7 @@ export function Sidebar() {
                     return (
                       <ContextMenu key={folder.id}>
                         <ContextMenuTrigger asChild>
+                          {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
                           <div
                             role="listitem"
                             draggable

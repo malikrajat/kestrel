@@ -5,8 +5,8 @@
 use crate::xdg;
 use kestrel_core::phase10::{
     cloud_root_for_path, cloud_root_id, dedupe_cloud_roots, insert_uri_username,
-    parse_dropbox_info_json, parse_nextcloud_config, smb_uri_to_unc, unc_to_smb_uri,
-    CloudFileStatus, CloudRoot, DriveInfo, DriveToolInfo, NetworkConnection,
+    parse_dropbox_info_json, parse_nextcloud_config, smb_uri_to_unc, strip_uri_password,
+    unc_to_smb_uri, CloudFileStatus, CloudRoot, DriveInfo, DriveToolInfo, NetworkConnection,
     NetworkConnectionRequest, NetworkDiscovery, NetworkResource,
 };
 use kestrel_core::KestrelError;
@@ -184,7 +184,9 @@ fn normalize_network_uri(input: &str) -> Result<String, KestrelError> {
             .ok_or_else(|| KestrelError::invalid_input("That network path is not valid."));
     }
     if valid_gio_uri(trimmed) {
-        return Ok(trimmed.to_string());
+        // Never keep an embedded `user:password@` userinfo component in the
+        // normalized URI (it would otherwise be shown and persisted in recents).
+        return Ok(strip_uri_password(trimmed));
     }
     Err(KestrelError::invalid_input(
         "Enter a server address such as smb://server/share (sftp:// and dav:// are also supported when GVFS provides them).",
@@ -368,7 +370,7 @@ fn map_gio_error(output: &str, location: &str) -> KestrelError {
         KestrelError::internal("The network operation failed.")
     };
     error
-        .with_detail(output.trim().to_string())
+        .with_detail("gio-operation-failed")
         .with_location(location.to_string())
 }
 
@@ -1099,7 +1101,7 @@ pub fn open_system_file_manager_impl(path: Option<&Path>) -> Result<(), KestrelE
 }
 
 /// Helper used by the desktop layer for network error-state tests.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn describe_gio_error(stderr: &str, location: &str) -> KestrelError {
     map_gio_error(stderr, location)
 }

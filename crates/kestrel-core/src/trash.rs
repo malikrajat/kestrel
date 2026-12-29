@@ -59,7 +59,7 @@ impl TrashEntry {
 
 /// Formats a Unix timestamp in milliseconds as a local ISO-8601
 /// `YYYY-MM-DDTHH:MM:SS` string (used by the freedesktop Trash spec).
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn local_iso_from_unix_ms(ms: i64) -> String {
     use std::mem::MaybeUninit;
     let secs = ms.div_euclid(1000) as libc::time_t;
@@ -84,7 +84,7 @@ pub fn local_iso_from_unix_ms(ms: i64) -> String {
 
 /// Parses a local ISO-8601 `YYYY-MM-DDTHH:MM:SS` timestamp into Unix ms.
 /// Returns 0 when parsing fails.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn unix_ms_from_local_iso(value: &str) -> i64 {
     let trimmed = value.trim();
     let bytes = trimmed.as_bytes();
@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(json["error"], "metadata unreadable");
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn iso_local_round_trips() {
         let now = 1_765_400_000_000i64;

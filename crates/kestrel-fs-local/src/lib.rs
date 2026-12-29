@@ -64,6 +64,9 @@ pub struct StreamedEntry {
     pub extension: Option<String>,
 }
 
+/// Upper bound for one streamed batch allocation.
+const MAX_STREAM_BATCH_SIZE: usize = 5000;
+
 /// Batch stream options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamOptions {
@@ -114,15 +117,18 @@ where
     F: FnMut(Vec<StreamedEntry>, bool) -> bool,
 {
     let started = Instant::now();
-    let meta = fs::metadata(directory).map_err(|e| map_io(&e, directory))?;
+    let lookup = kestrel_core::paths::extended_length_path(directory);
+    let meta = fs::metadata(&lookup).map_err(|e| map_io(&e, directory))?;
     if !meta.is_dir() {
         return Err(
             KestrelError::new(ErrorCode::NotADirectory, "The location is not a folder.")
                 .with_location(directory.display().to_string()),
         );
     }
-    let batch_size = options.batch_size.max(1);
-    let reader = fs::read_dir(directory).map_err(|e| map_io(&e, directory))?;
+    // Clamp caller-provided batch sizes so a huge request cannot trigger a
+    // huge upfront allocation.
+    let batch_size = options.batch_size.clamp(1, MAX_STREAM_BATCH_SIZE);
+    let reader = fs::read_dir(&lookup).map_err(|e| map_io(&e, directory))?;
 
     let mut batch: Vec<StreamedEntry> = Vec::with_capacity(batch_size);
     let mut items: u64 = 0;
@@ -142,7 +148,7 @@ where
             }
         }
         match item {
-            Ok(dir_entry) => match convert_entry(&dir_entry) {
+            Ok(dir_entry) => match convert_entry(&dir_entry, directory) {
                 Some(entry) => {
                     batch.push(entry);
                     items += 1;
@@ -189,8 +195,10 @@ where
     })
 }
 
-fn convert_entry(dir_entry: &fs::DirEntry) -> Option<StreamedEntry> {
-    let path = dir_entry.path();
+fn convert_entry(dir_entry: &fs::DirEntry, directory: &Path) -> Option<StreamedEntry> {
+    // Build the returned path from the caller's directory so a Windows
+    // extended-length lookup prefix never leaks into UI/state paths.
+    let path = directory.join(dir_entry.file_name());
     let file_type = dir_entry.file_type().ok()?;
     let is_symlink = file_type.is_symlink();
     let kind = if is_symlink {

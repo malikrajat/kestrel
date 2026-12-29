@@ -27,7 +27,9 @@ mod search_service;
 #[cfg(test)]
 mod security_tests;
 mod settings_store;
+mod update_signing;
 mod updates;
+mod vcs;
 mod view_memory;
 
 use commands::AppState;
@@ -37,7 +39,13 @@ use tauri::{Emitter, Manager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let paths = AppPaths::resolve();
+    let paths = match AppPaths::try_resolve() {
+        Ok(paths) => paths,
+        Err(err) => {
+            eprintln!("Kestrel: cannot resolve per-user application directories: {err}");
+            std::process::exit(1);
+        }
+    };
     if let Err(err) = paths.ensure_dirs() {
         eprintln!("Kestrel: could not create application directories: {err}");
     }
@@ -82,11 +90,20 @@ pub fn run() {
     let startup_cli = (startup_cli.path.is_some()
         || startup_cli.action.as_deref() == Some("settings"))
     .then_some(startup_cli);
-    let single_instance = settings.general.single_instance;
+    // Isolated test/profiling runs (KESTREL_HOME) can opt out so a second
+    // instance can run beside the user's main window.
+    let single_instance = settings.general.single_instance
+        && std::env::var_os("KESTREL_DISABLE_SINGLE_INSTANCE").is_none();
     if let Err(error) = platform_bridge::set_app_user_model_id(kestrel_core::BUNDLE_ID) {
         tracing::warn!(%error, "could not set the Windows AppUserModelID");
     }
-    let state = AppState::new(store, paths, recovery);
+    let state = match AppState::new(store, paths, recovery) {
+        Ok(state) => state,
+        Err(error) => {
+            eprintln!("Kestrel: cannot initialize application services: {error}");
+            std::process::exit(1);
+        }
+    };
     *state.pending_cli.lock() = startup_cli;
 
     let mut builder = tauri::Builder::default();
@@ -125,6 +142,7 @@ pub fn run() {
             commands::set_clipboard_files,
             commands::get_volume_key,
             commands::get_browser_bootstrap,
+            commands::get_browser_roots,
             commands::resolve_path_input,
             commands::local_parent_location,
             commands::list_directory_stream,
@@ -327,6 +345,7 @@ pub fn run() {
             phase14::write_checksum_manifest,
             phase14::find_duplicates,
             phase14::compare_folders,
+            phase14::apply_folder_sync,
             phase14::scan_disk_usage,
             phase14::split_file,
             phase14::join_files,
@@ -353,11 +372,25 @@ pub fn run() {
             phase14::set_wsl_default_distro,
             phase14::terminate_wsl_distro,
             phase14::launch_wsl_distro,
+            phase14::create_wsl_distro,
+            phase14::import_wsl_distro,
+            phase14::export_wsl_distro,
+            phase14::unregister_wsl_distro,
             phase14::list_external_index_connectors,
             phase14::search_external_index,
             phase15::list_volume_devices,
             phase15::scan_volume_devices_elevated,
             phase15::scan_volume_image,
+            phase15::get_volume_helper_status,
+            phase15::open_volume,
+            phase15::enable_volume_write,
+            phase15::volume_location_info,
+            phase15::volume_parent_location,
+            phase15::list_volume_directory_stream,
+            phase15::stage_volume_entry,
+            phase15::unlock_volume,
+            phase15::safely_eject_volume,
+            vcs::get_vcs_context,
         ])
         .setup(|app| {
             tracing::info!("Kestrel shell ready");
@@ -365,10 +398,19 @@ pub fn run() {
             schedule_trash_auto_purge(app.handle());
             schedule_automatic_maintenance(app.handle());
             commands::restore_saved_windows(app.handle());
-            if let Err(error) = platform_bridge::ensure_hotkey_daemon() {
-                tracing::warn!(%error, "global open shortcut helper Win+Shift+E could not be started");
-            }
-            refresh_jump_list(app.handle());
+            // Keep shell setup non-blocking: process spawning, COM and registry
+            // work must not hold the main thread while the webview paints.
+            let _ = std::thread::Builder::new()
+                .name("kestrel-hotkey".into())
+                .spawn(|| {
+                    if let Err(error) = platform_bridge::ensure_hotkey_daemon() {
+                        tracing::warn!(%error, "global open shortcut helper Win+Shift+E could not be started");
+                    }
+                });
+            let jump_handle = app.handle().clone();
+            let _ = std::thread::Builder::new()
+                .name("kestrel-jump-list".into())
+                .spawn(move || refresh_jump_list(&jump_handle));
             let search = app.state::<AppState>().search.clone();
             search.start(app.handle().clone());
             let nearby = app.state::<AppState>().nearby.clone();
@@ -428,6 +470,18 @@ pub fn run_shell_helper(request_path: &str, response_path: &str) -> i32 {
 /// (`kestrel --volume-scan-helper <out.json>`).
 pub fn run_volume_scan_helper(out_path: &str) -> i32 {
     phase15::run_volume_scan_helper(out_path)
+}
+
+/// Entry point for the out-of-process volume read helper
+/// (`kestrel --volume-read-helper`). Pure decoder over stdio block callbacks.
+pub fn run_volume_read_helper() -> i32 {
+    kestrel_volume_helper::run_stdio_helper()
+}
+
+/// Entry point for the on-demand elevated volume broker helper
+/// (`kestrel --volume-broker-helper <endpoint> <token>`).
+pub fn run_volume_broker_helper(endpoint: &str, token: &str) -> i32 {
+    phase15::run_volume_broker_helper(endpoint, token)
 }
 
 /// Entry point for the tiny background hotkey helper process

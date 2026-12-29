@@ -36,6 +36,8 @@ kestrel-preview.workspace = true
 kestrel-search.workspace = true
 kestrel-transfer.workspace = true
 kestrel-volume.workspace = true
+kestrel-volume-helper.workspace = true
+zeroize.workspace = true
 notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -51,14 +53,19 @@ image.workspace = true
 rusqlite.workspace = true
 minreq = { version = "3.0.0", default-features = false, features = ["https-native-tls", "json-using-serde"] }
 semver = "1.0.28"
-sha2 = "0.11.3"
-hex = "0.4.3"
+sha2.workspace = true
+hex.workspace = true
+ring = "0.17.14"
 
 [target.'cfg(windows)'.dependencies]
 kestrel-platform-win.workspace = true
 
-[target.'cfg(not(windows))'.dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 kestrel-platform-linux.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+kestrel-platform-macos.workspace = true
+drag = "2.2.0"
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -34,6 +34,9 @@ pub struct UndoRecord {
     /// For `restoreFiles`: original locations paired with backup files.
     #[serde(default)]
     pub backups: Vec<RenamePair>,
+    /// Directories created by a folder-sync action, removed on undo when empty.
+    #[serde(default)]
+    pub created_dirs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -153,6 +156,7 @@ impl UndoStore {
                 renames: Vec::new(),
                 paths: Vec::new(),
                 backups: Vec::new(),
+                created_dirs: Vec::new(),
             };
             self.push(record)?;
             Ok(Some(id))
@@ -193,6 +197,7 @@ impl UndoStore {
             renames: pairs,
             paths: Vec::new(),
             backups: Vec::new(),
+            created_dirs: Vec::new(),
         };
         self.push(record)?;
         Ok(id)
@@ -215,6 +220,7 @@ impl UndoStore {
             renames: pairs,
             paths: Vec::new(),
             backups: Vec::new(),
+            created_dirs: Vec::new(),
         };
         self.push(record)?;
         Ok(id)
@@ -233,6 +239,49 @@ impl UndoStore {
             renames: Vec::new(),
             paths,
             backups: Vec::new(),
+            created_dirs: Vec::new(),
+        };
+        self.push(record)?;
+        Ok(id)
+    }
+
+    /// Copies `source` into the undo directory and returns the backup pair
+    /// `(original_path, backup_path)`. Callers must record the returned pairs
+    /// with [`Self::record_folder_sync`] so undo/prune can restore or clean
+    /// them; unrecorded backups are pruned as orphans after one hour.
+    pub fn stage_backup(&self, source: &Path) -> Result<RenamePair, KestrelError> {
+        fs::create_dir_all(&self.dir)
+            .map_err(|error| KestrelError::from_io(&error, Some(&self.dir)))?;
+        let backup = self.dir.join(format!("{}.bak", new_id()));
+        fs::copy(source, &backup).map_err(|error| KestrelError::from_io(&error, Some(source)))?;
+        Ok(RenamePair {
+            from: source.to_string_lossy().to_string(),
+            to: backup.to_string_lossy().to_string(),
+        })
+    }
+
+    /// Records a folder-sync apply. Undo deletes newly created files, removes
+    /// created directories when empty, and restores overwritten files from
+    /// their backup copies.
+    pub fn record_folder_sync(
+        &self,
+        created_files: Vec<String>,
+        created_dirs: Vec<String>,
+        backups: Vec<RenamePair>,
+        label: &str,
+    ) -> Result<String, KestrelError> {
+        let id = new_id();
+        let record = UndoRecord {
+            id: id.clone(),
+            kind: "folderSync".into(),
+            label: label.to_string(),
+            created_ms: now_ms(),
+            target: None,
+            backup: None,
+            renames: Vec::new(),
+            paths: created_files,
+            backups,
+            created_dirs,
         };
         self.push(record)?;
         Ok(id)
@@ -384,6 +433,37 @@ impl UndoStore {
                     removed += 1;
                 }
                 removed
+            }
+            "folderSync" => {
+                let mut restored = 0usize;
+                for path in record.paths.iter().rev() {
+                    let p = Path::new(path);
+                    match fs::remove_file(p) {
+                        Ok(()) => restored += 1,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            return Err(KestrelError::from_io(&error, Some(p)));
+                        }
+                    }
+                }
+                for pair in &record.backups {
+                    let backup = Path::new(&pair.to);
+                    let original = Path::new(&pair.from);
+                    if backup.is_file() {
+                        let bytes = fs::read(backup)
+                            .map_err(|error| KestrelError::from_io(&error, Some(backup)))?;
+                        write_atomic(original, &bytes)?;
+                        let _ = fs::remove_file(backup);
+                        restored += 1;
+                    }
+                }
+                for dir in record.created_dirs.iter().rev() {
+                    // Non-empty or already removed directories are kept.
+                    if fs::remove_dir(dir).is_ok() {
+                        restored += 1;
+                    }
+                }
+                restored
             }
             other => {
                 return Err(KestrelError::unsupported(format!(

@@ -1,7 +1,3 @@
-// biome-ignore-all lint/a11y/useSemanticElements: virtualized WAI-ARIA grid cannot use native table semantics at 100k rows
-// biome-ignore-all lint/a11y/useFocusableInteractive: the single focusable grid container owns keyboard navigation; rows/cells use aria-selected
-// biome-ignore-all lint/a11y/useKeyWithClickEvents: keyboard navigation lives on the focusable grid container; row clicks are pointer conveniences
-// biome-ignore-all lint/a11y/noStaticElementInteractions: column resize dividers use pointer interaction; column widths also reset via the header menu
 // Phase 3 full Details/List-table view (item 3.08): resizable/reorderable
 // columns, column chooser, grouping with sticky headers, folder sizes,
 // relative dates, density and shared context menu.
@@ -16,6 +12,7 @@ import {
   useState,
 } from "react";
 import { EntryCheckbox, EntryVisual } from "@/components/browser/EntryVisual";
+import { VcsEntryMark } from "@/components/browser/VcsEntryMark";
 import {
   currentDropTargetProps,
   dragSourcePointerDown,
@@ -28,6 +25,7 @@ import {
   useMarqueeSelection,
   useTypeAhead,
   useViewScroll,
+  viewEntryDomId,
 } from "@/components/browser/viewShared";
 import {
   CheckIcon,
@@ -36,6 +34,7 @@ import {
   CloudIcon,
   SlidersIcon,
 } from "@/components/icons";
+import { PluginColumnCell } from "@/components/preview/PluginProviderView";
 import { EntryTagDots } from "@/components/tags/TagChecklist";
 import {
   ContextMenu,
@@ -58,20 +57,52 @@ import { formatBytes, t } from "@/i18n";
 import { type EntryGroup, groupEntries } from "@/lib/grouping";
 import type { ColumnConfig, Entry } from "@/lib/ipc/types";
 import { configuredShortcutLabel, isImeComposing, resolveKeymapAction } from "@/lib/keymap";
+import { parsePluginColumnId, pluginColumnDefinitions } from "@/lib/plugins";
+import { useWindowPointerDrag } from "@/lib/useWindowPointerDrag";
 import { browserEntryVisible, displayNameFor, formatColumnValue } from "@/lib/viewFormat";
 import {
   COLUMN_DEFINITIONS,
+  type ColumnDefinition,
   columnDefinition,
   GROUP_KEYS,
   normalizeColumns,
   type SortKey,
   sortKeyForColumn,
 } from "@/lib/views";
+
 import { type TabState, useBrowserStore } from "@/stores/browser";
 import { useCutPaths } from "@/stores/clipboard";
 import { useNetworkStore } from "@/stores/network";
+import { usePluginsStore } from "@/stores/plugins";
 import { useRenameStore } from "@/stores/rename";
 import { useSettingsStore } from "@/stores/settings";
+
+type UiColumnDefinition = ColumnDefinition & { label?: string };
+
+function resolveColumnDefinition(
+  id: string,
+  pluginDefinitions: {
+    id: string;
+    label: string;
+    defaultWidth: number;
+    minWidth: number;
+    align: "left" | "right";
+    defaultVisible: boolean;
+  }[],
+): UiColumnDefinition | undefined {
+  const builtin = columnDefinition(id);
+  if (builtin) return builtin;
+  const plugin = pluginDefinitions.find((definition) => definition.id === id);
+  if (!plugin) return undefined;
+  return {
+    id: plugin.id,
+    label: plugin.label,
+    defaultWidth: plugin.defaultWidth,
+    minWidth: plugin.minWidth,
+    align: plugin.align,
+    defaultVisible: plugin.defaultVisible,
+  };
+}
 
 const HEADER_HEIGHT = 28;
 const GROUP_HEADER_HEIGHT = 28;
@@ -127,6 +158,7 @@ function moveColumn(columns: ColumnConfig[], sourceId: string, targetId: string)
 
 interface RowProps {
   tabId: string;
+  folderPath: string;
   entry: Entry;
   index: number;
   top: number;
@@ -152,6 +184,7 @@ interface RowProps {
 
 const DetailsRow = memo(function DetailsRow({
   tabId,
+  folderPath,
   entry,
   index,
   top,
@@ -175,7 +208,9 @@ const DetailsRow = memo(function DetailsRow({
 }: RowProps) {
   const cloudStatus = useNetworkStore((state) => state.cloudStatus[entry.id]);
   return (
+    // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useKeyWithClickEvents lint/a11y/useSemanticElements: focusable container owns keyboard navigation; keyboard navigation lives on the container
     <div
+      id={viewEntryDomId(tabId, entry.id)}
       role="row"
       aria-rowindex={index + 2}
       aria-selected={selected}
@@ -202,6 +237,7 @@ const DetailsRow = memo(function DetailsRow({
       {columns.map((column) => {
         if (column.id === "name") {
           return (
+            // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation; custom WAI-ARIA widget semantics
             <span key={column.id} role="gridcell" className="flex min-w-0 items-center gap-2">
               {showCheckboxes ? (
                 <EntryCheckbox
@@ -219,6 +255,7 @@ const DetailsRow = memo(function DetailsRow({
               >
                 {displayNameFor(entry, showExtensions)}
               </span>
+              <VcsEntryMark folderPath={folderPath} entryName={entry.name} />
               <EntryTagDots names={entry.tags} />
               {entry.link && (entry.link.broken || entry.link.loopDetected) ? (
                 <span
@@ -252,6 +289,7 @@ const DetailsRow = memo(function DetailsRow({
         }
         if (column.id === "tags" && entry.tags && entry.tags.length > 0) {
           return (
+            // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
             <span
               key={column.id}
               role="gridcell"
@@ -267,6 +305,7 @@ const DetailsRow = memo(function DetailsRow({
           const computed = folderSizes[entry.id];
           const pending = computed === undefined && calculateAllSizes;
           return (
+            // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
             <span
               key={column.id}
               role="gridcell"
@@ -278,6 +317,23 @@ const DetailsRow = memo(function DetailsRow({
             </span>
           );
         }
+        const pluginColumn = parsePluginColumnId(column.id);
+        if (pluginColumn) {
+          return (
+            // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
+            <span
+              key={column.id}
+              role="gridcell"
+              className="flex min-w-0 items-center overflow-hidden text-left"
+            >
+              <PluginColumnCell
+                pluginId={pluginColumn.pluginId}
+                providerId={pluginColumn.providerId}
+                path={entry.id}
+              />
+            </span>
+          );
+        }
         const value = formatColumnValue(entry, column.id, {
           showExtensions,
           relativeDates,
@@ -286,6 +342,7 @@ const DetailsRow = memo(function DetailsRow({
           nowMs,
         });
         return (
+          // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
           <span
             key={column.id}
             role="gridcell"
@@ -323,6 +380,15 @@ export function DetailsView({
   const invertSelection = useBrowserStore((state) => state.invertSelection);
 
   const settings = useSettingsStore((state) => state.settings);
+  const pluginsCatalog = usePluginsStore((state) => state.catalog);
+  const pluginDefinitions = useMemo(
+    () => pluginColumnDefinitions(pluginsCatalog),
+    [pluginsCatalog],
+  );
+  const resolveDef = (id: string) => resolveColumnDefinition(id, pluginDefinitions);
+  useEffect(() => {
+    void usePluginsStore.getState().loadCatalog();
+  }, []);
   const keyboardPreset = settings?.general.keyboardPreset ?? "windows";
   const keybindings = settings?.extras.keybindings;
   const showHidden = settings?.views.showHidden ?? false;
@@ -334,7 +400,7 @@ export function DetailsView({
   const rowHeight = density === "compact" ? 24 : 28;
 
   const [groupingNow] = useState(() => Date.now());
-  const { contextTarget, setContextTarget, handleContextMenu } = useEntryContextMenu(tab);
+  const { contextTarget, handleContextMenu, menuOpen, handleOpenChange } = useEntryContextMenu(tab);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const headerViewportRef = useRef<HTMLDivElement | null>(null);
   const headerContentRef = useRef<HTMLDivElement | null>(null);
@@ -347,6 +413,10 @@ export function DetailsView({
     startWidth: number;
     width: number;
   } | null>(null);
+  const resizingRef = useRef(resizing);
+  resizingRef.current = resizing;
+  const isResizing = resizing !== null;
+  const { start: startPointerDrag, stop: stopPointerDrag } = useWindowPointerDrag();
   const [dragColumnId, setDragColumnId] = useState<string | null>(null);
 
   const visibleEntries = useMemo(
@@ -411,7 +481,10 @@ export function DetailsView({
   });
   const { onScroll: persistScroll } = useViewScroll(tab, "details", scrollRef);
 
-  const columns = tab.columns.length > 0 ? tab.columns : normalizeColumns([]);
+  const columns = useMemo(
+    () => normalizeColumns(tab.columns.length > 0 ? tab.columns : [], pluginDefinitions),
+    [tab.columns, pluginDefinitions],
+  );
   const visibleColumns = columns.filter((column) => column.visible);
   if (!visibleColumns.some((column) => column.id === "name")) {
     const nameColumn = columns.find((column) => column.id === "name");
@@ -457,13 +530,15 @@ export function DetailsView({
 
   // Pointer resize lifecycle for column dividers.
   useEffect(() => {
-    if (!resizing) return;
+    if (!isResizing) return;
     const handleMove = (event: PointerEvent) => {
-      const delta = event.clientX - resizing.startX;
-      const definition = columnDefinition(resizing.id);
+      const current = resizingRef.current;
+      if (!current) return;
+      const delta = event.clientX - current.startX;
+      const definition = resolveColumnDefinition(current.id, pluginDefinitions);
       const min = definition?.minWidth ?? 60;
-      const width = Math.max(min, Math.min(900, Math.round(resizing.startWidth + delta)));
-      setResizing((current) => (current ? { ...current, width } : current));
+      const width = Math.max(min, Math.min(900, Math.round(current.startWidth + delta)));
+      setResizing((state) => (state ? { ...state, width } : state));
     };
     const handleUp = () => {
       setResizing((current) => {
@@ -475,17 +550,21 @@ export function DetailsView({
         return null;
       });
     };
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp);
-    return () => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
-    };
-  }, [resizing, columns, tab.id, updateViewPrefs]);
+    startPointerDrag({ onMove: handleMove, onEnd: handleUp });
+    return stopPointerDrag;
+  }, [
+    isResizing,
+    startPointerDrag,
+    stopPointerDrag,
+    columns,
+    tab.id,
+    updateViewPrefs,
+    pluginDefinitions,
+  ]);
 
   const autoFitColumn = (columnId: string) => {
-    const definition = columnDefinition(columnId);
-    if (!definition) return;
+    const definition = resolveDef(columnId);
+    if (!definition || parsePluginColumnId(columnId)) return;
     const values = visibleEntries.map((entry) => {
       if (columnId === "size" && entry.kind === "folder") {
         const computed = tab.folderSizes[entry.id];
@@ -499,7 +578,7 @@ export function DetailsView({
         nowMs: groupingNow,
       });
     });
-    const labelWidth = measureTextWidth(t(labelKeyForColumn(columnId)), 11) + 30;
+    const labelWidth = measureTextWidth(columnLabel(definition), 11) + 30;
     const widest = values.reduce((max, value) => Math.max(max, measureTextWidth(value, 12)), 0);
     const iconAllowance = columnId === "name" ? 34 : 0;
     const width = Math.max(
@@ -515,7 +594,7 @@ export function DetailsView({
   const fitAllColumns = () => {
     const nextColumns = columns.map((column) => {
       if (!column.visible) return column;
-      const definition = columnDefinition(column.id);
+      const definition = resolveDef(column.id);
       if (!definition) return column;
       const values = visibleEntries.map((entry) =>
         column.id === "size" && entry.kind === "folder"
@@ -530,7 +609,7 @@ export function DetailsView({
               nowMs: groupingNow,
             }),
       );
-      const labelWidth = measureTextWidth(t(labelKeyForColumn(column.id)), 11) + 30;
+      const labelWidth = measureTextWidth(columnLabel(definition), 11) + 30;
       const widest = values.reduce((max, value) => Math.max(max, measureTextWidth(value, 12)), 0);
       const iconAllowance = column.id === "name" ? 34 : 0;
       const width = Math.max(
@@ -553,7 +632,7 @@ export function DetailsView({
   const resetColumnWidths = () => {
     const nextColumns = columns.map((column) => ({
       ...column,
-      width: columnDefinition(column.id)?.defaultWidth ?? column.width,
+      width: resolveDef(column.id)?.defaultWidth ?? column.width,
     }));
     updateViewPrefs(tab.id, { columns: nextColumns });
   };
@@ -707,16 +786,14 @@ export function DetailsView({
 
   const virtualRows = virtualizer.getVirtualItems();
   const activeIdSet = activeTabId === tab.id;
+  const selectionSet = useMemo(() => new Set(tab.selection), [tab.selection]);
   const cutPaths = useCutPaths();
   const { marqueeOverlay, onMarqueePointerDown } = useMarqueeSelection(tab.id, scrollRef);
 
   return (
-    <ContextMenu
-      onOpenChange={(open) => {
-        if (!open) setContextTarget(null);
-      }}
-    >
+    <ContextMenu onOpenChange={handleOpenChange}>
       <ContextMenuTrigger asChild>
+        {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
         <div
           data-testid="details-view"
           role="grid"
@@ -725,18 +802,23 @@ export function DetailsView({
           aria-rowcount={orderedEntries.length + 1}
           aria-colcount={effectiveColumns.length}
           aria-multiselectable="true"
+          aria-activedescendant={
+            activeIdSet && tab.activeId ? viewEntryDomId(tab.id, tab.activeId) : undefined
+          }
           onKeyDown={handleKeyDown}
           onContextMenu={handleContextMenu}
           className="relative flex min-h-0 flex-1 flex-col bg-[var(--bg-content)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]"
         >
           <ContextMenu>
             <ContextMenuTrigger asChild>
+              {/* biome-ignore lint/a11y/noStaticElementInteractions: pointer interaction; keyboard equivalent is provided elsewhere */}
               <div
                 ref={headerViewportRef}
                 onContextMenu={(event) => event.stopPropagation()}
                 className="relative z-20 shrink-0 overflow-hidden border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]"
                 style={{ height: HEADER_HEIGHT }}
               >
+                {/* biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation */}
                 <div
                   ref={headerContentRef}
                   role="row"
@@ -745,11 +827,12 @@ export function DetailsView({
                   style={{ gridTemplateColumns: template, minWidth: totalWidth }}
                 >
                   {effectiveColumns.map((column) => {
-                    const definition = columnDefinition(column.id);
+                    const definition = resolveDef(column.id);
                     if (!definition) return null;
                     const sortKey = sortKeyForColumn(column.id);
-                    const label = t(definition.labelKey);
+                    const label = columnLabel(definition);
                     return (
+                      // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
                       <div
                         key={column.id}
                         role="columnheader"
@@ -934,6 +1017,7 @@ export function DetailsView({
                             ) : null}
                           </MenuContent>
                         </Menu>
+                        {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
                         <div
                           role="separator"
                           aria-orientation="vertical"
@@ -991,13 +1075,16 @@ export function DetailsView({
               </ContextMenuItem>
               <ContextMenuSeparator />
               <ContextMenuLabel>{t("browser.details.columnsMenu")}</ContextMenuLabel>
-              {COLUMN_DEFINITIONS.map((definition) => {
+              {[...COLUMN_DEFINITIONS, ...pluginDefinitions].map((rawDefinition) => {
+                const definition = resolveDef(rawDefinition.id);
+                if (!definition) return null;
                 const config = columns.find((column) => column.id === definition.id);
                 const visible = definition.id === "name" ? true : (config?.visible ?? false);
                 return (
                   <ContextMenuItem
                     key={definition.id}
                     disabled={definition.id === "name"}
+                    data-testid={`column-chooser-${definition.id}`}
                     icon={
                       visible ? (
                         <CheckIcon size={13} strokeWidth={2} />
@@ -1007,7 +1094,7 @@ export function DetailsView({
                     }
                     onSelect={() => toggleColumn(definition.id)}
                   >
-                    {t(definition.labelKey)}
+                    {columnLabel(definition)}
                   </ContextMenuItem>
                 );
               })}
@@ -1038,6 +1125,7 @@ export function DetailsView({
                   if (row.kind === "header") {
                     const collapsed = tab.collapsedGroups.includes(row.group.id);
                     return (
+                      // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
                       <div
                         key={row.key}
                         role="row"
@@ -1047,6 +1135,7 @@ export function DetailsView({
                           transform: `translateY(${virtualRow.start}px)`,
                         }}
                       >
+                        {/* biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation; custom WAI-ARIA widget semantics */}
                         <div role="gridcell" aria-colindex={1} className="flex">
                           <button
                             type="button"
@@ -1076,11 +1165,12 @@ export function DetailsView({
                     <DetailsRow
                       key={entry.id}
                       tabId={tab.id}
+                      folderPath={tab.location.path}
                       entry={entry}
                       index={row.index}
                       top={virtualRow.start}
                       height={row.height}
-                      selected={tab.selection.includes(entry.id)}
+                      selected={selectionSet.has(entry.id)}
                       active={activeIdSet && tab.activeId === entry.id}
                       cut={cutPaths.has(entry.id)}
                       columns={effectiveColumns}
@@ -1137,11 +1227,12 @@ export function DetailsView({
           {marqueeOverlay}
         </div>
       </ContextMenuTrigger>
-      <EntryMenuContent tab={tab} contextTarget={contextTarget} />
+      <EntryMenuContent tab={tab} contextTarget={contextTarget} open={menuOpen} />
     </ContextMenu>
   );
 }
 
-function labelKeyForColumn(columnId: string): string {
-  return columnDefinition(columnId)?.labelKey ?? "";
+function columnLabel(definition: UiColumnDefinition): string {
+  if (definition.label) return definition.label;
+  return definition.labelKey ? t(definition.labelKey) : definition.id;
 }

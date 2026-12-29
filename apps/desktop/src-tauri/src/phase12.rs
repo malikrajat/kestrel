@@ -80,36 +80,49 @@ pub fn respond_nearby_offer(
     always_allow: Option<bool>,
     sender_device_id: Option<String>,
 ) -> Result<(), KestrelError> {
-    if accept && always_allow.unwrap_or(false) {
-        let Some(device_id) = sender_device_id
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-        else {
-            return Err(KestrelError::invalid_input(
-                "A sender device id is required to always allow this device.",
-            ));
-        };
-        let mut settings = state.store.get();
-        if !settings
-            .nearby_transfer
-            .allowed_devices
-            .contains(&device_id)
-        {
-            settings.nearby_transfer.allowed_devices.push(device_id);
-            let saved = state.store.update(settings)?;
+    // The sender-supplied device id is self-declared and not trusted for
+    // auto-accept; "Always allow" pins the authenticated TLS certificate
+    // fingerprint recorded by the node for this pending offer.
+    let _ = sender_device_id;
+    let remember = accept && always_allow.unwrap_or(false);
+    let pinned = if remember {
+        Some(
             state
                 .nearby
                 .node()
-                .update_allowed_devices(saved.nearby_transfer.allowed_devices);
-        }
-    }
+                .incoming_fingerprint(&pairing_id)
+                .ok_or_else(|| {
+                    KestrelError::not_found(
+                        "That incoming Nearby Transfer request is no longer waiting.",
+                    )
+                })?,
+        )
+    } else {
+        None
+    };
     state.nearby.node().respond_incoming(
         &pairing_id,
         IncomingDecision {
             accept,
             destination,
         },
-    )
+    )?;
+    if let Some(fingerprint) = pinned {
+        let saved = state.store.modify(|settings| {
+            let allowed = &mut settings.nearby_transfer.allowed_devices;
+            if !allowed
+                .iter()
+                .any(|pinned| pinned.eq_ignore_ascii_case(&fingerprint))
+            {
+                allowed.push(fingerprint.clone());
+            }
+        })?;
+        state
+            .nearby
+            .node()
+            .update_allowed_devices(saved.nearby_transfer.allowed_devices);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -180,11 +193,18 @@ fn detect_vscode_command() -> Option<PathBuf> {
 }
 
 #[tauri::command]
-pub fn list_custom_actions(state: State<'_, AppState>) -> CustomActionCatalog {
-    CustomActionCatalog {
-        actions: state.store.get().actions.custom_actions,
+pub async fn list_custom_actions(
+    state: State<'_, AppState>,
+) -> Result<CustomActionCatalog, KestrelError> {
+    let store = Arc::clone(&state.store);
+    tokio::task::spawn_blocking(move || CustomActionCatalog {
+        actions: store.get().actions.custom_actions,
         builtins: builtin_actions(detect_vscode_command().is_some()),
-    }
+    })
+    .await
+    .map_err(|error| {
+        KestrelError::internal("Custom actions task failed.").with_detail(error.to_string())
+    })
 }
 
 pub(crate) fn hash_files(paths: &[String]) -> Result<Vec<FileHashResult>, KestrelError> {
@@ -278,27 +298,101 @@ fn apply_console_flags(command: &mut Command, action: &CustomActionDefinition) {
 #[cfg(not(windows))]
 fn apply_console_flags(_command: &mut Command, _action: &CustomActionDefinition) {}
 
-fn terminal_wrapper(program: &str, args: &[String]) -> Option<Command> {
-    let override_term = std::env::var("KESTREL_TERMINAL").ok();
-    let mut candidates: Vec<(String, PathBuf)> = Vec::new();
-    if let Some(term) = override_term.filter(|value| !value.trim().is_empty()) {
-        if let Some(path) = find_in_path(&term) {
-            candidates.push((term, path));
-        }
+#[cfg(target_os = "macos")]
+fn pox_shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(target_os = "macos")]
+fn pox_applescript_escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+}
+
+#[cfg(target_os = "macos")]
+fn macos_terminal_wrapper(invocation: &PlannedInvocation, args: &[String]) -> Option<Command> {
+    let mut line = String::new();
+    if let Some(dir) = invocation
+        .working_directory
+        .as_deref()
+        .filter(|dir| !dir.is_empty())
+    {
+        line.push_str("cd ");
+        line.push_str(&pox_shell_quote(dir));
+        line.push_str(" && ");
     }
-    for name in ["x-terminal-emulator", "gnome-terminal", "konsole", "xterm"] {
-        if let Some(path) = find_in_path(name) {
-            candidates.push((name.to_string(), path));
-        }
+    let path_value = invocation.paths.first().cloned().unwrap_or_default();
+    let paths_value = invocation.paths.join("\n");
+    let name_value = invocation
+        .paths
+        .first()
+        .and_then(|path| Path::new(path).file_name())
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let dir_value = invocation.working_directory.as_deref().unwrap_or("");
+    for (key, value) in [
+        ("KESTREL_PATH", path_value.as_str()),
+        ("KESTREL_PATHS", paths_value.as_str()),
+        ("KESTREL_NAME", name_value.as_str()),
+        ("KESTREL_DIR", dir_value),
+    ] {
+        line.push_str("export ");
+        line.push_str(key);
+        line.push('=');
+        line.push_str(&pox_shell_quote(value));
+        line.push_str("; ");
     }
-    let (name, path) = candidates.into_iter().next()?;
-    let mut command = Command::new(path);
-    if name.contains("gnome-terminal") {
-        command.arg("--").arg(program).args(args);
+    line.push_str(&pox_shell_quote(&invocation.command));
+    for arg in args {
+        line.push(' ');
+        line.push_str(&pox_shell_quote(arg));
+    }
+    let script = format!(
+        "tell application \"Terminal\" to do script \"{}\"",
+        pox_applescript_escape(&line)
+    );
+    let osascript = if Path::new("/usr/bin/osascript").is_file() {
+        PathBuf::from("/usr/bin/osascript")
     } else {
-        command.arg("-e").arg(program).args(args);
-    }
+        find_in_path("osascript")?
+    };
+    let mut command = Command::new(osascript);
+    command.arg("-e").arg(script);
     Some(command)
+}
+
+fn terminal_wrapper(invocation: &PlannedInvocation, args: &[String]) -> Option<Command> {
+    #[cfg(target_os = "macos")]
+    {
+        return macos_terminal_wrapper(invocation, args);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let program = &invocation.command;
+        let override_term = std::env::var("KESTREL_TERMINAL").ok();
+        let mut candidates: Vec<(String, PathBuf)> = Vec::new();
+        if let Some(term) = override_term.filter(|value| !value.trim().is_empty()) {
+            if let Some(path) = find_in_path(&term) {
+                candidates.push((term, path));
+            }
+        }
+        for name in ["x-terminal-emulator", "gnome-terminal", "konsole", "xterm"] {
+            if let Some(path) = find_in_path(name) {
+                candidates.push((name.to_string(), path));
+            }
+        }
+        let (name, path) = candidates.into_iter().next()?;
+        let mut command = Command::new(path);
+        if name.contains("gnome-terminal") {
+            command.arg("--").arg(program).args(args);
+        } else {
+            command.arg("-e").arg(program).args(args);
+        }
+        Some(command)
+    }
 }
 
 fn spawn_custom_invocation(
@@ -307,7 +401,7 @@ fn spawn_custom_invocation(
     windows: bool,
 ) -> Result<(), KestrelError> {
     let mut command = if action.open_terminal && !windows {
-        match terminal_wrapper(&invocation.command, &invocation.args) {
+        match terminal_wrapper(invocation, &invocation.args) {
             Some(command) => command,
             None => {
                 let mut direct = Command::new(&invocation.command);
@@ -564,7 +658,10 @@ pub(crate) fn merge_action_definitions(
         result.iter().map(|item| item.id.clone()).collect();
     let mut imported = 0usize;
     let mut skipped = 0usize;
-    for action in incoming {
+    for mut action in incoming {
+        // Imported actions always require explicit confirmation, regardless of
+        // the imported definition's confirm flag.
+        action.confirm_before_run = true;
         if action.validate().is_err() || !seen.insert(action.id.clone()) {
             skipped += 1;
             continue;
@@ -746,7 +843,9 @@ pub async fn import_settings(
     apply_settings_side_effects(&state, &updated);
     let nearby = Arc::clone(&state.nearby);
     let config_settings = updated.clone();
-    let _ = nearby.apply_settings(&config_settings).await;
+    if let Err(error) = nearby.apply_settings(&config_settings).await {
+        tracing::warn!(%error, "could not apply Nearby Transfer settings");
+    }
     Ok(updated)
 }
 
@@ -810,6 +909,19 @@ mod tests {
         assert_eq!(merged.len(), 2);
         assert_eq!(imported, 1);
         assert_eq!(skipped, 2);
+        // Imported actions always require confirmation, even if the file says otherwise.
+        assert!(merged[1].confirm_before_run);
+        let incoming_unconfirmed = vec![CustomActionDefinition {
+            id: "tool-3".into(),
+            name: "Unconfirmed".into(),
+            command: "echo".into(),
+            confirm_before_run: false,
+            shell_mode: true,
+            ..CustomActionDefinition::default()
+        }];
+        let (merged, imported, _) = merge_action_definitions(Vec::new(), incoming_unconfirmed);
+        assert_eq!(imported, 1);
+        assert!(merged[0].confirm_before_run);
     }
 
     #[test]

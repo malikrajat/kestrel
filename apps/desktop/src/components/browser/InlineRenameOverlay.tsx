@@ -66,7 +66,7 @@ export function InlineRenameOverlay() {
   const confirmExtensionChange = useRenameStore((state) => state.confirmExtensionChange);
   const dismissExtensionConfirm = useRenameStore((state) => state.dismissExtensionConfirm);
   const setSessionError = useRenameStore((state) => state.setSessionError);
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(() => session?.initialName ?? "");
   const [anchor, setAnchor] = useState<AnchorRect | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);

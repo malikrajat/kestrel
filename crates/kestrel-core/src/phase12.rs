@@ -241,11 +241,30 @@ fn parent_dir(path: &str, windows: bool) -> String {
     trimmed[..index].to_string()
 }
 
+/// Single-pass placeholder substitution so placeholder-like text inside an
+/// inserted path or file name is never re-expanded.
 fn render_template(template: &str, path: &str, dir: &str, name: &str) -> String {
-    template
-        .replace("{path}", path)
-        .replace("{name}", name)
-        .replace("{dir}", dir)
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(index) = rest.find('{') {
+        out.push_str(&rest[..index]);
+        let from_brace = &rest[index..];
+        if let Some(after) = from_brace.strip_prefix("{path}") {
+            out.push_str(path);
+            rest = after;
+        } else if let Some(after) = from_brace.strip_prefix("{name}") {
+            out.push_str(name);
+            rest = after;
+        } else if let Some(after) = from_brace.strip_prefix("{dir}") {
+            out.push_str(dir);
+            rest = after;
+        } else {
+            out.push('{');
+            rest = &from_brace[1..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn shell_quote(arg: &str, windows: bool) -> Result<String, String> {
@@ -528,6 +547,25 @@ mod tests {
             args: args.iter().map(|value| (*value).to_string()).collect(),
             ..CustomActionDefinition::default()
         }
+    }
+
+    #[test]
+    fn template_substitution_is_single_pass() {
+        let paths = vec!["/tmp/{name}/{dir}/file-{name}.txt".to_string()];
+        let def = action(&["--in", "{path}", "--name", "{name}", "--dir", "{dir}"]);
+        let planned = plan_custom_action(&def, &paths, false).unwrap();
+        assert_eq!(planned.len(), 1);
+        assert_eq!(
+            planned[0].args,
+            vec![
+                "--in".to_string(),
+                "/tmp/{name}/{dir}/file-{name}.txt".to_string(),
+                "--name".to_string(),
+                "file-{name}.txt".to_string(),
+                "--dir".to_string(),
+                "/tmp/{name}/{dir}".to_string(),
+            ]
+        );
     }
 
     #[test]

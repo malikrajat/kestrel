@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { ChevronDownIcon, ChevronUpIcon } from "@/components/icons";
 import { Banner, Button, IconButton, Input, Select, Switch } from "@/components/ui";
 import { DEFAULT_TAG_COLOR, TAG_COLORS } from "@/config/colors";
-import { t } from "@/i18n";
+import { type MessageKey, t } from "@/i18n";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import type { CustomActionDefinition, Settings, TagRecord } from "@/lib/ipc/types";
 import {
@@ -38,7 +38,7 @@ type SidebarBooleanKey =
   | "showStatusBar"
   | "showTabBar";
 
-const SIDEBAR_TOGGLES: { key: SidebarBooleanKey; labelKey: string }[] = [
+const SIDEBAR_TOGGLES: { key: SidebarBooleanKey; labelKey: MessageKey }[] = [
   { key: "showFavorites", labelKey: "settings.sidebar.showFavorites" },
   { key: "showHome", labelKey: "settings.sidebar.showHome" },
   { key: "showRecents", labelKey: "settings.sidebar.showRecents" },

@@ -8,6 +8,7 @@ import {
   mockEmitNearbyEvent,
   mockGetActionInvocations,
   mockGetNearbySentRequests,
+  mockGetOpenedUrls,
   mockGetQuickActionRequests,
   mockSetFirstRun,
   mockSetNearbyDevices,
@@ -145,6 +146,7 @@ function offerFixture(overrides: Partial<IncomingOffer> = {}): IncomingOffer {
     senderName: "Asha's Laptop",
     senderPlatform: "linux",
     senderCode: "654321",
+    senderFingerprint: "fingerprint-sender-9",
     itemCount: 2,
     totalBytes: 4096,
     entries: [
@@ -261,13 +263,16 @@ describe("Phase 12 Finder parity, Nearby Transfer, custom actions and preference
     );
     await waitFor(() =>
       expect(useSettingsStore.getState().settings?.nearbyTransfer.allowedDevices).toContain(
-        "sender-9",
+        "fingerprint-sender-9",
       ),
     );
-    await user.click(await within(dialog).findByTestId("nearby-forget-sender-9"));
+    expect(useSettingsStore.getState().settings?.nearbyTransfer.allowedDevices).not.toContain(
+      "sender-9",
+    );
+    await user.click(await within(dialog).findByTestId("nearby-forget-fingerprint-sender-9"));
     await waitFor(() =>
       expect(useSettingsStore.getState().settings?.nearbyTransfer.allowedDevices).not.toContain(
-        "sender-9",
+        "fingerprint-sender-9",
       ),
     );
 
@@ -555,6 +560,10 @@ describe("Phase 12 Finder parity, Nearby Transfer, custom actions and preference
     expect(within(help).getByTestId("help-guide").textContent).toContain("Nearby Transfer");
     await user.click(within(help).getByTestId("help-tab-parity"));
     expect(within(help).getByTestId("help-parity").textContent).toContain("macOS");
+    await user.click(within(help).getByTestId("help-sponsor"));
+    await waitFor(() =>
+      expect(mockGetOpenedUrls()).toContain("https://github.com/sponsors/malikrajat"),
+    );
     await user.click(within(help).getByTestId("help-tab-guide"));
     fireEvent.click(within(help).getByTestId("help-copy-diagnostics"));
     await waitFor(() => expect(within(help).getByText(/diagnostics.*\.zip/i)).toBeInTheDocument());

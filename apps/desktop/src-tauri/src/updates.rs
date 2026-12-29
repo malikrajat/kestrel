@@ -48,6 +48,10 @@ pub struct UpdateAsset {
     /// msix | msixbundle | msi | exe | appimage | deb | rpm | other
     pub kind: String,
     pub recommended: bool,
+    /// Detached Ed25519 signature over the artifact's raw SHA-256 digest
+    /// (present only for platforms covered by a verified signed manifest).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +89,9 @@ pub struct UpdateDownloadResult {
     pub bytes: u64,
     pub sha256: String,
     pub digest_verified: bool,
+    /// True when the downloaded artifact's Ed25519 signature (embedded in a
+    /// verified signed update manifest) was checked against the built-in key.
+    pub signature_verified: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +158,191 @@ pub trait ReleaseFetcher: Send + Sync {
     ) -> Result<FetchedResponse, KestrelError>;
 }
 
+/// Maximum redirect hops followed for one update request.
+const MAX_UPDATE_REDIRECTS: usize = 10;
+
+/// Parses `scheme://host[:port]/rest` without accepting user-info or empty
+/// hosts. Returns owned lowercase scheme and host plus the remaining path.
+fn parse_http_url(url: &str) -> Option<(String, String, String)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    let path = if end < rest.len() { &rest[end..] } else { "/" };
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let host = if authority.starts_with('[') {
+        let close = authority.find(']')?;
+        &authority[..=close]
+    } else {
+        authority.split(':').next().unwrap_or(authority)
+    };
+    if host.is_empty() {
+        return None;
+    }
+    Some((scheme, host.to_ascii_lowercase(), path.to_string()))
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+fn is_allowed_update_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    matches!(
+        host,
+        "github.com"
+            | "api.github.com"
+            | "objects.githubusercontent.com"
+            | "release-assets.githubusercontent.com"
+            | "github-releases.githubusercontent.com"
+    ) || host.ends_with(".githubusercontent.com")
+}
+
+fn validate_update_url(url: &str, allow_loopback_http: bool) -> Result<(), KestrelError> {
+    let Some((scheme, host, _)) = parse_http_url(url) else {
+        return Err(KestrelError::invalid_input(
+            "The update URL is not a valid HTTP(S) URL.",
+        ));
+    };
+    let allowed = match scheme.as_str() {
+        "https" => is_allowed_update_host(&host),
+        "http" => allow_loopback_http && is_loopback_host(&host),
+        _ => false,
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(KestrelError::invalid_input(
+            "Update requests must use HTTPS GitHub hosts.",
+        ))
+    }
+}
+
+fn resolve_redirect_target(current: &str, location: &str) -> Result<String, KestrelError> {
+    let location = location.trim();
+    if location.is_empty()
+        || location
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(KestrelError::invalid_input(
+            "The update redirect location is invalid.",
+        ));
+    }
+    let lower = location.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return Ok(location.to_string());
+    }
+    let Some((scheme, _, _)) = parse_http_url(current) else {
+        return Err(KestrelError::invalid_input(
+            "The update URL is not a valid HTTP(S) URL.",
+        ));
+    };
+    let authority = current
+        .split_once("://")
+        .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""))
+        .unwrap_or("");
+    if authority.is_empty() {
+        return Err(KestrelError::invalid_input(
+            "The update URL is not a valid HTTP(S) URL.",
+        ));
+    }
+    if location.starts_with("//") {
+        return Ok(format!("{scheme}:{location}"));
+    }
+    if location.starts_with('/') {
+        return Ok(format!("{scheme}://{authority}{location}"));
+    }
+    let base = current
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(current)
+        .rsplit_once('/')
+        .map(|(prefix, _)| prefix)
+        .unwrap_or(current);
+    Ok(format!("{base}/{location}"))
+}
+
+fn validate_redirect_target(current: &str, location: &str) -> Result<String, KestrelError> {
+    let target = resolve_redirect_target(current, location)?;
+    let (cur_scheme, cur_host, _) = parse_http_url(current)
+        .ok_or_else(|| KestrelError::invalid_input("The update URL is not a valid HTTP(S) URL."))?;
+    let (scheme, host, _) = parse_http_url(&target).ok_or_else(|| {
+        KestrelError::invalid_input("The update redirect target is not a valid HTTP(S) URL.")
+    })?;
+    let allowed = (scheme == "https" && is_allowed_update_host(&host))
+        || (cur_scheme == "http"
+            && scheme == "http"
+            && is_loopback_host(&cur_host)
+            && is_loopback_host(&host));
+    if allowed {
+        Ok(target)
+    } else {
+        Err(KestrelError::invalid_input(
+            "The update request was redirected to an untrusted host.",
+        ))
+    }
+}
+
+/// Sends a GET request while validating every redirect target against the
+/// update host allowlist. Redirects are followed manually so an HTTPS GitHub
+/// URL cannot be bounced to an arbitrary host or downgraded to plain HTTP.
+fn send_validated_get(
+    url: &str,
+    timeout_secs: u64,
+    api_headers: bool,
+    max_redirects: usize,
+    allow_loopback_http: bool,
+    start_message: &str,
+) -> Result<minreq::ResponseLazy, KestrelError> {
+    validate_update_url(url, allow_loopback_http)?;
+    let mut current = url.to_string();
+    for hop in 0..=max_redirects {
+        let mut request = minreq::get(&current)
+            .with_header("User-Agent", USER_AGENT)
+            .with_timeout(timeout_secs)
+            .with_follow_redirects(false);
+        if api_headers {
+            request = request
+                .with_header("Accept", "application/vnd.github+json")
+                .with_header("X-GitHub-Api-Version", "2022-11-28");
+        }
+        let response = request
+            .send_lazy()
+            .map_err(|error| network_error(start_message, &error))?;
+        if matches!(response.status_code, 301 | 302 | 303 | 307 | 308) {
+            if hop == max_redirects {
+                return Err(network_error(
+                    "The update request was redirected too many times.",
+                    &current,
+                ));
+            }
+            let location = response
+                .headers
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case("location"))
+                .map(|(_, value)| value.clone())
+                .ok_or_else(|| {
+                    KestrelError::invalid_input(
+                        "The update redirect response was missing its location.",
+                    )
+                })?;
+            current = validate_redirect_target(&current, &location)?;
+            continue;
+        }
+        return Ok(response);
+    }
+    Err(network_error(
+        "The update request was redirected too many times.",
+        &current,
+    ))
+}
+
 /// Production fetcher backed by `minreq` + OS TLS (schannel on Windows,
 /// OpenSSL on Linux).
 pub struct MinreqFetcher;
@@ -162,14 +354,14 @@ impl ReleaseFetcher for MinreqFetcher {
         timeout_secs: u64,
         max_bytes: u64,
     ) -> Result<FetchedResponse, KestrelError> {
-        let response = minreq::get(url)
-            .with_header("User-Agent", USER_AGENT)
-            .with_header("Accept", "application/vnd.github+json")
-            .with_header("X-GitHub-Api-Version", "2022-11-28")
-            .with_timeout(timeout_secs)
-            .with_max_redirects(5)
-            .send_lazy()
-            .map_err(|error| network_error("Could not reach GitHub for updates.", &error))?;
+        let response = send_validated_get(
+            url,
+            timeout_secs,
+            true,
+            5,
+            false,
+            "Could not reach GitHub for updates.",
+        )?;
         let status = response.status_code;
         let mut body = Vec::new();
         if status == 200 {
@@ -228,6 +420,10 @@ fn asset_kind(name: &str) -> &'static str {
         "deb"
     } else if lower.ends_with(".rpm") {
         "rpm"
+    } else if lower.ends_with(".dmg") {
+        "dmg"
+    } else if lower.ends_with(".pkg") {
+        "pkg"
     } else {
         "other"
     }
@@ -253,11 +449,14 @@ fn asset_rank(file_name: &str, kind: &str, os: &str, arch: &str) -> Option<u32> 
     if arch_mismatch {
         return None;
     }
-    let arch_bonus = if (arch == "x86_64" && looks_x64) || (arch == "aarch64" && looks_arm64) {
+    let mut arch_bonus = if (arch == "x86_64" && looks_x64) || (arch == "aarch64" && looks_arm64) {
         10
     } else {
         0
     };
+    if os == "macos" && lower.contains("universal") {
+        arch_bonus += 15;
+    }
     if os == "windows" {
         // Desktop installs use the NSIS setup `.exe` published with every
         // release; MSIX is only for Store-packaged installs, which never
@@ -267,6 +466,14 @@ fn asset_rank(file_name: &str, kind: &str, os: &str, arch: &str) -> Option<u32> 
             "msi" => 100,
             "msix" => 90,
             "msixbundle" => 85,
+            _ => return None,
+        };
+        Some(base + arch_bonus)
+    } else if os == "macos" {
+        // Universal DMG is published for every release; PKG is a fallback.
+        let base = match kind {
+            "dmg" => 110,
+            "pkg" => 80,
             _ => return None,
         };
         Some(base + arch_bonus)
@@ -297,6 +504,7 @@ fn evaluate_asset(asset: &GithubAsset, os: &str, arch: &str) -> Option<(u32, Upd
             sha256,
             kind: kind.to_string(),
             recommended: false,
+            signature: None,
         },
     ))
 }
@@ -332,6 +540,7 @@ fn select_asset(
             recommended: chosen_key.as_ref().is_some_and(|(name, url)| {
                 name == &asset.name && url == &asset.browser_download_url
             }),
+            signature: None,
         })
         .collect();
     (all, chosen)
@@ -431,6 +640,135 @@ pub fn check_for_update_with(
     os: &str,
     arch: &str,
 ) -> Result<UpdateCheckResult, KestrelError> {
+    let public_key = crate::update_signing::configured_public_key()?;
+    check_for_update_with_key(settings, fetcher, os, arch, public_key.as_deref())
+}
+
+fn signed_manifest_update_error(detail: impl Into<String>) -> KestrelError {
+    KestrelError::internal("The signed update manifest could not be verified for this release.")
+        .with_detail(detail.into())
+}
+
+/// Applies a release's `update-manifest.json` after verifying its Ed25519
+/// signature against `public_key`, replacing the selected asset with the
+/// signed platform entry (URL, size, SHA-256 and detached artifact signature).
+fn apply_signed_manifest(
+    mut result: UpdateCheckResult,
+    repository: &str,
+    channel: &str,
+    fetcher: &dyn ReleaseFetcher,
+    public_key: &[u8],
+    os: &str,
+    arch: &str,
+) -> Result<UpdateCheckResult, KestrelError> {
+    let Some(update) = result.update.as_mut() else {
+        return Ok(result);
+    };
+    let manifest_asset = update
+        .assets
+        .iter()
+        .find(|asset| asset.name == crate::update_signing::MANIFEST_ASSET_NAME)
+        .cloned()
+        .ok_or_else(|| {
+            signed_manifest_update_error("missing update-manifest.json release asset")
+        })?;
+    validate_asset_url(&manifest_asset.url, repository)?;
+    if manifest_asset.size_bytes > crate::update_signing::MAX_MANIFEST_BYTES {
+        return Err(signed_manifest_update_error(format!(
+            "update-manifest.json is {} bytes (limit {})",
+            manifest_asset.size_bytes,
+            crate::update_signing::MAX_MANIFEST_BYTES
+        )));
+    }
+    let response = fetcher.fetch(
+        &manifest_asset.url,
+        API_TIMEOUT_SECS,
+        crate::update_signing::MAX_MANIFEST_BYTES,
+    )?;
+    if response.status != 200 {
+        return Err(network_error(
+            "GitHub did not provide the signed update manifest.",
+            &format!("HTTP {} for {}", response.status, manifest_asset.url),
+        ));
+    }
+    let manifest = crate::update_signing::parse_and_verify_manifest(&response.body, public_key)?;
+    if manifest.version != update.version {
+        return Err(signed_manifest_update_error(format!(
+            "manifest version {} does not match release version {}",
+            manifest.version, update.version
+        )));
+    }
+    let expected_channel = if update.prerelease { "beta" } else { "stable" };
+    if manifest.channel != expected_channel || (channel == "stable" && manifest.channel == "beta") {
+        return Err(signed_manifest_update_error(format!(
+            "manifest channel {} does not match release channel {expected_channel}",
+            manifest.channel
+        )));
+    }
+
+    let Some(platform) = crate::update_signing::platform_for(&manifest, os, arch) else {
+        // The release has no signed artifact for this platform (same effect as
+        // a release without a compatible installer asset).
+        update.asset = None;
+        for asset in &mut update.assets {
+            asset.recommended = false;
+        }
+        return Ok(result);
+    };
+    validate_asset_url(&platform.url, repository)?;
+    let raw_name = platform.url.rsplit('/').next().unwrap_or("");
+    let name = sanitize_file_name(raw_name)
+        .ok_or_else(|| signed_manifest_update_error("signed platform URL has no safe file name"))?;
+    if !is_allowed_update_extension(&name) {
+        return Err(signed_manifest_update_error(format!(
+            "signed platform asset {name} is not a supported installer format"
+        )));
+    }
+    let signed_asset = UpdateAsset {
+        name,
+        url: platform.url.clone(),
+        size_bytes: platform.size_bytes,
+        sha256: Some(platform.sha256.to_ascii_lowercase()),
+        kind: asset_kind(raw_name).to_string(),
+        recommended: true,
+        signature: Some(platform.signature.clone()),
+    };
+    update.asset = Some(signed_asset.clone());
+    let assets = std::mem::take(&mut update.assets);
+    let mut matched = false;
+    update.assets = assets
+        .into_iter()
+        .map(|mut existing| {
+            if existing.url == signed_asset.url {
+                matched = true;
+                existing.name = signed_asset.name.clone();
+                existing.size_bytes = signed_asset.size_bytes;
+                existing.sha256 = signed_asset.sha256.clone();
+                existing.kind = signed_asset.kind.clone();
+                existing.signature = signed_asset.signature.clone();
+                existing.recommended = true;
+            } else {
+                existing.recommended = false;
+            }
+            existing
+        })
+        .collect();
+    if !matched {
+        update.assets.insert(0, signed_asset);
+    }
+    if update.notes.trim().is_empty() && !manifest.notes.trim().is_empty() {
+        update.notes = manifest.notes;
+    }
+    Ok(result)
+}
+
+fn check_for_update_with_key(
+    settings: &UpdateSettings,
+    fetcher: &dyn ReleaseFetcher,
+    os: &str,
+    arch: &str,
+    public_key: Option<&[u8]>,
+) -> Result<UpdateCheckResult, KestrelError> {
     let checked_at_ms = now_ms();
     let repository = settings.repository.trim();
     if repository.is_empty() {
@@ -442,6 +780,11 @@ pub fn check_for_update_with(
             checked_at_ms,
             update: None,
         });
+    }
+    if public_key.is_some() && !repository.eq_ignore_ascii_case(kestrel_core::DEFAULT_GITHUB_REPO) {
+        return Err(KestrelError::invalid_input(
+            "This build only accepts updates from the official Kestrel repository.",
+        ));
     }
     let url = releases_url(repository, &settings.channel)?;
     let response = fetcher.fetch(&url, API_TIMEOUT_SECS, MAX_API_BYTES)?;
@@ -483,7 +826,7 @@ pub fn check_for_update_with(
             })?,
         ]
     };
-    evaluate_releases(
+    let result = evaluate_releases(
         kestrel_core::APP_VERSION,
         &settings.channel,
         &releases,
@@ -491,7 +834,19 @@ pub fn check_for_update_with(
         os,
         arch,
         checked_at_ms,
-    )
+    )?;
+    match public_key {
+        Some(key) if result.status == "update_available" => apply_signed_manifest(
+            result,
+            repository,
+            &settings.channel,
+            fetcher,
+            key,
+            os,
+            arch,
+        ),
+        _ => Ok(result),
+    }
 }
 
 /// Production update check against the public GitHub API.
@@ -569,7 +924,7 @@ pub fn sanitize_file_name(name: &str) -> Option<String> {
 fn is_allowed_update_extension(file_name: &str) -> bool {
     matches!(
         asset_kind(file_name),
-        "msix" | "msixbundle" | "msi" | "exe" | "appimage" | "deb" | "rpm"
+        "msix" | "msixbundle" | "msi" | "exe" | "appimage" | "deb" | "rpm" | "dmg" | "pkg"
     )
 }
 
@@ -601,12 +956,16 @@ pub fn download_to_file(
     let temp = destination.with_file_name(format!(".{file_name}.part"));
     let _ = fs::remove_file(&temp);
 
-    let response = minreq::get(url)
-        .with_header("User-Agent", USER_AGENT)
-        .with_timeout(DOWNLOAD_TIMEOUT_SECS)
-        .with_max_redirects(10)
-        .send_lazy()
-        .map_err(|error| network_error("The update download could not be started.", &error))?;
+    // Loopback HTTP is accepted only so tests can exercise downloads against a
+    // local server; production callers validate the asset URL as HTTPS first.
+    let response = send_validated_get(
+        url,
+        DOWNLOAD_TIMEOUT_SECS,
+        false,
+        MAX_UPDATE_REDIRECTS,
+        true,
+        "The update download could not be started.",
+    )?;
     if response.status_code != 200 {
         return Err(network_error(
             "GitHub did not provide the update file.",
@@ -860,14 +1219,30 @@ pub fn download_update(
     paths: &AppPaths,
     on_progress: &mut dyn FnMut(UpdateDownloadProgress),
 ) -> Result<UpdateDownloadResult, KestrelError> {
+    let public_key = crate::update_signing::configured_public_key()?;
+    download_update_with_key(settings, service, paths, public_key.as_deref(), on_progress)
+}
+
+fn download_update_with_key(
+    settings: &UpdateSettings,
+    service: &UpdateService,
+    paths: &AppPaths,
+    public_key: Option<&[u8]>,
+    on_progress: &mut dyn FnMut(UpdateDownloadProgress),
+) -> Result<UpdateDownloadResult, KestrelError> {
     let repository = settings.repository.trim().to_string();
+    if public_key.is_some() && !repository.eq_ignore_ascii_case(kestrel_core::DEFAULT_GITHUB_REPO) {
+        return Err(KestrelError::invalid_input(
+            "This build only accepts updates from the official Kestrel repository.",
+        ));
+    }
     let update = service.take_pending_for(&repository).ok_or_else(|| {
         KestrelError::invalid_input("No update is ready to download. Check for updates again.")
     })?;
     let asset = update.asset.clone().ok_or_else(|| {
         KestrelError::invalid_input("This release has no installer asset for this platform.")
             .with_detail(format!(
-                "Release {} did not publish a matching MSIX/MSI/AppImage/deb/rpm asset.",
+                "Release {} did not publish a matching MSIX/MSI/AppImage/deb/rpm/DMG asset.",
                 update.version
             ))
     })?;
@@ -913,9 +1288,11 @@ pub fn download_update(
             &mut on_bytes,
         )?
     };
+    let signature_verified =
+        verify_downloaded_signature(&downloaded.path, &downloaded.sha256, &asset, public_key)?;
     emit(downloaded.bytes, Some(downloaded.bytes), "verifying");
     emit(downloaded.bytes, Some(downloaded.bytes), "ready");
-    if asset.sha256.is_none() {
+    if asset.sha256.is_none() && !signature_verified {
         tracing::warn!(
             asset = %file_name,
             version = %update.version,
@@ -929,6 +1306,7 @@ pub fn download_update(
         bytes: downloaded.bytes,
         sha256: downloaded.sha256,
         digest_verified: downloaded.digest_verified,
+        signature_verified,
     };
     Ok(result)
 }
@@ -987,6 +1365,42 @@ pub fn resolve_downloaded_update(
     Ok(resolved)
 }
 
+/// Verifies a downloaded artifact against the signed manifest policy and
+/// removes the file when verification fails.
+fn verify_downloaded_signature(
+    path: &Path,
+    sha256: &str,
+    asset: &UpdateAsset,
+    public_key: Option<&[u8]>,
+) -> Result<bool, KestrelError> {
+    match (public_key, asset.signature.as_deref()) {
+        (Some(key), Some(signature)) => {
+            if let Err(error) =
+                crate::update_signing::verify_artifact_signature(sha256, signature, key)
+            {
+                let _ = fs::remove_file(path);
+                return Err(error);
+            }
+            Ok(true)
+        }
+        (Some(_), None) => {
+            let _ = fs::remove_file(path);
+            Err(KestrelError::internal(
+                "This update is not covered by a signed update manifest and was discarded.",
+            )
+            .with_detail(format!("asset {} has no manifest signature", asset.name)))
+        }
+        (None, Some(_)) => {
+            let _ = fs::remove_file(path);
+            Err(KestrelError::internal(
+                "This update requires a signed update manifest, but no update signing key is configured in this build.",
+            )
+            .with_detail(format!("asset {} carries a signature", asset.name)))
+        }
+        (None, None) => Ok(false),
+    }
+}
+
 /// Launches the downloaded installer. MSIX/MSIX bundles open Windows App
 /// Installer; MSI/EXE run their standard installers; Linux packages open the
 /// desktop handler (AppImage is launched directly).
@@ -1023,7 +1437,18 @@ pub fn launch_installer(path: &Path) -> Result<(), KestrelError> {
             )),
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        match kind {
+            // Finder opens the DMG disk image (or Package installer) and
+            // verifies the app signature/notarization as configured.
+            "dmg" | "pkg" => crate::platform_open_default(path),
+            _ => Err(KestrelError::unsupported(
+                "This update package type cannot be installed on macOS. Download the universal DMG from the release page.",
+            )),
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         match kind {
             "appimage" => {
@@ -1075,6 +1500,7 @@ pub fn progress_event_name() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     use std::net::TcpListener;
     use std::thread;
 
@@ -1319,11 +1745,11 @@ mod tests {
         assert_eq!(err.code, ErrorCode::NetworkUnavailable);
 
         let body = release_json(
-            "v1.8.0",
+            "v2.1.0",
             false,
             &[(
-                "Kestrel_1.8.0_x64.msix",
-                "https://github.com/malikrajat/kestrel/releases/download/v1.8.0/Kestrel_1.8.0_x64.msix",
+                "Kestrel_2.1.0_x64.msix",
+                "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_x64.msix",
                 100,
                 None,
             )],
@@ -1335,6 +1761,32 @@ mod tests {
         let result = check_for_update_with(&settings, &ok, "windows", "x86_64").unwrap();
         assert_eq!(result.status, "update_available");
         assert_eq!(result.repository, kestrel_core::DEFAULT_GITHUB_REPO);
+    }
+
+    #[test]
+    fn validates_redirect_targets_against_update_hosts() {
+        let start = "https://github.com/malikrajat/kestrel/releases/download/v2.0.0/Kestrel.exe";
+        assert_eq!(
+            validate_redirect_target(start, "https://release-assets.githubusercontent.com/abc")
+                .unwrap(),
+            "https://release-assets.githubusercontent.com/abc"
+        );
+        assert_eq!(
+            validate_redirect_target(start, "/other/path").unwrap(),
+            "https://github.com/other/path"
+        );
+        assert_eq!(
+            validate_redirect_target(start, "objects.githubusercontent.com/x").unwrap(),
+            "https://github.com/malikrajat/kestrel/releases/download/v2.0.0/objects.githubusercontent.com/x"
+        );
+        assert!(validate_redirect_target(start, "https://evil.example/file").is_err());
+        assert!(validate_redirect_target(start, "http://github.com/file").is_err());
+        assert!(validate_redirect_target(start, "http://127.0.0.1/file").is_err());
+        assert!(validate_redirect_target(start, "https://github.com@evil.example/x").is_err());
+        let local = "http://127.0.0.1:8080/file";
+        assert!(validate_redirect_target(local, "http://127.0.0.1:9090/next").is_ok());
+        assert!(validate_redirect_target(local, "https://github.com/next").is_ok());
+        assert!(validate_redirect_target(local, "http://example.com/next").is_err());
     }
 
     #[test]
@@ -1379,7 +1831,52 @@ mod tests {
         assert_eq!(sanitize_file_name(""), None);
         assert!(is_allowed_update_extension("Kestrel_0.2.0_x64.msix"));
         assert!(is_allowed_update_extension("App.AppImage"));
+        assert!(is_allowed_update_extension("Kestrel_2.0.0_universal.dmg"));
         assert!(!is_allowed_update_extension("notes.txt"));
+    }
+
+    #[test]
+    fn chooses_universal_macos_dmg_asset() {
+        let json = release_json(
+            "v2.1.0",
+            false,
+            &[
+                (
+                    "Kestrel_2.1.0_x64.dmg",
+                    "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_x64.dmg",
+                    5_000_000,
+                    None,
+                ),
+                (
+                    "Kestrel_2.1.0_universal.dmg",
+                    "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_universal.dmg",
+                    6_000_000,
+                    None,
+                ),
+                (
+                    "Kestrel_2.1.0_aarch64.pkg",
+                    "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_aarch64.pkg",
+                    6_500_000,
+                    None,
+                ),
+            ],
+        );
+        let release: GithubRelease = serde_json::from_str(&json).unwrap();
+        for arch in ["aarch64", "x86_64"] {
+            let result = evaluate_releases(
+                "2.0.0",
+                "stable",
+                std::slice::from_ref(&release),
+                "malikrajat/kestrel",
+                "macos",
+                arch,
+                1,
+            )
+            .unwrap();
+            let asset = result.update.unwrap().asset.unwrap();
+            assert_eq!(asset.kind, "dmg");
+            assert_eq!(asset.name, "Kestrel_2.1.0_universal.dmg", "arch {arch}");
+        }
     }
 
     #[test]
@@ -1525,5 +2022,234 @@ mod tests {
         assert!(service
             .resolve_verified_download(&updates, &installer)
             .is_err());
+    }
+
+    struct MapFetcher {
+        responses: HashMap<String, FetchedResponse>,
+    }
+
+    impl ReleaseFetcher for MapFetcher {
+        fn fetch(
+            &self,
+            url: &str,
+            _timeout_secs: u64,
+            _max_bytes: u64,
+        ) -> Result<FetchedResponse, KestrelError> {
+            self.responses
+                .get(url)
+                .cloned()
+                .ok_or_else(|| network_error("Unexpected URL in test fetcher.", &url))
+        }
+    }
+
+    fn signed_manifest_fixture(
+        keypair: &ring::signature::Ed25519KeyPair,
+        payload: &[u8],
+        manifest_url: &str,
+    ) -> (serde_json::Value, String) {
+        let digest = sha256_hex(payload);
+        let asset_url =
+            "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_x64-setup.exe";
+        let artifact_signature =
+            crate::update_signing::sign_bytes(keypair, &hex::decode(&digest).expect("digest hex"));
+        let body = serde_json::json!({
+            "schemaVersion": 1,
+            "version": "2.1.0",
+            "channel": "stable",
+            "publishedAt": "2026-12-26T12:00:00Z",
+            "notes": "Signed release notes",
+            "mandatory": false,
+            "rollbackFrom": ["2.0.0"],
+            "platforms": {
+                "windows-x86_64": {
+                    "url": asset_url,
+                    "signature": artifact_signature,
+                    "sizeBytes": payload.len(),
+                    "sha256": digest
+                }
+            }
+        });
+        let canonical = crate::update_signing::canonical_json(&body);
+        let manifest_signature = crate::update_signing::sign_bytes(keypair, canonical.as_bytes());
+        let mut manifest = body;
+        manifest.as_object_mut().unwrap().insert(
+            "manifestSignature".to_string(),
+            serde_json::Value::String(manifest_signature.clone()),
+        );
+        let _ = manifest_url;
+        (manifest, artifact_signature)
+    }
+
+    #[test]
+    fn signed_manifest_check_verifies_and_replaces_platform_asset() {
+        let (keypair, public_key) = crate::update_signing::test_keypair();
+        let payload = b"signed-installer-payload";
+        let manifest_url =
+            "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/update-manifest.json";
+        let (manifest, signature) = signed_manifest_fixture(&keypair, payload, manifest_url);
+        let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+        let release = release_json(
+            "v2.1.0",
+            false,
+            &[
+                (
+                    "Kestrel_2.1.0_x64-setup.exe",
+                    "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_x64-setup.exe",
+                    payload.len() as u64,
+                    Some("sha256:1111111111111111111111111111111111111111111111111111111111111111"),
+                ),
+                (
+                    "update-manifest.json",
+                    manifest_url,
+                    manifest_bytes.len() as u64,
+                    None,
+                ),
+            ],
+        );
+        let releases_url = "https://api.github.com/repos/malikrajat/kestrel/releases/latest";
+        let resolver = |manifest_body: Vec<u8>| MapFetcher {
+            responses: HashMap::from([
+                (
+                    releases_url.to_string(),
+                    FetchedResponse {
+                        status: 200,
+                        body: release.clone().into_bytes(),
+                    },
+                ),
+                (
+                    manifest_url.to_string(),
+                    FetchedResponse {
+                        status: 200,
+                        body: manifest_body,
+                    },
+                ),
+            ]),
+        };
+        let settings = UpdateSettings {
+            repository: "malikrajat/kestrel".into(),
+            channel: "stable".into(),
+            ..UpdateSettings::default()
+        };
+        let result = check_for_update_with_key(
+            &settings,
+            &resolver(manifest_bytes.clone()),
+            "windows",
+            "x86_64",
+            Some(&public_key),
+        )
+        .unwrap();
+        let update = result.update.unwrap();
+        let asset = update.asset.unwrap();
+        assert_eq!(asset.name, "Kestrel_2.1.0_x64-setup.exe");
+        assert_eq!(asset.sha256.as_deref(), Some(sha256_hex(payload).as_str()));
+        assert_eq!(asset.signature.as_deref(), Some(signature.as_str()));
+        assert!(asset.recommended);
+        assert!(update
+            .assets
+            .iter()
+            .any(|item| item.name == "update-manifest.json" && !item.recommended));
+
+        // Tampering with the manifest body invalidates the signature.
+        let mut tampered = manifest_bytes.clone();
+        let text = String::from_utf8(tampered.clone()).unwrap();
+        tampered = text
+            .replacen("Signed release notes", "Evil notes", 1)
+            .into_bytes();
+        let error = check_for_update_with_key(
+            &settings,
+            &resolver(tampered),
+            "windows",
+            "x86_64",
+            Some(&public_key),
+        )
+        .unwrap_err();
+        assert!(error.message.contains("manifest signature is invalid"));
+    }
+
+    #[test]
+    fn signed_manifest_requires_manifest_asset_when_key_configured() {
+        let (_keypair, public_key) = crate::update_signing::test_keypair();
+        let release = release_json(
+            "v2.1.0",
+            false,
+            &[(
+                "Kestrel_2.1.0_x64-setup.exe",
+                "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_x64-setup.exe",
+                100,
+                None,
+            )],
+        );
+        let fetcher = FakeFetcher {
+            response: FetchedResponse {
+                status: 200,
+                body: release.into_bytes(),
+            },
+        };
+        let settings = UpdateSettings {
+            repository: "malikrajat/kestrel".into(),
+            channel: "stable".into(),
+            ..UpdateSettings::default()
+        };
+        let error =
+            check_for_update_with_key(&settings, &fetcher, "windows", "x86_64", Some(&public_key))
+                .unwrap_err();
+        assert!(error.message.contains("signed update manifest"));
+    }
+
+    #[test]
+    fn downloaded_artifact_signature_policy_fails_closed() {
+        let (keypair, public_key) = crate::update_signing::test_keypair();
+        let payload = b"installer bytes";
+        let digest = sha256_hex(payload);
+        let signature = crate::update_signing::sign_bytes(&keypair, &hex::decode(&digest).unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Kestrel_2.1.0_x64-setup.exe");
+        let signed_asset = UpdateAsset {
+            name: "Kestrel_2.1.0_x64-setup.exe".into(),
+            url: "https://github.com/malikrajat/kestrel/releases/download/v2.1.0/Kestrel_2.1.0_x64-setup.exe".into(),
+            size_bytes: payload.len() as u64,
+            sha256: Some(digest.clone()),
+            kind: "exe".into(),
+            recommended: true,
+            signature: Some(signature.clone()),
+        };
+        fs::write(&file, payload).unwrap();
+        assert!(
+            verify_downloaded_signature(&file, &digest, &signed_asset, Some(&public_key)).unwrap()
+        );
+        assert!(file.exists());
+
+        // Tampered digest discards the downloaded file.
+        let wrong_digest = sha256_hex(b"other bytes");
+        assert!(verify_downloaded_signature(
+            &file,
+            &wrong_digest,
+            &signed_asset,
+            Some(&public_key)
+        )
+        .is_err());
+        assert!(!file.exists());
+
+        // Key configured but asset unsigned -> discarded.
+        fs::write(&file, payload).unwrap();
+        let unsigned_asset = UpdateAsset {
+            signature: None,
+            ..signed_asset.clone()
+        };
+        assert!(
+            verify_downloaded_signature(&file, &digest, &unsigned_asset, Some(&public_key))
+                .is_err()
+        );
+        assert!(!file.exists());
+
+        // Signed asset without a configured key -> discarded.
+        fs::write(&file, payload).unwrap();
+        assert!(verify_downloaded_signature(&file, &digest, &signed_asset, None).is_err());
+        assert!(!file.exists());
+
+        // Legacy fallback when no key is configured and no signature is present.
+        fs::write(&file, payload).unwrap();
+        assert!(!verify_downloaded_signature(&file, &digest, &unsigned_asset, None).unwrap());
+        assert!(file.exists());
     }
 }

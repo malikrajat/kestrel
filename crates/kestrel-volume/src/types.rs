@@ -201,6 +201,11 @@ pub struct ScannedVolume {
     /// The OS itself mounted this volume read-only.
     #[serde(default)]
     pub os_read_only: bool,
+    /// Opaque stable volume id derived from device serial + partition
+    /// GUID/MBR signature + filesystem UUID (never a drive letter). Used by
+    /// `volume://` locations and re-validated before every open.
+    #[serde(default)]
+    pub stable_id: String,
 }
 
 /// Result of scanning a block device or image for partitions and filesystems.
@@ -247,6 +252,10 @@ pub struct VolumeDevice {
     /// True when this result came from the elevated read-only scan helper.
     #[serde(default)]
     pub elevated: bool,
+    /// Device serial identity used for stable volume ids and hotplug
+    /// re-validation (never a drive letter or secret).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<String>,
 }
 
 /// Full platform discovery payload for the Volume Hub.

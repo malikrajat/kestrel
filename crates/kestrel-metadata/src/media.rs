@@ -189,7 +189,7 @@ pub fn parse_mp4(bytes: &[u8]) -> ExtractedMetadata {
                 b"mvhd" => {
                     if let Some((timescale, duration)) = parse_mvhd(payload) {
                         if timescale > 0 {
-                            duration_ms = Some((duration * 1000) / timescale as u64);
+                            duration_ms = Some(duration.saturating_mul(1000) / timescale as u64);
                         }
                     }
                 }

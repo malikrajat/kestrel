@@ -6,8 +6,10 @@
 use kestrel_core::{CreateLinkRequest, KestrelError, LinkItem};
 use std::path::Path;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 use kestrel_platform_linux as platform_links;
+#[cfg(target_os = "macos")]
+use kestrel_platform_macos as platform_links;
 #[cfg(windows)]
 use kestrel_platform_win as platform_links;
 

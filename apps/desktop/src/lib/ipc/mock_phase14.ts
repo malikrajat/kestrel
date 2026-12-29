@@ -19,6 +19,8 @@ import type {
   ExtractPdfPagesRequest,
   FolderCompareRequest,
   FolderComparison,
+  FolderSyncRequest,
+  FolderSyncResult,
   ImageTransformRequest,
   JoinFilesRequest,
   JoinResult,
@@ -516,6 +518,105 @@ export function mockCompareFolders(request: FolderCompareRequest): FolderCompari
   };
 }
 
+export function mockApplyFolderSync(request: FolderSyncRequest): FolderSyncResult {
+  if (!request.left.trim() || !request.right.trim()) {
+    throw envelope("INVALID_INPUT", "Choose a left and a right folder to compare.");
+  }
+  const mode = request.mode ?? "suggested";
+  if (!["suggested", "leftToRight", "rightToLeft"].includes(mode)) {
+    throw envelope("INVALID_INPUT", `Unknown folder sync mode: ${mode}`);
+  }
+  const comparison = mockCompareFolders({
+    left: request.left,
+    right: request.right,
+    compareContent: request.compareContent ?? true,
+    includeHidden: request.includeHidden ?? false,
+    maxEntries: request.maxEntries ?? 200000,
+  });
+  const selected = new Set(request.paths ?? []);
+  let copied = 0;
+  let overwritten = 0;
+  let skipped = 0;
+  let bytesCopied = 0;
+  const items: FolderSyncResult["items"] = [];
+  for (const entry of comparison.entries) {
+    if (selected.size > 0 && !selected.has(entry.relativePath)) continue;
+    if (entry.state === "same") continue;
+    let action = "review";
+    if (mode === "leftToRight" && entry.state !== "same" && entry.kind === "file") {
+      action = "copyLeftToRight";
+    } else if (mode === "rightToLeft" && entry.state !== "same" && entry.kind === "file") {
+      action = "copyRightToLeft";
+    } else if (
+      mode === "suggested" &&
+      (entry.suggestedAction === "copyLeftToRight" || entry.suggestedAction === "copyRightToLeft")
+    ) {
+      action = entry.suggestedAction;
+    }
+    if (action === "review") {
+      skipped += 1;
+      items.push({
+        relativePath: entry.relativePath,
+        action: "review",
+        outcome: "skipped",
+        detail: "Manual review",
+      });
+      continue;
+    }
+    if (entry.state === "different") {
+      if (request.replaceExisting === false) {
+        skipped += 1;
+        items.push({
+          relativePath: entry.relativePath,
+          action,
+          outcome: "skipped",
+          detail: "Destination exists and replacement is disabled.",
+        });
+        continue;
+      }
+      overwritten += 1;
+      bytesCopied += entry.leftSize ?? entry.rightSize ?? 0;
+      items.push({
+        relativePath: entry.relativePath,
+        action,
+        outcome: "overwritten",
+        detail: null,
+      });
+    } else {
+      copied += 1;
+      bytesCopied += entry.leftSize ?? entry.rightSize ?? 0;
+      items.push({ relativePath: entry.relativePath, action, outcome: "copied", detail: null });
+    }
+  }
+  const undoId =
+    copied + overwritten > 0
+      ? recordUndo({
+          kind: "folderSync",
+          label: "Folder sync",
+          target: null,
+          backup: null,
+          renames: [],
+          paths: items
+            .filter((item) => item.outcome === "copied")
+            .map((item) => `${request.right}/${item.relativePath}`),
+        })
+      : null;
+  phase14Log.push({ command: "apply_folder_sync", args: { ...request, mode } });
+  return {
+    left: request.left,
+    right: request.right,
+    mode,
+    copied,
+    overwritten,
+    skipped,
+    bytesCopied,
+    directoriesCreated: 0,
+    undoId,
+    warnings: comparison.warnings,
+    items,
+  };
+}
+
 export function mockScanDiskUsage(request: DiskUsageRequest): DiskUsageReport {
   if (!request.root.trim()) {
     throw envelope("INVALID_INPUT", "Choose a folder to analyze disk usage.");
@@ -996,8 +1097,25 @@ function samplePluginManifests(): PluginInfo[] {
     enabled: true,
     actions: [action],
     previewProviders: [],
-    columnProviders: [],
-    archiveProviders: [],
+    columnProviders: [
+      {
+        id: "summary",
+        name: "File summary",
+        runtime: "node",
+        entry: "column.mjs",
+        args: ["{path}"],
+      },
+    ],
+    archiveProviders: [
+      {
+        id: "knote-archive",
+        name: "KNOTE bundle",
+        extensions: [".knote"],
+        runtime: "node",
+        entry: "archive.mjs",
+        args: ["{path}"],
+      },
+    ],
   };
   const notes: PluginManifest = {
     apiVersion: 1,
@@ -1133,16 +1251,25 @@ export function mockRunPluginProvider(
       },
     };
   }
+  let output = "{}";
   if (kind === "column") {
     const provider = plugin.manifest.columnProviders.find((item) => item.id === providerId);
     if (!provider) throw envelope("NOT_FOUND", "That column provider was not found.");
+    output = JSON.stringify({
+      value: `${baseName(paths[0] ?? "")} · 512 B`,
+    });
   } else if (kind === "archive") {
     const provider = plugin.manifest.archiveProviders.find((item) => item.id === providerId);
     if (!provider) throw envelope("NOT_FOUND", "That archive provider was not found.");
+    output = JSON.stringify({
+      entries: [
+        { name: baseName(paths[0] ?? ""), isDir: false, size: 512 },
+        { name: "notes/readme.txt", isDir: false, size: 128 },
+      ],
+    });
   } else {
     throw envelope("INVALID_INPUT", "Provider kind must be preview, column or archive.");
   }
-  const output = "{}";
   return {
     pluginId,
     kind,

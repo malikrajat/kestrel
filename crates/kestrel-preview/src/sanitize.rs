@@ -476,7 +476,11 @@ pub fn sanitize_svg(input: &str) -> String {
 /// Extracts width/height attributes from raw SVG text (best-effort) for layout
 /// sizing even when scripts/other elements were stripped.
 pub fn svg_dimensions(input: &str) -> (Option<u32>, Option<u32>) {
-    let head = &input[..input.len().min(4096)];
+    let mut end = input.len().min(4096);
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    let head = &input[..end];
     let read = |name: &str| -> Option<u32> {
         let lower = head.to_ascii_lowercase();
         let pattern = format!("{name}=\"");
@@ -553,6 +557,20 @@ mod tests {
         assert_eq!(sanitize_svg("<html><body>hi</body></html>"), "");
         let huge = format!("<svg>{}</svg>", "a".repeat(MAX_SVG_BYTES));
         assert_eq!(sanitize_svg(&huge), "");
+    }
+
+    #[test]
+    fn svg_dimensions_handles_multibyte_boundary_at_prefix_limit() {
+        // A multi-byte character straddling the 4096-byte inspection prefix
+        // must not cause a non-char-boundary slice panic.
+        let mut input = String::from("<svg width=\"120\" height=\"80\">");
+        input.push_str(&"é".repeat(2100));
+        input.push_str("</svg>");
+        let (width, height) = svg_dimensions(&input);
+        assert_eq!(width, Some(120));
+        assert_eq!(height, Some(80));
+        // Even an attribute split by the prefix must not panic.
+        assert_eq!(svg_dimensions(&"é".repeat(5000)), (None, None));
     }
 
     #[test]

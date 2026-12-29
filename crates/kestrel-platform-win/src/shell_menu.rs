@@ -348,6 +348,11 @@ unsafe fn bitmap_to_rgba(
     if got == 0 || bitmap.bmWidth <= 0 || bitmap.bmHeight <= 0 {
         return Err(KestrelError::internal("Unable to read menu bitmap."));
     }
+    if bitmap.bmWidth > 4096 || bitmap.bmHeight > 4096 {
+        return Err(KestrelError::internal(
+            "Menu bitmap dimensions are too large.",
+        ));
+    }
     let width = bitmap.bmWidth;
     let height = bitmap.bmHeight;
     let mut info = BITMAPINFO::default();
@@ -357,7 +362,11 @@ unsafe fn bitmap_to_rgba(
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB.0;
-    let mut buffer = vec![0u8; width as usize * height as usize * 4];
+    let buffer_len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| KestrelError::internal("Menu bitmap dimensions are too large."))?;
+    let mut buffer = vec![0u8; buffer_len];
     // SAFETY: screen DC valid for GetDIBits; buffer sized 32bpp.
     let hdc: HDC = unsafe { GetDC(None) };
     if hdc.is_invalid() {

@@ -3,7 +3,7 @@
 // extension changes ask for confirmation (setting `views.warnExtensionChange`).
 
 import { create } from "zustand";
-import { t } from "@/i18n";
+import { type MessageKey, t } from "@/i18n";
 import { parentPath } from "@/lib/dragRules";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import type {
@@ -36,6 +36,10 @@ export interface RenameSession {
   isFolder: boolean;
   error: string | null;
   busy: boolean;
+  /** Phase 15 volume rename/create context. */
+  provider: "local" | "volume";
+  volumeFolder?: string | null;
+  volumeEntry?: string | null;
 }
 
 export interface PendingExtensionConfirm {
@@ -132,8 +136,10 @@ function validateName(
     if (other.id === entry.id) continue;
     if (normalize(other.name) === target) return t("rename.errors.exists");
   }
-  // Top-level local writes only in Phase 6.
-  if (tab.location.provider !== "local") return t("browser.reason.readOnlyProvider");
+  // Local writes and explicit writable volume sessions only.
+  if (tab.location.provider !== "local" && tab.location.provider !== "volume") {
+    return t("browser.reason.readOnlyProvider");
+  }
   return null;
 }
 
@@ -181,7 +187,7 @@ function incrementalName(
   return `${stem} (${Date.now()})${ext}`;
 }
 
-const BUILTIN_CREATE_TEMPLATES: Record<string, string> = {
+const BUILTIN_CREATE_TEMPLATES: Record<string, MessageKey> = {
   folder: "newMenu.newFolderName",
   textDocument: "newMenu.newTextDocumentName",
   bitmapImage: "newMenu.newBitmapImageName",
@@ -236,11 +242,21 @@ export const useRenameStore = create<RenameState>((set, get) => {
     direction: "next" | "prev" | null,
   ): Promise<boolean> => {
     set({ session: { ...session, busy: true, error: null }, pendingExtension: null });
-    const { job, error } = await runQuietOperation({
-      kind: "rename",
-      sources: [session.sourcePath],
-      name: rawName,
-    });
+    const request: OperationRequest =
+      session.provider === "volume" && session.volumeFolder && session.volumeEntry
+        ? {
+            kind: "rename",
+            sources: [],
+            volume: session.volumeFolder,
+            entries: [session.volumeEntry],
+            name: rawName,
+          }
+        : {
+            kind: "rename",
+            sources: [session.sourcePath],
+            name: rawName,
+          };
+    const { job, error } = await runQuietOperation(request);
     if (error || !job) {
       set({
         session: {
@@ -284,13 +300,19 @@ export const useRenameStore = create<RenameState>((set, get) => {
 
     startRename: (tabId, entryId, options) => {
       const { tab, entries } = visibleTabEntries(tabId);
-      if (tab?.location.provider !== "local") return;
+      if (!tab) return;
+      const volumeWritable =
+        tab.location.provider === "volume" &&
+        tab.volumeInfo?.writeEnabled === true &&
+        tab.volumeInfo.capabilities.write === true;
+      if (tab.location.provider !== "local" && !volumeWritable) return;
       const entry =
         tab.entries.find((item) => item.id === entryId) ??
         entries.find((item) => item.id === entryId) ??
         resolveTabEntry(tabId, entryId);
       if (!entry) return;
       if (entry.readOnly && !options?.isNew) return;
+      const isVolume = tab.location.provider === "volume";
       set({
         session: {
           tabId,
@@ -301,6 +323,13 @@ export const useRenameStore = create<RenameState>((set, get) => {
           isFolder: entry.kind === "folder",
           error: null,
           busy: false,
+          provider: isVolume ? "volume" : "local",
+          volumeFolder: isVolume
+            ? entry.location.provider === "volume"
+              ? entry.location.path
+              : tab.location.path
+            : null,
+          volumeEntry: isVolume ? entry.name : null,
         },
         pendingExtension: null,
       });
@@ -366,7 +395,16 @@ export const useRenameStore = create<RenameState>((set, get) => {
       set({ session: null, pendingExtension: null });
       if (session.isNew) {
         // Esc during inline creation removes the empty placeholder.
-        const result = await runQuietOperation({ kind: "delete", sources: [session.sourcePath] });
+        const request: OperationRequest =
+          session.provider === "volume" && session.volumeFolder && session.volumeEntry
+            ? {
+                kind: "delete",
+                sources: [],
+                volume: session.volumeFolder,
+                entries: [session.volumeEntry],
+              }
+            : { kind: "delete", sources: [session.sourcePath] };
+        const result = await runQuietOperation(request);
         if (result.error || !result.job) {
           // Best-effort cleanup only.
         }
@@ -379,7 +417,13 @@ export const useRenameStore = create<RenameState>((set, get) => {
 
     createNewItem: async (tabId, templateId) => {
       const { tab, entries } = visibleTabEntries(tabId);
-      if (tab?.location.provider !== "local") return;
+      if (!tab) return;
+      const isVolume = tab.location.provider === "volume";
+      const volumeWritable =
+        isVolume &&
+        tab.volumeInfo?.writeEnabled === true &&
+        tab.volumeInfo.capabilities.write === true;
+      if (tab.location.provider !== "local" && !volumeWritable) return;
       const platform = useBrowserStore.getState().platform;
       let template: string | null = null;
       let baseName = "";
@@ -389,6 +433,14 @@ export const useRenameStore = create<RenameState>((set, get) => {
         template = templateId;
         baseName = t(builtinNameKey);
         isFolder = templateId === "folder";
+        if (isVolume && templateId !== "folder" && templateId !== "textDocument") {
+          useToastStore.getState().pushError({
+            code: "PROVIDER_UNSUPPORTED",
+            message: t("phase15.volumeBrowser.templateUnsupported"),
+            retryable: false,
+          });
+          return;
+        }
       } else {
         const selected = get().templates.find((item) => item.id === templateId);
         if (!selected) return;
@@ -404,13 +456,23 @@ export const useRenameStore = create<RenameState>((set, get) => {
       );
       const folder = tab.location.path;
       const target = joinPath(folder, defaultName, platform);
-      const { job, error } = await runQuietOperation({
-        kind: "create",
-        sources: [],
-        destination: folder,
-        name: defaultName,
-        template,
-      });
+      const { job, error } = await runQuietOperation(
+        isVolume
+          ? {
+              kind: "create",
+              sources: [],
+              volume: folder,
+              name: defaultName,
+              template,
+            }
+          : {
+              kind: "create",
+              sources: [],
+              destination: folder,
+              name: defaultName,
+              template,
+            },
+      );
       if (error || !job || job.status === "failed" || job.status === "completedWithErrors") {
         useToastStore.getState().pushError(error ?? toErrorEnvelope(job?.summary?.errors[0] ?? {}));
         return;
@@ -419,7 +481,11 @@ export const useRenameStore = create<RenameState>((set, get) => {
       await useBrowserStore.getState().refresh(tabId);
       const latest = useBrowserStore.getState().tabs.find((item) => item.id === tabId);
       if (!latest) return;
-      const createdEntry = latest.entries.find((entry) => samePath(entry.id, created, platform));
+      const createdEntry = latest.entries.find((entry) =>
+        isVolume
+          ? entry.name.toLowerCase() === defaultName.toLowerCase()
+          : samePath(entry.id, created, platform),
+      );
       if (createdEntry) {
         useBrowserStore.getState().selectOnly(tabId, createdEntry.id);
         get().startRename(tabId, createdEntry.id, { isNew: true });

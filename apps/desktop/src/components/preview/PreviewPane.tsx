@@ -2,15 +2,18 @@
 // cancel, renders rich previews, summaries for multi-selection and safe empty
 // states for unsupported locations.
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { EntryVisual } from "@/components/browser/EntryVisual";
 import { ImageIcon, PanelRightIcon } from "@/components/icons";
 import { Spinner } from "@/components/ui";
 import { formatBytes, t } from "@/i18n";
 import type { Entry } from "@/lib/ipc/types";
+import { archiveProviderFor, previewProviderFor } from "@/lib/plugins";
 import { entryDetailRows } from "@/lib/preview/entryMetadata";
 import { previewTargetForEntry, usePreviewDocument } from "@/lib/preview/usePreview";
 import { pathBaseName, resolveTabSelectionEntries, useBrowserStore } from "@/stores/browser";
+import { usePluginsStore } from "@/stores/plugins";
+import { PluginProviderView } from "./PluginProviderView";
 import { PreviewRenderer } from "./PreviewRenderer";
 
 function totalSize(entries: Entry[]): number {
@@ -64,7 +67,21 @@ export function PreviewPane() {
     debounceMs: 120,
     enabled: canPreview,
   });
+  const pluginsCatalog = usePluginsStore((state) => state.catalog);
+  useEffect(() => {
+    if (!pluginsCatalog) void usePluginsStore.getState().loadCatalog();
+  }, [pluginsCatalog]);
   const extraRows = useMemo(() => (single ? entryDetailRows(single) : []), [single]);
+  const pluginPreviewMatch = useMemo(
+    () =>
+      single && single.kind === "file" ? previewProviderFor(pluginsCatalog, single.name) : null,
+    [single, pluginsCatalog],
+  );
+  const pluginArchiveMatch = useMemo(
+    () =>
+      single && single.kind === "file" ? archiveProviderFor(pluginsCatalog, single.name) : null,
+    [single, pluginsCatalog],
+  );
 
   if (!activeTab || (!single && !multiple)) {
     return (
@@ -134,6 +151,29 @@ export function PreviewPane() {
           {provider === "trash" ? t("preview.pane.trashUnavailable") : t("preview.pane.empty")}
         </p>
       </div>
+    );
+  }
+
+  if (pluginPreviewMatch) {
+    return (
+      <PluginProviderView
+        kind="preview"
+        pluginId={pluginPreviewMatch.plugin.manifest.id}
+        providerId={pluginPreviewMatch.provider.id}
+        providerName={pluginPreviewMatch.provider.name}
+        path={single.id}
+      />
+    );
+  }
+  if (pluginArchiveMatch) {
+    return (
+      <PluginProviderView
+        kind="archive"
+        pluginId={pluginArchiveMatch.plugin.manifest.id}
+        providerId={pluginArchiveMatch.provider.id}
+        providerName={pluginArchiveMatch.provider.name}
+        path={single.id}
+      />
     );
   }
 

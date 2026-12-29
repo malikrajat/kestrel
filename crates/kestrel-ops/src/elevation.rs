@@ -13,7 +13,7 @@ use crate::fs_ops::{
 use kestrel_core::{ErrorCode, KestrelError};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -177,16 +177,74 @@ pub fn run_helper_spec(spec: &ElevatedHelperSpec) -> Result<(), KestrelError> {
     }
 }
 
+const MAX_SPEC_BYTES: u64 = 64 * 1024;
+
+/// Reads the elevated helper spec defensively: it must be a regular,
+/// non-group/world-writable file inside a private directory, opened without
+/// following symlinks and bounded in size.
+fn read_verified_spec(spec_path: &Path) -> Result<ElevatedHelperSpec, KestrelError> {
+    let meta = fs::symlink_metadata(spec_path)
+        .map_err(|_| KestrelError::invalid_input("The elevated helper spec could not be read."))?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err(KestrelError::invalid_input(
+            "The elevated helper spec must be a regular file.",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.mode() & 0o022 != 0 {
+            return Err(KestrelError::invalid_input(
+                "The elevated helper spec must not be group- or world-writable.",
+            ));
+        }
+        if let Some(parent) = spec_path.parent() {
+            let parent_meta = fs::symlink_metadata(parent).map_err(|_| {
+                KestrelError::invalid_input("The elevated helper directory is unavailable.")
+            })?;
+            if !parent_meta.is_dir()
+                || parent_meta.file_type().is_symlink()
+                || parent_meta.mode() & 0o022 != 0
+            {
+                return Err(KestrelError::invalid_input(
+                    "The elevated helper directory must be a private directory.",
+                ));
+            }
+        }
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(spec_path).map_err(|_| {
+        KestrelError::invalid_input("The elevated helper spec could not be opened.")
+    })?;
+    if file
+        .metadata()
+        .map(|m| m.len() > MAX_SPEC_BYTES)
+        .unwrap_or(true)
+    {
+        return Err(KestrelError::invalid_input(
+            "The elevated helper spec is too large.",
+        ));
+    }
+    let mut content = String::new();
+    file.take(MAX_SPEC_BYTES + 1)
+        .read_to_string(&mut content)
+        .map_err(|_| KestrelError::invalid_input("The elevated helper spec could not be read."))?;
+    serde_json::from_str(&content)
+        .map_err(|_| KestrelError::invalid_input("The elevated helper spec is not valid JSON."))
+}
+
 /// CLI entry point used by `main`: returns the process exit code.
 pub fn run_helper_cli(spec_path: Option<&str>) -> i32 {
     let Some(spec_path) = spec_path else {
         return 2;
     };
-    let content = match fs::read_to_string(spec_path) {
-        Ok(content) => content,
-        Err(_) => return 2,
-    };
-    let spec: ElevatedHelperSpec = match serde_json::from_str(&content) {
+    let spec = match read_verified_spec(Path::new(spec_path)) {
         Ok(spec) => spec,
         Err(_) => return 2,
     };
@@ -320,6 +378,40 @@ mod tests {
         assert!(
             build_helper_spec("t", &bad_kind, Path::new("log"), TransferFlags::default()).is_err()
         );
+    }
+
+    #[test]
+    fn helper_spec_reader_rejects_symlinks_unsafe_permissions_and_oversized_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let spec = ElevatedHelperSpec {
+            token: "t".into(),
+            kind: "delete".into(),
+            source: temp.path().join("x").to_string_lossy().to_string(),
+            destination: None,
+            log_path: temp.path().join("log").to_string_lossy().to_string(),
+            preserve_timestamps: false,
+            verify_copy: false,
+        };
+        let path = temp.path().join("spec.json");
+        fs::write(&path, serde_json::to_string(&spec).unwrap()).unwrap();
+        assert!(read_verified_spec(&path).is_ok());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let link = temp.path().join("link.json");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert!(read_verified_spec(&link).is_err());
+            let unsafe_file = temp.path().join("unsafe.json");
+            fs::write(&unsafe_file, serde_json::to_string(&spec).unwrap()).unwrap();
+            fs::set_permissions(&unsafe_file, fs::Permissions::from_mode(0o666)).unwrap();
+            assert!(read_verified_spec(&unsafe_file).is_err());
+        }
+        let big = temp.path().join("big.json");
+        fs::write(&big, "x".repeat((MAX_SPEC_BYTES as usize) + 16)).unwrap();
+        assert!(read_verified_spec(&big).is_err());
+        let bad = temp.path().join("bad.json");
+        fs::write(&bad, "not json").unwrap();
+        assert!(read_verified_spec(&bad).is_err());
     }
 
     #[test]

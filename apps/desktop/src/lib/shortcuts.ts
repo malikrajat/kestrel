@@ -2,15 +2,17 @@
 // Keeps every view/selection/shell shortcut in one inventory so the cheat
 // sheet stays in sync with the actual key handling in AppShell and the views.
 
+import type { MessageKey } from "@/i18n";
+
 export interface ShortcutRow {
-  actionKey: string;
+  actionKey: MessageKey;
   win: string;
   mac: string;
 }
 
 export interface ShortcutGroup {
   id: string;
-  headingKey: string;
+  headingKey: MessageKey;
   rows: ShortcutRow[];
 }
 

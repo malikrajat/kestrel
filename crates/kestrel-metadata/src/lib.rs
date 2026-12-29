@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::Read;
 use std::path::Path;
 
 mod audio;
@@ -694,15 +694,6 @@ pub(crate) fn file_len(path: &Path) -> Option<u64> {
     fs::metadata(path).ok().map(|m| m.len())
 }
 
-pub(crate) fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
-}
-
 pub(crate) fn decode_text_with_encoding(bytes: &[u8], encoding: u8) -> String {
     match encoding {
         1 => {
@@ -754,11 +745,6 @@ pub(crate) fn find_metadata_case_insensitive<'a>(
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(key))
         .map(|(_, v)| v)
-}
-
-#[allow(dead_code)]
-pub(crate) fn seek_to(file: &mut File, offset: u64) -> std::io::Result<()> {
-    file.seek(SeekFrom::Start(offset)).map(|_| ())
 }
 
 #[cfg(test)]

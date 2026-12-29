@@ -1085,6 +1085,28 @@ mod tests {
             )
             .unwrap();
             assert!(preview.output.contains("kestrelnote"));
+            let column = run_plugin_provider(
+                &plugins_dir,
+                "sample.hello",
+                "column",
+                "summary",
+                &[sample.to_string_lossy().to_string()],
+                Some(5000),
+            )
+            .unwrap();
+            assert!(column.output.contains("TXT") || column.output.contains("5 B"));
+            let bundle = dir.path().join("bundle.knote");
+            fs::write(&bundle, b"== readme.txt ==\nhello\n").unwrap();
+            let archive = run_plugin_provider(
+                &plugins_dir,
+                "sample.hello",
+                "archive",
+                "knote-archive",
+                &[bundle.to_string_lossy().to_string()],
+                Some(5000),
+            )
+            .unwrap();
+            assert!(archive.output.contains("readme.txt"));
         }
     }
 
@@ -1137,5 +1159,25 @@ mod tests {
         .unwrap();
         assert!(result.results[0].timed_out);
         assert!(!result.results[0].success);
+    }
+    #[test]
+    fn plugin_entry_symlink_escape_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside.sh");
+        fs::write(&outside, b"#!/bin/sh\necho escaped\n").unwrap();
+        let plugin_dir = dir.path().join("escape.plugin");
+        fs::create_dir_all(&plugin_dir).unwrap();
+        let link = plugin_dir.join("action.sh");
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&outside, &link).is_ok();
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(&outside, &link).is_ok();
+        #[cfg(not(any(unix, windows)))]
+        let linked = false;
+        if !linked {
+            return;
+        }
+        let error = resolve_entry(&plugin_dir, "action.sh").unwrap_err();
+        assert!(error.message.contains("escapes the plugin folder"));
     }
 }

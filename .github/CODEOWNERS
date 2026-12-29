@@ -1,9 +1,9 @@
 # Default code owners
-* @rajat
+* @malikrajat
 
 # Sensitive areas require explicit review once the repository is hosted
-/.github/workflows/ @rajat
-/apps/desktop/src-tauri/capabilities/ @rajat
-/crates/kestrel-platform-win/ @rajat
-/crates/kestrel-platform-linux/ @rajat
-/docs/adr/ @rajat
+/.github/workflows/ @malikrajat
+/apps/desktop/src-tauri/capabilities/ @malikrajat
+/crates/kestrel-platform-win/ @malikrajat
+/crates/kestrel-platform-linux/ @malikrajat
+/docs/adr/ @malikrajat

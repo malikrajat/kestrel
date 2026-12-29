@@ -2,12 +2,18 @@
 
 use kestrel_core::{KestrelError, LocationRef, WatchEvent, WatchEventKind, WatchHandle};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::mpsc::{sync_channel, RecvTimeoutError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Bounded queue depth between the notify callback and the debounce thread.
+/// When the consumer falls behind, events are coalesced into one overflow
+/// notification instead of growing memory without limit.
+const WATCH_QUEUE_CAPACITY: usize = 4096;
 
 struct LocalWatchHandle {
     stop: Arc<AtomicBool>,
@@ -79,9 +85,13 @@ where
         )
         .with_location(location.path.clone()));
     }
-    let (tx, rx) = channel::<Result<Event, notify::Error>>();
+    let (tx, rx) = sync_channel::<Result<Event, notify::Error>>(WATCH_QUEUE_CAPACITY);
+    let overflow = Arc::new(AtomicBool::new(false));
+    let overflow_for_callback = Arc::clone(&overflow);
     let mut watcher: RecommendedWatcher = notify::recommended_watcher(move |result| {
-        let _ = tx.send(result);
+        if tx.try_send(result).is_err() {
+            overflow_for_callback.store(true, Ordering::SeqCst);
+        }
     })
     .map_err(|e| {
         KestrelError::internal("Unable to create the filesystem watcher.")
@@ -122,34 +132,46 @@ where
                     Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
-                let mut kind = Some(map_event_kind(&first));
-                let mut paths: Vec<String> = first
+                let mut overflowed = overflow.swap(false, Ordering::SeqCst);
+                let mut kind = Some(if overflowed {
+                    WatchEventKind::Overflow
+                } else {
+                    map_event_kind(&first)
+                });
+                overflowed = false;
+                let mut seen: HashSet<String> = first
                     .paths
                     .iter()
                     .map(|p| p.to_string_lossy().to_string())
                     .collect();
                 // Coalesce everything that arrives within the debounce window.
-                let deadline = std::time::Instant::now() + debounce;
-                while let Some(remaining) =
-                    deadline.checked_duration_since(std::time::Instant::now())
-                {
-                    if remaining.is_zero() {
-                        break;
-                    }
-                    match rx.recv_timeout(remaining) {
-                        Ok(Ok(event)) => {
-                            kind = Some(merge_kind(kind, map_event_kind(&event)));
-                            for p in event.paths {
-                                let text = p.to_string_lossy().to_string();
-                                if !paths.contains(&text) {
-                                    paths.push(text);
+                // A very large duration cannot overflow the clock.
+                let deadline = Instant::now().checked_add(debounce);
+                if let Some(deadline) = deadline {
+                    loop {
+                        let remaining = deadline.saturating_duration_since(Instant::now());
+                        if remaining.is_zero() {
+                            break;
+                        }
+                        match rx.recv_timeout(remaining) {
+                            Ok(Ok(event)) => {
+                                kind = Some(merge_kind(kind, map_event_kind(&event)));
+                                for p in event.paths {
+                                    seen.insert(p.to_string_lossy().to_string());
+                                }
+                                if overflow.swap(false, Ordering::SeqCst) {
+                                    kind = Some(WatchEventKind::Overflow);
                                 }
                             }
+                            Ok(Err(_)) => kind = Some(WatchEventKind::Overflow),
+                            Err(_) => break,
                         }
-                        Ok(Err(_)) => kind = Some(WatchEventKind::Overflow),
-                        Err(_) => break,
                     }
                 }
+                if overflow.swap(false, Ordering::SeqCst) {
+                    kind = Some(WatchEventKind::Overflow);
+                }
+                let mut paths: Vec<String> = seen.into_iter().collect();
                 paths.sort();
                 on_event(WatchEvent {
                     location: location.clone(),

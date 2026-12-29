@@ -9,8 +9,8 @@ use crate::protocol::{
 };
 use crate::{
     internal_error, network_error, now_ms, DeviceIdentity, DiscoveredDevice, EventSink,
-    IncomingDecision, IncomingOffer, NearbyConfig, NearbyEvent, NearbyStatus, OfferEntry,
-    SenderSession, TransferJob, DISCOVERY_MAGIC, PROTOCOL_VERSION,
+    IncomingDecision, IncomingOffer, NearbyConfig, NearbyEvent, NearbyStatus, NearbyTlsIdentity,
+    OfferEntry, SenderSession, TransferJob, DISCOVERY_MAGIC, PROTOCOL_VERSION,
 };
 use kestrel_core::{ErrorCode, KestrelError};
 use parking_lot::{Mutex, RwLock};
@@ -30,7 +30,9 @@ use tokio::time::timeout;
 const CHUNK_SIZE: usize = 64 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-const PROOF_TIMEOUT: Duration = Duration::from_secs(300);
+const PROOF_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_PENDING_INCOMING_OFFERS: usize = 32;
+const MAX_CONCURRENT_INCOMING_CONNECTIONS: usize = 64;
 const ACK_TIMEOUT: Duration = Duration::from_secs(30);
 const CANCEL_POLL_MS: u64 = 40;
 const MAX_RETAINED_JOBS: usize = 200;
@@ -51,6 +53,11 @@ struct NodeInner {
     controls: Mutex<HashMap<String, Arc<TransferControl>>>,
     senders: Mutex<HashMap<String, SenderEntry>>,
     incoming: Mutex<HashMap<String, oneshot::Sender<IncomingDecision>>>,
+    /// TLS certificate fingerprint (SHA-256 hex) of each waiting incoming offer,
+    /// used to pin "Always allow" to the authenticated peer certificate.
+    incoming_fingerprints: Mutex<HashMap<String, String>>,
+    /// Bounds unauthenticated incoming connection tasks.
+    incoming_permits: Arc<tokio::sync::Semaphore>,
 }
 
 struct ListenerState {
@@ -320,7 +327,28 @@ pub(crate) struct ReceivingFile {
 
 impl NearbyNode {
     pub fn new(identity: DeviceIdentity, events: EventSink) -> Result<Self, KestrelError> {
-        let tls = TlsIdentity::generate()?;
+        Self::from_tls(TlsIdentity::generate()?, identity, events)
+    }
+
+    /// Creates a node with a persisted TLS identity so its certificate
+    /// fingerprint stays stable across launches (required for trusted-device
+    /// pinning). Invalid or mismatched certificate/key pairs are rejected.
+    pub fn new_with_tls(
+        identity: DeviceIdentity,
+        tls: NearbyTlsIdentity,
+        events: EventSink,
+    ) -> Result<Self, KestrelError> {
+        let tls = TlsIdentity::from_parts(tls.cert_der, tls.key_der)?;
+        tls.server_config()?;
+        tls.client_config()?;
+        Self::from_tls(tls, identity, events)
+    }
+
+    fn from_tls(
+        tls: TlsIdentity,
+        identity: DeviceIdentity,
+        events: EventSink,
+    ) -> Result<Self, KestrelError> {
         let config = NearbyConfig::new(identity, PathBuf::new());
         Ok(Self {
             inner: Arc::new(NodeInner {
@@ -332,6 +360,10 @@ impl NearbyNode {
                 controls: Mutex::new(HashMap::new()),
                 senders: Mutex::new(HashMap::new()),
                 incoming: Mutex::new(HashMap::new()),
+                incoming_fingerprints: Mutex::new(HashMap::new()),
+                incoming_permits: Arc::new(tokio::sync::Semaphore::new(
+                    MAX_CONCURRENT_INCOMING_CONNECTIONS,
+                )),
             }),
         })
     }
@@ -762,12 +794,22 @@ impl NearbyNode {
         Ok(())
     }
 
+    /// Returns the TLS certificate fingerprint of a waiting incoming offer.
+    pub fn incoming_fingerprint(&self, pairing_id: &str) -> Option<String> {
+        self.inner
+            .incoming_fingerprints
+            .lock()
+            .get(pairing_id)
+            .cloned()
+    }
+
     pub fn respond_incoming(
         &self,
         pairing_id: &str,
         decision: IncomingDecision,
     ) -> Result<(), KestrelError> {
         let responder = self.inner.incoming.lock().remove(pairing_id);
+        self.inner.incoming_fingerprints.lock().remove(pairing_id);
         let Some(responder) = responder else {
             return Err(KestrelError::not_found(
                 "That incoming Nearby Transfer request is no longer waiting.",
@@ -922,9 +964,15 @@ async fn tcp_accept_loop(
     loop {
         match listener.accept().await {
             Ok((socket, address)) => {
+                let Ok(permit) = Arc::clone(&inner.incoming_permits).try_acquire_owned() else {
+                    // Too many concurrent connection tasks; drop the socket.
+                    drop(socket);
+                    continue;
+                };
                 let inner_clone = Arc::clone(&inner);
                 let acceptor_clone = acceptor.clone();
                 tokio::spawn(async move {
+                    let _permit = permit;
                     let _ = handle_incoming(inner_clone, socket, address, acceptor_clone).await;
                 });
             }
@@ -952,7 +1000,7 @@ async fn handle_incoming(
         }
         Err(_) => return Ok(()),
     };
-    let sender_code = {
+    let (sender_code, sender_fingerprint) = {
         let (_, connection) = stream.get_ref();
         let Some(cert) = connection
             .peer_certificates()
@@ -960,7 +1008,8 @@ async fn handle_incoming(
         else {
             return Ok(());
         };
-        crate::pairing_code(&sha256_hex(cert.as_ref()))
+        let fingerprint = sha256_hex(cert.as_ref());
+        (crate::pairing_code(&fingerprint), fingerprint)
     };
     let server_nonce = random_token();
     write_json_frame(
@@ -1042,10 +1091,12 @@ async fn handle_incoming(
         send_transfer_error(&mut stream, error.code.as_str(), &error.message).await;
         return Ok(());
     }
+    // "Always allow" is pinned to the authenticated TLS certificate
+    // fingerprint; the self-declared device id in ClientHello is not trusted.
     let sender_allowed = config
         .allowed_device_ids
         .iter()
-        .any(|device| device == &sender_identity.device_id);
+        .any(|pinned| pinned.eq_ignore_ascii_case(&sender_fingerprint));
     let pairing_id = uuid::Uuid::new_v4().to_string();
     let created_ms = now_ms();
     let default_destination = config.default_destination.display().to_string();
@@ -1081,8 +1132,33 @@ async fn handle_incoming(
             destination: None,
         })
     } else {
+        let at_capacity = {
+            let incoming = inner.incoming.lock();
+            incoming.len() >= MAX_PENDING_INCOMING_OFFERS
+        };
+        if at_capacity {
+            send_transfer_error(
+                &mut stream,
+                "PAIRING_FAILED",
+                "Too many pending Nearby Transfer requests.",
+            )
+            .await;
+            finish_job(
+                &inner,
+                &pairing_id,
+                "declined",
+                "declined",
+                Some("Too many pending Nearby Transfer requests.".to_string()),
+                Some("PAIRING_FAILED".to_string()),
+            );
+            return Ok(());
+        }
         let (tx, mut rx) = oneshot::channel::<IncomingDecision>();
         inner.incoming.lock().insert(pairing_id.clone(), tx);
+        inner
+            .incoming_fingerprints
+            .lock()
+            .insert(pairing_id.clone(), sender_fingerprint.clone());
         (inner.events)(NearbyEvent::IncomingOffer {
             offer: IncomingOffer {
                 pairing_id: pairing_id.clone(),
@@ -1090,6 +1166,7 @@ async fn handle_incoming(
                 sender_name: sender_identity.name.clone(),
                 sender_platform: sender_identity.platform.clone(),
                 sender_code: sender_code.clone(),
+                sender_fingerprint: sender_fingerprint.clone(),
                 item_count: offer.entries.len(),
                 total_bytes: offer.total_bytes,
                 entries: offer
@@ -1112,6 +1189,7 @@ async fn handle_incoming(
     };
     let Some(decision) = decision else {
         inner.incoming.lock().remove(&pairing_id);
+        inner.incoming_fingerprints.lock().remove(&pairing_id);
         let _ = stream.shutdown().await;
         finish_job(
             &inner,
@@ -2307,7 +2385,9 @@ mod tests {
                 bind_host: "127.0.0.1".to_string(),
                 discovery_target: None,
                 default_destination: dest_dir.path().to_path_buf(),
-                allowed_device_ids: vec!["device-a".to_string()],
+                // Trusted-device pinning uses the TLS certificate fingerprint,
+                // never the self-declared device id.
+                allowed_device_ids: vec![sender.fingerprint()],
             })
             .await
             .unwrap();
@@ -2356,6 +2436,137 @@ mod tests {
             .lock()
             .iter()
             .any(|event| matches!(event, NearbyEvent::IncomingOffer { .. })));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn always_allow_requires_matching_tls_certificate_not_device_id() {
+        let source_dir = TempDir::new().unwrap();
+        let dest_dir = TempDir::new().unwrap();
+        let file = source_dir.path().join("spoof.txt");
+        fs::write(&file, b"spoofed payload").unwrap();
+
+        let (legit_events, _) = collector();
+        let legit_sender =
+            NearbyNode::new(identity("device-a", "Legit Sender", "linux"), legit_events).unwrap();
+        let (receiver_events, receiver_log) = collector();
+        let receiver =
+            NearbyNode::new(identity("device-b", "Receiver", "windows"), receiver_events).unwrap();
+        let discovery_port = free_udp_port();
+        receiver
+            .configure(NearbyConfig {
+                device: identity("device-b", "Receiver", "windows"),
+                discoverable: true,
+                discovery_port,
+                transfer_port: 0,
+                bind_host: "127.0.0.1".to_string(),
+                discovery_target: None,
+                default_destination: dest_dir.path().to_path_buf(),
+                allowed_device_ids: vec![legit_sender.fingerprint()],
+            })
+            .await
+            .unwrap();
+
+        // An attacker claims the already-allowlisted device id ("device-a")
+        // but presents a different TLS certificate.
+        let (attacker_events, _) = collector();
+        let attacker = NearbyNode::new(
+            identity("device-a", "Legit Sender", "linux"),
+            attacker_events,
+        )
+        .unwrap();
+        assert_ne!(attacker.fingerprint(), legit_sender.fingerprint());
+        attacker
+            .configure(NearbyConfig {
+                device: identity("device-a", "Legit Sender", "linux"),
+                discoverable: false,
+                discovery_port,
+                transfer_port: 0,
+                bind_host: "127.0.0.1".to_string(),
+                discovery_target: Some(format!("127.0.0.1:{discovery_port}")),
+                default_destination: PathBuf::new(),
+                allowed_device_ids: Vec::new(),
+            })
+            .await
+            .unwrap();
+        let device = attacker.discover(400).await.unwrap().remove(0);
+        let session = attacker
+            .begin_send(device, vec![file.to_string_lossy().to_string()])
+            .await
+            .unwrap();
+        attacker
+            .confirm_sender_code(
+                &session.id,
+                &format_pairing_code(&receiver.status().pairing_code),
+            )
+            .unwrap();
+
+        // The receiver must prompt instead of auto-accepting the spoofed sender.
+        let offer = wait_offer(&receiver_log, &receiver).await;
+        assert_eq!(offer.sender_device_id, "device-a");
+        assert_eq!(offer.sender_fingerprint, attacker.fingerprint());
+        assert_eq!(
+            receiver.incoming_fingerprint(&offer.pairing_id),
+            Some(attacker.fingerprint())
+        );
+        receiver
+            .respond_incoming(
+                &offer.pairing_id,
+                IncomingDecision {
+                    accept: false,
+                    destination: None,
+                },
+            )
+            .unwrap();
+        assert!(receiver.incoming_fingerprint(&offer.pairing_id).is_none());
+        let _ = wait_job(
+            &attacker,
+            &session.id,
+            |job| {
+                matches!(
+                    job.status.as_str(),
+                    "declined" | "failed" | "cancelled" | "completed"
+                )
+            },
+            "spoof sender",
+        )
+        .await;
+        assert!(
+            collect_files(dest_dir.path()).is_empty(),
+            "spoofed offer must not write files: {:?}",
+            collect_files(dest_dir.path())
+        );
+    }
+
+    #[test]
+    fn persisted_tls_identity_round_trips_with_stable_fingerprint() {
+        let tls = crate::generate_tls_identity().unwrap();
+        let (events_a, _) = collector();
+        let first = NearbyNode::new_with_tls(
+            identity("device-persist", "Persist", "linux"),
+            tls.clone(),
+            events_a,
+        )
+        .unwrap();
+        let (events_b, _) = collector();
+        let second = NearbyNode::new_with_tls(
+            identity("device-persist", "Persist", "linux"),
+            tls,
+            events_b,
+        )
+        .unwrap();
+        assert_eq!(first.fingerprint(), second.fingerprint());
+        assert_eq!(first.pairing_code(), second.pairing_code());
+        // Invalid persisted identities are rejected instead of panicking.
+        let (events_c, _) = collector();
+        assert!(NearbyNode::new_with_tls(
+            identity("device-bad", "Bad", "linux"),
+            NearbyTlsIdentity {
+                cert_der: Vec::new(),
+                key_der: Vec::new(),
+            },
+            events_c,
+        )
+        .is_err());
     }
 
     fn request_pairing_code(fingerprint: &str) -> String {

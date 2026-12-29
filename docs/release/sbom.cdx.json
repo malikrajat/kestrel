@@ -3,7 +3,7 @@
   "specVersion": "1.5",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-22T05:03:12.164Z",
+    "timestamp": "2026-12-26T17:50:52.115Z",
     "tools": {
       "components": [
         {
@@ -20,9 +20,9 @@
     ],
     "component": {
       "type": "application",
-      "bom-ref": "pkg:generic/kestrel@1.7.0",
+      "bom-ref": "pkg:generic/kestrel@2.0.0",
       "name": "Kestrel",
-      "version": "1.7.0",
+      "version": "2.0.0",
       "licenses": [
         {
           "license": {
@@ -30,7 +30,7 @@
           }
         }
       ],
-      "purl": "pkg:generic/kestrel@1.7.0",
+      "purl": "pkg:generic/kestrel@2.0.0",
       "externalReferences": [
         {
           "type": "website",
@@ -610,6 +610,18 @@
     },
     {
       "type": "library",
+      "name": "aes-kw",
+      "version": "0.3.1",
+      "scope": "required",
+      "purl": "pkg:cargo/aes-kw@0.3.1",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "aes",
       "version": "0.9.4",
       "scope": "required",
@@ -658,6 +670,18 @@
     },
     {
       "type": "library",
+      "name": "ambient-authority",
+      "version": "0.0.2",
+      "scope": "required",
+      "purl": "pkg:cargo/ambient-authority@0.0.2",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "anyhow",
       "version": "1.0.105",
       "scope": "required",
@@ -665,6 +689,18 @@
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "apple-lzbitmap",
+      "version": "0.1.0",
+      "scope": "required",
+      "purl": "pkg:cargo/apple-lzbitmap@0.1.0",
+      "licenses": [
+        {
+          "expression": "MIT"
         }
       ]
     },
@@ -1030,6 +1066,18 @@
     },
     {
       "type": "library",
+      "name": "bytemuck_derive",
+      "version": "1.12.1",
+      "scope": "required",
+      "purl": "pkg:cargo/bytemuck_derive@1.12.1",
+      "licenses": [
+        {
+          "expression": "Zlib OR Apache-2.0 OR MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "bytemuck",
       "version": "1.25.2",
       "scope": "required",
@@ -1109,6 +1157,42 @@
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cap-fs-ext",
+      "version": "4.0.3",
+      "scope": "required",
+      "purl": "pkg:cargo/cap-fs-ext@4.0.3",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cap-primitives",
+      "version": "4.0.3",
+      "scope": "required",
+      "purl": "pkg:cargo/cap-primitives@4.0.3",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cap-std",
+      "version": "4.0.3",
+      "scope": "required",
+      "purl": "pkg:cargo/cap-std@4.0.3",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
         }
       ]
     },
@@ -1270,6 +1354,18 @@
     },
     {
       "type": "library",
+      "name": "cmpfs",
+      "version": "0.1.3",
+      "scope": "required",
+      "purl": "pkg:cargo/cmpfs@0.1.3",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "color_quant",
       "version": "1.1.0",
       "scope": "required",
@@ -1379,6 +1475,18 @@
     {
       "type": "library",
       "name": "core-graphics",
+      "version": "0.24.0",
+      "scope": "required",
+      "purl": "pkg:cargo/core-graphics@0.24.0",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "core-graphics",
       "version": "0.25.0",
       "scope": "required",
       "purl": "pkg:cargo/core-graphics@0.25.0",
@@ -1406,6 +1514,30 @@
       "version": "0.3.2",
       "scope": "required",
       "purl": "pkg:cargo/cpufeatures@0.3.2",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "crc-catalog",
+      "version": "2.5.0",
+      "scope": "required",
+      "purl": "pkg:cargo/crc-catalog@2.5.0",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "crc",
+      "version": "3.4.0",
+      "scope": "required",
+      "purl": "pkg:cargo/crc@3.4.0",
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
@@ -1762,6 +1894,18 @@
     },
     {
       "type": "library",
+      "name": "drag",
+      "version": "2.2.0",
+      "scope": "required",
+      "purl": "pkg:cargo/drag@2.2.0",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "dtoa-short",
       "version": "0.3.5",
       "scope": "required",
@@ -1829,6 +1973,30 @@
       "licenses": [
         {
           "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "embedded-io-async",
+      "version": "0.7.0",
+      "scope": "required",
+      "purl": "pkg:cargo/embedded-io-async@0.7.0",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "embedded-io",
+      "version": "0.7.1",
+      "scope": "required",
+      "purl": "pkg:cargo/embedded-io@0.7.1",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
         }
       ]
     },
@@ -1925,6 +2093,18 @@
       "licenses": [
         {
           "expression": "Apache-2.0 OR MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "ext4-view",
+      "version": "1.0.0",
+      "scope": "required",
+      "purl": "pkg:cargo/ext4-view@1.0.0",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
         }
       ]
     },
@@ -2129,6 +2309,18 @@
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "fs-set-times",
+      "version": "0.20.4",
+      "scope": "required",
+      "purl": "pkg:cargo/fs-set-times@0.20.4",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
         }
       ]
     },
@@ -2506,6 +2698,174 @@
     },
     {
       "type": "library",
+      "name": "hadris-apfs",
+      "version": "3.0.0-rc.5",
+      "scope": "required",
+      "purl": "pkg:cargo/hadris-apfs@3.0.0-rc.5",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hadris-common",
+      "version": "3.0.0-rc.5",
+      "scope": "required",
+      "purl": "pkg:cargo/hadris-common@3.0.0-rc.5",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hadris-fat-raw",
+      "version": "0.3.2",
+      "scope": "required",
+      "purl": "pkg:cargo/hadris-fat-raw@0.3.2",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hadris-fat",
+      "version": "3.0.0-rc.5",
+      "scope": "required",
+      "purl": "pkg:cargo/hadris-fat@3.0.0-rc.5",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hadris-fs",
+      "version": "3.0.0-rc.5",
+      "scope": "required",
+      "purl": "pkg:cargo/hadris-fs@3.0.0-rc.5",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hadris-io",
+      "version": "3.0.0-rc.5",
+      "scope": "required",
+      "purl": "pkg:cargo/hadris-io@3.0.0-rc.5",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hadris-iso-raw",
+      "version": "0.2.0",
+      "scope": "required",
+      "purl": "pkg:cargo/hadris-iso-raw@0.2.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hadris-iso",
+      "version": "3.0.0-rc.5",
+      "scope": "required",
+      "purl": "pkg:cargo/hadris-iso@3.0.0-rc.5",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hadris-macros",
+      "version": "3.0.0-rc.5",
+      "scope": "required",
+      "purl": "pkg:cargo/hadris-macros@3.0.0-rc.5",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hadris-ntfs",
+      "version": "3.0.0-rc.5",
+      "scope": "required",
+      "purl": "pkg:cargo/hadris-ntfs@3.0.0-rc.5",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hadris-part",
+      "version": "3.0.0-rc.5",
+      "scope": "required",
+      "purl": "pkg:cargo/hadris-part@3.0.0-rc.5",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hadris-storage",
+      "version": "3.0.0-rc.5",
+      "scope": "required",
+      "purl": "pkg:cargo/hadris-storage@3.0.0-rc.5",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hadris-udf-raw",
+      "version": "0.1.2",
+      "scope": "required",
+      "purl": "pkg:cargo/hadris-udf-raw@0.1.2",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hadris-udf",
+      "version": "3.0.0-rc.5",
+      "scope": "required",
+      "purl": "pkg:cargo/hadris-udf@3.0.0-rc.5",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "half",
       "version": "2.7.1",
       "scope": "required",
@@ -2585,6 +2945,18 @@
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hfsplus",
+      "version": "0.6.1",
+      "scope": "required",
+      "purl": "pkg:cargo/hfsplus@0.6.1",
+      "licenses": [
+        {
+          "expression": "MIT"
         }
       ]
     },
@@ -2705,6 +3077,30 @@
       "licenses": [
         {
           "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "icu_casemap_data",
+      "version": "2.4.0",
+      "scope": "required",
+      "purl": "pkg:cargo/icu_casemap_data@2.4.0",
+      "licenses": [
+        {
+          "expression": "Unicode-3.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "icu_casemap",
+      "version": "2.4.0",
+      "scope": "required",
+      "purl": "pkg:cargo/icu_casemap@2.4.0",
+      "licenses": [
+        {
+          "expression": "Unicode-3.0"
         }
       ]
     },
@@ -2921,6 +3317,42 @@
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "io-extras",
+      "version": "0.19.1",
+      "scope": "required",
+      "purl": "pkg:cargo/io-extras@0.19.1",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "io-lifetimes",
+      "version": "2.0.4",
+      "scope": "required",
+      "purl": "pkg:cargo/io-lifetimes@2.0.4",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "io-lifetimes",
+      "version": "3.0.2",
+      "scope": "required",
+      "purl": "pkg:cargo/io-lifetimes@3.0.2",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
         }
       ]
     },
@@ -3262,10 +3694,34 @@
     },
     {
       "type": "library",
+      "name": "lzfse_rust",
+      "version": "0.2.1",
+      "scope": "required",
+      "purl": "pkg:cargo/lzfse_rust@0.2.1",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "lzma-rust2",
       "version": "0.26.1",
       "scope": "required",
       "purl": "pkg:cargo/lzma-rust2@0.26.1",
+      "licenses": [
+        {
+          "expression": "Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "lzvn-core",
+      "version": "0.1.3",
+      "scope": "required",
+      "purl": "pkg:cargo/lzvn-core@0.1.3",
       "licenses": [
         {
           "expression": "Apache-2.0"
@@ -3293,6 +3749,18 @@
       "licenses": [
         {
           "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "maybe-owned",
+      "version": "0.3.4",
+      "scope": "required",
+      "purl": "pkg:cargo/maybe-owned@0.3.4",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
         }
       ]
     },
@@ -3722,6 +4190,18 @@
       "version": "0.3.2",
       "scope": "required",
       "purl": "pkg:cargo/objc2-core-text@0.3.2",
+      "licenses": [
+        {
+          "expression": "Zlib OR Apache-2.0 OR MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "objc2-core-video",
+      "version": "0.3.2",
+      "scope": "required",
+      "purl": "pkg:cargo/objc2-core-video@0.3.2",
       "licenses": [
         {
           "expression": "Zlib OR Apache-2.0 OR MIT"
@@ -4450,6 +4930,30 @@
     },
     {
       "type": "library",
+      "name": "ref-cast-impl",
+      "version": "1.0.27",
+      "scope": "required",
+      "purl": "pkg:cargo/ref-cast-impl@1.0.27",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "ref-cast",
+      "version": "1.0.27",
+      "scope": "required",
+      "purl": "pkg:cargo/ref-cast@1.0.27",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "regex-automata",
       "version": "0.4.19",
       "scope": "required",
@@ -4565,6 +5069,18 @@
       "licenses": [
         {
           "expression": "MIT/Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "rustix-linux-procfs",
+      "version": "0.1.1",
+      "scope": "required",
+      "purl": "pkg:cargo/rustix-linux-procfs@0.1.1",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
         }
       ]
     },
@@ -5054,6 +5570,18 @@
       "version": "0.9.0",
       "scope": "required",
       "purl": "pkg:cargo/soup3@0.9.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "spin",
+      "version": "0.12.3",
+      "scope": "required",
+      "purl": "pkg:cargo/spin@0.12.3",
       "licenses": [
         {
           "expression": "MIT"
@@ -6599,6 +7127,30 @@
     {
       "type": "library",
       "name": "windows-core",
+      "version": "0.52.0",
+      "scope": "required",
+      "purl": "pkg:cargo/windows-core@0.52.0",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "windows-core",
+      "version": "0.58.0",
+      "scope": "required",
+      "purl": "pkg:cargo/windows-core@0.58.0",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "windows-core",
       "version": "0.62.2",
       "scope": "required",
       "purl": "pkg:cargo/windows-core@0.62.2",
@@ -6623,9 +7175,57 @@
     {
       "type": "library",
       "name": "windows-implement",
+      "version": "0.52.0",
+      "scope": "required",
+      "purl": "pkg:cargo/windows-implement@0.52.0",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "windows-implement",
+      "version": "0.58.0",
+      "scope": "required",
+      "purl": "pkg:cargo/windows-implement@0.58.0",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "windows-implement",
       "version": "0.60.2",
       "scope": "required",
       "purl": "pkg:cargo/windows-implement@0.60.2",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "windows-interface",
+      "version": "0.52.0",
+      "scope": "required",
+      "purl": "pkg:cargo/windows-interface@0.52.0",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "windows-interface",
+      "version": "0.58.0",
+      "scope": "required",
+      "purl": "pkg:cargo/windows-interface@0.58.0",
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
@@ -6683,9 +7283,33 @@
     {
       "type": "library",
       "name": "windows-result",
+      "version": "0.2.0",
+      "scope": "required",
+      "purl": "pkg:cargo/windows-result@0.2.0",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "windows-result",
       "version": "0.4.1",
       "scope": "required",
       "purl": "pkg:cargo/windows-result@0.4.1",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "windows-strings",
+      "version": "0.1.0",
+      "scope": "required",
+      "purl": "pkg:cargo/windows-strings@0.1.0",
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
@@ -6803,6 +7427,18 @@
     {
       "type": "library",
       "name": "windows",
+      "version": "0.52.0",
+      "scope": "required",
+      "purl": "pkg:cargo/windows@0.52.0",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "windows",
       "version": "0.62.2",
       "scope": "required",
       "purl": "pkg:cargo/windows@0.62.2",
@@ -6833,6 +7469,18 @@
       "licenses": [
         {
           "expression": "MIT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "winx",
+      "version": "0.36.5",
+      "scope": "required",
+      "purl": "pkg:cargo/winx@0.36.5",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception"
         }
       ]
     },
@@ -6917,6 +7565,18 @@
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "xts-mode",
+      "version": "0.6.0",
+      "scope": "required",
+      "purl": "pkg:cargo/xts-mode@0.6.0",
+      "licenses": [
+        {
+          "expression": "MIT"
         }
       ]
     },

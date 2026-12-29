@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import en from "./en.json";
 import {
@@ -6,6 +9,7 @@ import {
   formatNumber,
   formatRelativeTime,
   getLocale,
+  type MessageKey,
   plural,
   setLocale,
   t,
@@ -19,7 +23,7 @@ describe("i18n", () => {
   });
 
   it("falls back to the key for missing entries and leaves unknown variables intact", () => {
-    expect(t("does.not.exist")).toBe("does.not.exist");
+    expect(t("does.not.exist" as MessageKey)).toBe("does.not.exist");
     expect(t("status.schema")).toBe("Settings schema v{schema}");
   });
 
@@ -92,5 +96,51 @@ describe("i18n", () => {
     expect(t("common.notifications")).toBe("Notifications");
     expect(t("getInfo.modePlaceholder")).toBe("0644");
     expect(t("about.repositoryPlaceholder")).toBe("owner/repository");
+  });
+
+  it("resolves every static t() key used by the production UI", () => {
+    const catalog = en as unknown as Record<string, unknown>;
+    const flatten = (
+      node: Record<string, unknown>,
+      prefix = "",
+      out = new Set<string>(),
+    ): Set<string> => {
+      for (const [key, value] of Object.entries(node)) {
+        const full = prefix ? `${prefix}.${key}` : key;
+        if (typeof value === "string") out.add(full);
+        else if (value && typeof value === "object") {
+          flatten(value as Record<string, unknown>, full, out);
+        }
+      }
+      return out;
+    };
+    const keys = flatten(catalog);
+    const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (
+          /\.(ts|tsx)$/.test(entry.name) &&
+          !/\.test\.(ts|tsx)$/.test(entry.name) &&
+          !full.includes(`${path.sep}test${path.sep}`)
+        ) {
+          files.push(full);
+        }
+      }
+    };
+    walk(srcRoot);
+    const missing: string[] = [];
+    for (const file of files) {
+      const text = fs.readFileSync(file, "utf8");
+      for (const match of text.matchAll(/\bt\(\s*["']([^"']+)["']/g)) {
+        const key = match[1] ?? "";
+        if (!keys.has(key)) {
+          missing.push(`${path.relative(srcRoot, file)}: ${key}`);
+        }
+      }
+    }
+    expect(missing).toEqual([]);
   });
 });

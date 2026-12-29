@@ -14,10 +14,11 @@ fn engine() -> (tempfile::TempDir, OperationEngine) {
     let service = Arc::new(kestrel_archive::ArchiveService::new(
         dir.path().join("archive-temp"),
     ));
-    let engine = OperationEngine::new(EngineConfig {
+    let engine = OperationEngine::try_new(EngineConfig {
         archive: Some(service),
         ..EngineConfig::default()
-    });
+    })
+    .expect("operation engine");
     (dir, engine)
 }
 
@@ -397,6 +398,37 @@ fn extract_cancel_cleans_up_partial_files() {
     assert_eq!(finished.status, JobStatus::Cancelled, "{finished:?}");
     assert!(!directory_has_partial_files(&destination));
     assert!(!destination.join("big.bin").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn extract_refuses_to_follow_preexisting_symlink_inside_destination() {
+    let (dir, engine) = engine();
+    let archive = dir.path().join("zip-slip.zip");
+    {
+        let file = fs::File::create(&archive).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        writer
+            .start_file("out/evil.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"escaped").unwrap();
+        writer.finish().unwrap();
+    }
+    let destination = dir.path().join("dest");
+    let outside = dir.path().join("outside");
+    fs::create_dir_all(&destination).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, destination.join("out")).unwrap();
+    let job = engine
+        .start_operation(extract_req(&archive, vec![], &destination, None))
+        .unwrap();
+    let done = wait_terminal(&engine, &job.id);
+    assert_ne!(done.status, JobStatus::Completed, "{done:?}");
+    assert!(
+        !outside.join("evil.txt").exists(),
+        "extraction escaped through a pre-existing symlink"
+    );
+    assert!(fs::symlink_metadata(destination.join("out")).is_ok());
 }
 
 #[cfg(unix)]

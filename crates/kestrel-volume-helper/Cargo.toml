@@ -1,0 +1,33 @@
+[package]
+name = "kestrel-volume-helper"
+description = "Out-of-process read helper for APFS/HFS+ volumes (permissive pure-Rust engines, stdio protocol)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "kestrel_volume_helper"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kestrel-volume-helper"
+path = "src/main.rs"
+
+[dependencies]
+kestrel-volume.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+zeroize.workspace = true
+hfsplus = "0.6.1"
+hadris-apfs = { workspace = true, features = ["std", "sync", "alloc", "encryption", "compression"] }
+hadris-fs = { workspace = true, features = ["std", "sync", "alloc"] }
+hadris-storage = { workspace = true, features = ["std", "sync", "alloc"] }
+hadris-io = { workspace = true, features = ["std", "sync", "alloc"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+flate2.workspace = true
+hfsplus = { version = "0.6.1", features = ["testutil"] }
+hadris-apfs = { workspace = true, features = ["std", "sync", "alloc", "encryption", "compression", "write"] }

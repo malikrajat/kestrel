@@ -25,6 +25,7 @@ import type {
   GroupKey,
   IconSizeKey,
   LabelPosition,
+  OpenedVolume,
   OperationJob,
   RecentItem,
   RootInfo,
@@ -63,10 +64,15 @@ import {
   type SortDir,
   type SortKey,
   type TabViewPrefs,
+  viewPresetFields,
 } from "@/lib/views";
-import { useLinksStore } from "@/stores/links";
+import {
+  decodeVolumeEntryId,
+  formatVolumeLocationFromParts,
+  volumeStableIdOfPath,
+} from "@/lib/volumePath";
 import { useNetworkStore } from "@/stores/network";
-import { startOperation } from "@/stores/operations";
+import { setOperationCompletedHandler, startOperation } from "@/stores/operations";
 import { useSearchStore } from "@/stores/search";
 import { useSettingsStore } from "@/stores/settings";
 import { useToastStore } from "@/stores/toast";
@@ -117,6 +123,8 @@ export interface TabState {
   columnWidth: number;
   columnWidths: Record<string, number>;
   galleryZoom: number;
+  /** Phase 14.08: bound per-folder default view preset id. */
+  presetId: string | null;
   folderSizes: Record<string, number>;
   collapsedGroups: string[];
   requestId: string | null;
@@ -132,6 +140,8 @@ export interface TabState {
   archiveEncrypted: boolean;
   archiveWarnings: string[];
   archiveRarAdapter: boolean;
+  /** Phase 15 volume session info (filesystem, capabilities, write state). */
+  volumeInfo: OpenedVolume | null;
 }
 
 export interface SearchTabMeta {
@@ -152,7 +162,8 @@ function loadableProvider(provider: string): boolean {
     provider === "search" ||
     provider === "smart-folder" ||
     provider === "gallery" ||
-    provider === "archive"
+    provider === "archive" ||
+    provider === "volume"
   );
 }
 
@@ -415,6 +426,11 @@ export function titleForLocation(location: TabLocation): string {
     const root = archiveNameOf(parsed);
     return parsed.inner ? `${root}/${parsed.inner}` : root;
   }
+  if (location.provider === "volume") {
+    if (location.display) return location.display;
+    const segments = location.path.split("/").filter(Boolean);
+    return segments[segments.length - 1] ?? t("phase15.volumes.heading");
+  }
   return pathBaseName(location.path) || location.display;
 }
 
@@ -443,6 +459,7 @@ export function tabViewPrefs(tab: TabState): TabViewPrefs {
     columnWidth: tab.columnWidth,
     columnWidths: tab.columnWidths,
     galleryZoom: tab.galleryZoom,
+    presetId: tab.presetId,
   };
 }
 
@@ -466,6 +483,7 @@ function prefsFields(prefs: TabViewPrefs): Partial<TabState> {
     columnWidth: prefs.columnWidth,
     columnWidths: prefs.columnWidths,
     galleryZoom: prefs.galleryZoom,
+    presetId: prefs.presetId,
   };
 }
 
@@ -622,6 +640,7 @@ function makeTab(
     columnWidth: prefs.columnWidth,
     columnWidths: prefs.columnWidths,
     galleryZoom: prefs.galleryZoom,
+    presetId: prefs.presetId,
     folderSizes: {},
     collapsedGroups: [],
     requestId: null,
@@ -635,6 +654,7 @@ function makeTab(
     archiveEncrypted: false,
     archiveWarnings: [],
     archiveRarAdapter: false,
+    volumeInfo: null,
   };
 }
 
@@ -654,20 +674,32 @@ function resolvePaneActiveTab(
 }
 
 function serializeSession(state: BrowserState): WindowSession {
-  const { tabs, activeTabId, paneActiveTabIds } = state;
-  const tabSessions: TabSession[] = tabs.map((tab) => ({
-    location: tab.location,
-    title: tab.title,
-    history: tab.history.map((entry, index) => ({
-      location: entry.location,
-      selection: index === tab.historyIndex ? tab.selection : entry.selection,
-      anchorId: index === tab.historyIndex ? tab.anchorId : entry.anchorId,
-    })),
-    historyIndex: tab.historyIndex,
-    activeView: tab.viewMode,
-    pane: tab.pane,
-    pinned: tab.pinned,
-  }));
+  const { activeTabId, paneActiveTabIds } = state;
+  // Phase 15: volume sessions are volatile (media may be removed or replaced);
+  // never persist volume provider tabs in window sessions or recents.
+  const tabs = state.tabs.filter((tab) => tab.location.provider !== "volume");
+  const tabSessions: TabSession[] = tabs.map((tab) => {
+    const kept = tab.history
+      .map((entry, index) => ({ entry, index }))
+      .filter((item) => item.entry.location.provider !== "volume");
+    let historyIndex = 0;
+    kept.forEach((item, index) => {
+      if (item.index <= tab.historyIndex) historyIndex = index;
+    });
+    return {
+      location: tab.location,
+      title: tab.title,
+      history: kept.map(({ entry, index }) => ({
+        location: entry.location,
+        selection: index === tab.historyIndex ? tab.selection : entry.selection,
+        anchorId: index === tab.historyIndex ? tab.anchorId : entry.anchorId,
+      })),
+      historyIndex,
+      activeView: tab.viewMode,
+      pane: tab.pane,
+      pinned: tab.pinned,
+    };
+  });
   const activeIndex = Math.max(
     0,
     tabs.findIndex((tab) => tab.id === activeTabId),
@@ -821,20 +853,22 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
       const latest = get().tabs.find((item) => item.id === tabId);
       if (!latest || latest.requestId !== requestId) return;
       const entries = response.items.map((item) => searchItemToEntry(item, latest.location));
-      const ids = new Set(entries.map((entry) => entry.id));
-      let selection = options.preserveSelection ? latest.selection.filter((id) => ids.has(id)) : [];
-      let anchorId =
-        options.preserveSelection && latest.anchorId && ids.has(latest.anchorId)
-          ? latest.anchorId
-          : null;
-      let activeId =
-        options.preserveSelection && latest.activeId && ids.has(latest.activeId)
-          ? latest.activeId
-          : null;
-      if (options.preserveSelection && latest.selectAfterLoad && ids.has(latest.selectAfterLoad)) {
-        selection = [latest.selectAfterLoad];
-        anchorId = latest.selectAfterLoad;
-        activeId = latest.selectAfterLoad;
+      let selection: string[] = [];
+      let anchorId: string | null = null;
+      let activeId: string | null = null;
+      if (
+        options.preserveSelection &&
+        latest.selection.length + (latest.selectAfterLoad ? 1 : 0) > 0
+      ) {
+        const ids = new Set(entries.map((entry) => entry.id));
+        selection = latest.selection.filter((id) => ids.has(id));
+        anchorId = latest.anchorId && ids.has(latest.anchorId) ? latest.anchorId : null;
+        activeId = latest.activeId && ids.has(latest.activeId) ? latest.activeId : null;
+        if (latest.selectAfterLoad && ids.has(latest.selectAfterLoad)) {
+          selection = [latest.selectAfterLoad];
+          anchorId = latest.selectAfterLoad;
+          activeId = latest.selectAfterLoad;
+        }
       }
       if (selection.length === 0) {
         anchorId = null;
@@ -901,7 +935,10 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
       sortKey:
         tab.sortKey === "added" ? "modified" : tab.sortKey === "duration" ? "size" : tab.sortKey,
       sortDir: tab.sortDir,
-      limit: 5000,
+      // Match the backend default page size so huge match sets (e.g.
+      // modified:today over 100k entries) stay responsive in the WebView;
+      // meta.truncated still tells the user more results exist.
+      limit: 2000,
     };
   };
 
@@ -1188,6 +1225,108 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
       }
       return;
     }
+    if (provider === "volume") {
+      const preserve = options.preserveSelection === true;
+      const requestId = `volume-${Date.now()}-${++requestCounter}`;
+      patchTab(set, get, tabId, (current) => ({
+        loading: true,
+        streaming: true,
+        loadingStartedAt: preserve ? current.loadingStartedAt : performance.now(),
+        error: null,
+        requestId,
+        entries: preserve ? current.entries : [],
+        selection: preserve ? current.selection : [],
+        anchorId: preserve ? current.anchorId : null,
+        activeId: preserve ? current.activeId : null,
+        folderSizes: {},
+        selectAfterLoad: options.selectAfterLoad ?? null,
+        title: titleForLocation(current.location),
+      }));
+      const foldersOnTop = useSettingsStore.getState().settings?.views.keepFoldersOnTop ?? true;
+      let receivedBatch = false;
+      try {
+        const summary = await api.listVolumeDirectoryStream({
+          location: tab.location,
+          requestId,
+          batchSize: 256,
+          onBatch: (event) => {
+            if (event.requestId !== requestId) return;
+            const current = get().tabs.find((item) => item.id === tabId);
+            if (!current || current.requestId !== requestId) return;
+            const merged = receivedBatch
+              ? [...current.entries, ...event.entries]
+              : [...event.entries];
+            receivedBatch = true;
+            const entries =
+              event.isFinal || merged.length <= 5000
+                ? sortEntries(merged, current.sortKey, current.sortDir, foldersOnTop)
+                : merged;
+            patchTab(set, get, tabId, () => ({
+              entries,
+              streaming: !event.isFinal,
+              loading: !event.isFinal,
+            }));
+          },
+        });
+        const current = get().tabs.find((item) => item.id === tabId);
+        if (!current || current.requestId !== requestId) return;
+        if (summary.cancelled) {
+          patchTab(set, get, tabId, () => ({
+            loading: false,
+            streaming: false,
+            requestId: null,
+          }));
+          return;
+        }
+        const entries = sortEntries(
+          current.entries,
+          current.sortKey,
+          current.sortDir,
+          foldersOnTop,
+        );
+        const ids = new Set(entries.map((entry) => entry.id));
+        const selection = preserve ? current.selection.filter((id) => ids.has(id)) : [];
+        const anchorId =
+          preserve && current.anchorId && ids.has(current.anchorId) ? current.anchorId : null;
+        const activeId =
+          preserve && current.activeId && ids.has(current.activeId) ? current.activeId : null;
+        patchTab(set, get, tabId, () => ({
+          entries,
+          loading: false,
+          streaming: false,
+          requestId: null,
+          error: null,
+          selection,
+          anchorId,
+          activeId,
+          selectAfterLoad: null,
+          lastLoadedAt: Date.now(),
+        }));
+        void api
+          .volumeLocationInfo(tab.location)
+          .then((info) => {
+            const latest = get().tabs.find((item) => item.id === tabId);
+            if (
+              latest?.location.provider !== "volume" ||
+              latest.location.path !== tab.location.path
+            ) {
+              return;
+            }
+            patchTab(set, get, tabId, () => ({ volumeInfo: info }));
+          })
+          .catch(() => {});
+      } catch (error) {
+        const latest = get().tabs.find((item) => item.id === tabId);
+        if (!latest || latest.requestId !== requestId) return;
+        patchTab(set, get, tabId, () => ({
+          loading: false,
+          streaming: false,
+          requestId: null,
+          error: toErrorEnvelope(error),
+        }));
+      }
+      return;
+    }
     if (provider === "search" || provider === "smart-folder" || provider === "gallery") {
       const preserve = options.preserveSelection === true;
       const requestId = `${provider}-${Date.now()}-${++requestCounter}`;
@@ -1396,10 +1535,21 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
           return;
         }
         if (memory) {
-          const prefs = applyFolderPrefs(
+          let prefs = applyFolderPrefs(
             defaultTabViewPrefs(useSettingsStore.getState().settings),
             memory,
           );
+          if (typeof memory.presetId === "string") {
+            const preset = useSettingsStore
+              .getState()
+              .settings?.extras.viewPresets.find((item) => item.id === memory.presetId);
+            if (preset) {
+              prefs = applyFolderPrefs(prefs, {
+                ...viewPresetFields(preset),
+                presetId: preset.id,
+              });
+            }
+          }
           patchTab(set, get, tabId, () => ({
             ...prefsFields(prefs),
             folderSizes: {},
@@ -1681,6 +1831,33 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
           initialized: true,
           initError: null,
         });
+        // Hydrate slow shell metadata without blocking first paint: drive/root
+        // enumeration and recent-item existence probes may touch network, WSL
+        // or removable paths. Fast bootstrap data (including mock roots) paints
+        // immediately; these updates refine it once available.
+        void api
+          .getBrowserRoots()
+          .then((roots) => {
+            if (get().windowLabel === windowLabel) set({ roots });
+          })
+          .catch(() => {});
+        if (bootstrap.recents.length > 0) {
+          void api
+            .getRecents()
+            .then((items) => {
+              if (get().windowLabel !== windowLabel) return;
+              const byPath = new Map(items.map((item) => [item.path, item]));
+              set((state) => ({
+                recents: state.recents.map((item) => {
+                  const fresh = byPath.get(item.path);
+                  return fresh && fresh.exists !== undefined
+                    ? { ...item, exists: fresh.exists }
+                    : item;
+                }),
+              }));
+            })
+            .catch(() => {});
+        }
         const toLoad = [primaryActive, splitEnabled ? secondaryActive : null].filter(
           (tab): tab is TabState => Boolean(tab),
         );
@@ -1809,6 +1986,12 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
                 archiveEncrypted: false,
                 archiveWarnings: [],
                 archiveRarAdapter: false,
+                volumeInfo:
+                  location.provider === "volume" &&
+                  tab.location.provider === "volume" &&
+                  volumeStableIdOfPath(tab.location.path) === volumeStableIdOfPath(location.path)
+                    ? tab.volumeInfo
+                    : null,
               }
             : item,
         ),
@@ -1950,6 +2133,23 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
     goUp: async (tabId) => {
       const tab = get().tabs.find((item) => item.id === tabId);
       if (!tab) return;
+      if (tab.location.provider === "volume") {
+        try {
+          const parent = await api.volumeParentLocation(tab.location);
+          if (!parent) {
+            useToastStore.getState().push({
+              title: t("browser.atRoot"),
+              tone: "info",
+              durationMs: 2500,
+            });
+            return;
+          }
+          await get().navigate(tabId, parent, { recordRecent: false });
+        } catch (error) {
+          useToastStore.getState().pushError(toErrorEnvelope(error));
+        }
+        return;
+      }
       if (tab.location.provider === "archive") {
         try {
           const parent = await api.archiveParentLocation(tab.location);
@@ -2057,6 +2257,25 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
           }
           continue;
         }
+        if (tab.location.provider === "volume") {
+          const stableId = volumeStableIdOfPath(tab.location.path);
+          const touched =
+            job.origin !== "user" ||
+            !stableId ||
+            [job.destination ?? "", ...job.sources].some((value) => value.includes(stableId)) ||
+            job.items.some(
+              (item) =>
+                item.source.includes(stableId) || Boolean(item.destination?.includes(stableId)),
+            );
+          if (touched) {
+            void loadTabInternal(tab.id, {
+              preserveSelection: true,
+              recordRecent: false,
+              silent: true,
+            });
+          }
+          continue;
+        }
         if (tab.location.provider !== "local") continue;
         const matchesDest =
           Boolean(destination) && samePath(tab.location.path, destination, platform);
@@ -2092,7 +2311,8 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
         (tab) =>
           tab.location.provider === "local" ||
           tab.location.provider === "tag" ||
-          tab.location.provider === "trash",
+          tab.location.provider === "trash" ||
+          tab.location.provider === "volume",
       );
       await Promise.all(
         tabs.map((tab) =>
@@ -2247,7 +2467,22 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
       const tab = state.tabs.find((item) => item.id === tabId);
       if (!tab) return;
       const currentPrefs = tabViewPrefs(tab);
-      const next = applyFolderPrefs(currentPrefs, patch as FolderViewPrefs);
+      const presetIdProvided = Object.hasOwn(patch, "presetId");
+      const presetFieldChanged = [
+        "viewMode",
+        "iconSize",
+        "textSize",
+        "gridSpacing",
+        "sortKey",
+        "sortDir",
+        "groupBy",
+        "stacks",
+      ].some((field) => Object.hasOwn(patch, field));
+      const adjustedPatch: Partial<TabViewPrefs> =
+        !presetIdProvided && presetFieldChanged && currentPrefs.presetId
+          ? { ...patch, presetId: null }
+          : patch;
+      const next = applyFolderPrefs(currentPrefs, adjustedPatch as FolderViewPrefs);
       const sortChanged =
         next.sortKey !== tab.sortKey ||
         next.sortDir !== tab.sortDir ||
@@ -2589,6 +2824,34 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
     openEntry: async (tabId, entry) => {
       const tab = get().tabs.find((item) => item.id === tabId);
       const provider = entry.location.provider;
+      if (provider === "volume") {
+        const decoded = decodeVolumeEntryId(entry.id);
+        if (!decoded) return;
+        if (entry.kind === "folder") {
+          const childDisplay = entry.location.display
+            ? `${entry.location.display}/${entry.name}`
+            : titleForLocation(entry.location);
+          await get().navigate(
+            tabId,
+            {
+              provider: "volume",
+              path: formatVolumeLocationFromParts(decoded.parts),
+              display: childDisplay,
+            },
+            { recordRecent: false },
+          );
+          return;
+        }
+        try {
+          const staged = await api.stageVolumeEntry(entry.id);
+          await api.openItem(staged.path);
+        } catch (error) {
+          useToastStore
+            .getState()
+            .pushError(toErrorEnvelope(error), t("browser.errors.openFailed"));
+        }
+        return;
+      }
       if (provider === "archive") {
         const parsedEntry = parseArchiveEntryId(entry.id);
         if (!parsedEntry) return;
@@ -2605,6 +2868,7 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
           return;
         }
         if (entry.kind === "alias" || entry.kind === "symlink") {
+          const { useLinksStore } = await import("@/stores/links");
           useLinksStore.getState().openAliasInArchive({
             tabId,
             archivePath: parsedEntry.locationPath,
@@ -2639,6 +2903,7 @@ export const useBrowserStore = create<BrowserState>((set, get) => {
         return;
       }
       if (entry.kind === "alias" || entry.kind === "symlink") {
+        const { useLinksStore } = await import("@/stores/links");
         await useLinksStore.getState().openLinkEntry(tabId, entry);
         return;
       }
@@ -3516,13 +3781,14 @@ export function getWindowLabelInitial(): string {
   if (typeof window === "undefined") return "main";
   if (isTauriRuntime()) {
     // Set by AppShell after reading the Tauri window label; default main.
-    return (
-      (window as unknown as { __KESTREL_WINDOW_LABEL__?: string }).__KESTREL_WINDOW_LABEL__ ??
-      "main"
-    );
+    return window.__KESTREL_WINDOW_LABEL__ ?? "main";
   }
   return new URLSearchParams(window.location.search).get("window") ?? "main";
 }
+
+setOperationCompletedHandler((job) => {
+  useBrowserStore.getState().handleOperationCompleted(job);
+});
 
 // Keep TabSession in the public type surface for callers/tests.
 export type { TabSession };

@@ -89,22 +89,8 @@ pub fn file_uri_to_path(uri: &str) -> Option<String> {
     if trimmed.is_empty() || trimmed.starts_with('#') {
         return None;
     }
-    if let Some(rest) = trimmed.strip_prefix("file://") {
-        let decoded = percent_decode(rest);
-        // Windows file:///C:/... -> strip the leading slash before the drive.
-        if decoded.len() >= 3 {
-            let bytes = decoded.as_bytes();
-            if bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' {
-                return Some(decoded[1..].replace('/', "\\"));
-            }
-        }
-        if let Some(unc) = decoded.strip_prefix("//") {
-            return Some(format!("\\\\{}", unc.replace('/', "\\")));
-        }
-        if decoded.starts_with('/') {
-            return Some(decoded);
-        }
-        return None;
+    if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("file://") {
+        return crate::file_uri::file_uri_to_local_path(trimmed);
     }
     if trimmed.starts_with('/') || trimmed.starts_with("\\\\") {
         return Some(trimmed.to_string());

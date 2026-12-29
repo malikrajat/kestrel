@@ -72,6 +72,7 @@ impl OperationJournalStore {
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;
              CREATE TABLE IF NOT EXISTS operation_jobs (
                  job_id TEXT PRIMARY KEY,
                  payload TEXT NOT NULL,
@@ -150,13 +151,22 @@ impl OperationJournalStore {
                 .unwrap_or_default()
         };
         let mut cleaned = Vec::new();
+        let mut restored_backups = 0usize;
         for raw in temp_paths {
             let path = PathBuf::from(&raw);
-            let is_part_file = path
+            let Some(name) = path
                 .file_name()
-                .map(|name| name.to_string_lossy().starts_with(".kestrel-part-"))
-                .unwrap_or(false);
-            if !is_part_file {
+                .map(|value| value.to_string_lossy().to_string())
+            else {
+                continue;
+            };
+            if name.starts_with(".kestrel-old-") {
+                if restore_old_backup(&path, &name) {
+                    restored_backups += 1;
+                }
+                continue;
+            }
+            if !name.starts_with(".kestrel-part-") {
                 continue;
             }
             let Ok(meta) = fs::symlink_metadata(&path) else {
@@ -181,17 +191,27 @@ impl OperationJournalStore {
                 "incomplete operation detected after restart"
             );
         }
-        let message = if incomplete_jobs.is_empty() {
+        let message = if incomplete_jobs.is_empty() && restored_backups == 0 {
             String::new()
         } else {
-            let mut text = format!(
-                "Kestrel found {} unfinished operation(s) from a previous session. No files were permanently deleted.",
-                incomplete_jobs.len()
-            );
+            let mut text = if incomplete_jobs.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "Kestrel found {} unfinished operation(s) from a previous session. No files were permanently deleted.",
+                    incomplete_jobs.len()
+                )
+            };
             if !cleaned.is_empty() {
                 text.push_str(&format!(
                     " {} temporary partial file(s) were cleaned up.",
                     cleaned.len()
+                ));
+            }
+            if restored_backups > 0 {
+                text.push_str(&format!(
+                    " {} replaced item backup(s) were restored automatically.",
+                    restored_backups
                 ));
             }
             text
@@ -216,6 +236,34 @@ impl OperationJournalStore {
     }
 }
 
+/// Restores a `.kestrel-old-*~<original name>` replacement backup next to its
+/// original destination when that destination is missing. Never overwrites an
+/// existing file and rejects crafted names with path separators.
+fn restore_old_backup(backup: &Path, name: &str) -> bool {
+    let Some((_, original)) = name.split_once('~') else {
+        return false;
+    };
+    if original.is_empty()
+        || original == "."
+        || original == ".."
+        || original.contains(['/', '\\'])
+        || original.chars().any(|ch| ch.is_control())
+    {
+        return false;
+    }
+    let Ok(meta) = fs::symlink_metadata(backup) else {
+        return false;
+    };
+    if meta.is_dir() || meta.file_type().is_symlink() {
+        return false;
+    }
+    let target = backup.with_file_name(original);
+    if fs::symlink_metadata(&target).is_ok() {
+        return false;
+    }
+    fs::rename(backup, &target).is_ok()
+}
+
 impl OperationJournal for OperationJournalStore {
     fn record(&self, job: &OperationJob) {
         let Ok(payload) = serde_json::to_string(job) else {
@@ -223,40 +271,50 @@ impl OperationJournal for OperationJournalStore {
         };
         let status = format!("{:?}", job.status);
         let conn = self.conn.lock();
-        let _ = conn.execute(
+        if let Err(error) = conn.execute(
             "INSERT INTO operation_jobs (job_id, payload, status, updated_at)
              VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(job_id) DO UPDATE SET payload = excluded.payload, status = excluded.status, updated_at = excluded.updated_at",
             params![job.id, payload, status, now_ms()],
-        );
+        ) {
+            tracing::warn!(%error, job_id = %job.id, "could not persist operation journal record");
+        }
     }
 
     fn finish(&self, job_id: &str) {
         let conn = self.conn.lock();
-        let _ = conn.execute(
+        if let Err(error) = conn.execute(
             "DELETE FROM operation_jobs WHERE job_id = ?1",
             params![job_id],
-        );
-        let _ = conn.execute(
+        ) {
+            tracing::warn!(%error, job_id = %job_id, "could not clear completed operation journal row");
+        }
+        if let Err(error) = conn.execute(
             "DELETE FROM operation_temp_files WHERE job_id = ?1",
             params![job_id],
-        );
+        ) {
+            tracing::warn!(%error, job_id = %job_id, "could not clear completed operation temp rows");
+        }
     }
 
     fn temp_added(&self, job_id: &str, path: &Path) {
         let conn = self.conn.lock();
-        let _ = conn.execute(
+        if let Err(error) = conn.execute(
             "INSERT OR IGNORE INTO operation_temp_files (job_id, path) VALUES (?1, ?2)",
             params![job_id, path.to_string_lossy()],
-        );
+        ) {
+            tracing::warn!(%error, job_id = %job_id, "could not journal temporary operation path");
+        }
     }
 
     fn temp_removed(&self, job_id: &str, path: &Path) {
         let conn = self.conn.lock();
-        let _ = conn.execute(
+        if let Err(error) = conn.execute(
             "DELETE FROM operation_temp_files WHERE job_id = ?1 AND path = ?2",
             params![job_id, path.to_string_lossy()],
-        );
+        ) {
+            tracing::warn!(%error, job_id = %job_id, "could not remove temporary operation path from journal");
+        }
     }
 }
 
@@ -336,6 +394,35 @@ mod tests {
         );
         store.finish("job-open");
         assert!(!has_unfinished_job(&store, "job-open"));
+    }
+
+    #[test]
+    fn recovery_restores_replaced_backups_and_never_overwrites() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = OperationJournalStore::open_at(temp.path().join("app.db")).unwrap();
+        let original = temp.path().join("report.txt");
+        let backup = temp.path().join(".kestrel-old-job-old-1~report.txt");
+        fs::write(&backup, b"old original").unwrap();
+        store.temp_added("job-old", &backup);
+        let recovery = store.recover();
+        assert_eq!(fs::read(&original).unwrap(), b"old original");
+        assert!(!backup.exists());
+        assert!(recovery.message.contains("restored automatically"));
+
+        // An existing destination is never overwritten by recovery.
+        fs::write(&original, b"new content").unwrap();
+        let backup2 = temp.path().join(".kestrel-old-job-old-2~report.txt");
+        fs::write(&backup2, b"old").unwrap();
+        store.temp_added("job-old-2", &backup2);
+        let _ = store.recover();
+        assert_eq!(fs::read(&original).unwrap(), b"new content");
+        assert!(backup2.exists());
+
+        // Crafted names with traversal or directory targets are rejected.
+        assert!(!restore_old_backup(&backup2, ".kestrel-old-x~a/b"));
+        assert!(!restore_old_backup(&backup2, ".kestrel-old-x~.."));
+        assert!(!restore_old_backup(&backup2, ".kestrel-old-x~"));
+        assert!(backup2.exists());
     }
 
     #[test]

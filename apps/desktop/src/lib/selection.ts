@@ -1,11 +1,6 @@
 // Unified selection helpers shared by all views (Phase 4, item 4.01).
 // Pure functions so selection rules are easy to property-test.
 
-export function clampIndex(index: number, length: number): number {
-  if (length <= 0) return -1;
-  return Math.max(0, Math.min(length - 1, index));
-}
-
 /** Returns all ids in `orderedIds` that are not currently selected. */
 export function invertSelection(orderedIds: string[], currentSelection: string[]): string[] {
   const selected = new Set(currentSelection);

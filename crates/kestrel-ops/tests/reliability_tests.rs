@@ -88,10 +88,11 @@ fn concurrent_copies_to_same_destination_never_leave_temp_or_torn_files() {
     let dest = temp.path().join("dest");
     fs::create_dir_all(&dest).unwrap();
 
-    let engine = OperationEngine::new(EngineConfig {
+    let engine = OperationEngine::try_new(EngineConfig {
         fault_injector: Some(Arc::new(SlowInjector)),
         ..EngineConfig::default()
-    });
+    })
+    .expect("operation engine");
     let job_a = engine.start_operation(copy_req(&source_a, &dest)).unwrap();
     let job_b = engine.start_operation(copy_req(&source_b, &dest)).unwrap();
 
@@ -202,10 +203,11 @@ fn network_drop_error_prompts_retry_and_recovers_without_partials() {
     let injector = Arc::new(FlakyNetwork {
         calls: AtomicUsize::new(0),
     });
-    let engine = OperationEngine::new(EngineConfig {
+    let engine = OperationEngine::try_new(EngineConfig {
         fault_injector: Some(injector.clone()),
         ..EngineConfig::default()
-    });
+    })
+    .expect("operation engine");
     let job = engine
         .start_operation(OperationRequest {
             kind: OperationKind::Copy,
@@ -281,7 +283,7 @@ fn copies_paths_longer_than_260_characters() {
     let source_root = temp.path().join("long-tree");
     let dest = temp.path().join("dest-long");
     fs::create_dir_all(&dest).unwrap();
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     let job = engine
         .start_operation(copy_req(&source_root, &dest))
         .unwrap();

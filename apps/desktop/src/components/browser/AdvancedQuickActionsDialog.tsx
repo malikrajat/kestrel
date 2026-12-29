@@ -1,4 +1,3 @@
-// biome-ignore-all lint/a11y/useSemanticElements: compact tool button groups use ARIA groups over divs
 // Phase 14.04 Advanced Quick Actions: image crop/resize/rotate/markup with
 // canvas annotation, PDF merge/split/extract/watermark and audio/video
 // trim/convert (native PCM WAV + optional ffmpeg), all atomic with undo.
@@ -311,6 +310,10 @@ function ImageAdvancedPanel({
                   drawingRef.current = false;
                   event.currentTarget.releasePointerCapture?.(event.pointerId);
                 }}
+                onPointerCancel={(event) => {
+                  drawingRef.current = false;
+                  event.currentTarget.releasePointerCapture?.(event.pointerId);
+                }}
                 onPointerLeave={() => {
                   drawingRef.current = false;
                 }}
@@ -587,6 +590,7 @@ function PdfAdvancedPanel({
 
   return (
     <div className="flex flex-col gap-3" data-testid="advanced-panel-pdf">
+      {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
       <div
         className="flex flex-wrap gap-1.5"
         role="group"

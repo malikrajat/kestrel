@@ -5,15 +5,15 @@
 
 use kestrel_core::KestrelError;
 use kestrel_volume::{
-    mounted_volume, scan, support_for, FileDevice, FsDetection, FsKind, PartitionScheme,
-    ScannedVolume, VolumeDevice, VolumeDeviceList, VolumeScan,
+    mounted_volume, scan_with_identity, support_for, BlockDevice, FileDevice, FsDetection, FsKind,
+    PartitionScheme, ScannedVolume, VolumeDevice, VolumeDeviceList, VolumeError, VolumeScan,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const LSBLK_COLUMNS: &str =
-    "NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,PARTTYPE,MOUNTPOINT,RO,RM,MODEL,TRAN";
+    "NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,PARTTYPE,MOUNTPOINT,RO,RM,MODEL,TRAN,SERIAL";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LsblkPart {
@@ -34,6 +34,7 @@ struct LsblkDisk {
     size: u64,
     model: String,
     transport: String,
+    serial: String,
     removable: bool,
     fstype: String,
     label: String,
@@ -117,6 +118,7 @@ fn parse_lsblk_json(text: &str) -> Result<Vec<LsblkDisk>, String> {
             size: value_u64(&node["size"]),
             model: value_string(&node["model"]),
             transport: value_string(&node["tran"]),
+            serial: value_string(&node["serial"]),
             removable: value_bool(&node["rm"]),
             fstype: value_string(&node["fstype"]),
             label: value_string(&node["label"]),
@@ -208,6 +210,7 @@ fn volume_from_lsblk_part(part: &LsblkPart, position: usize) -> ScannedVolume {
         mount_point: mounted.then(|| part.mountpoint.clone()),
         mounted,
         os_read_only: part.read_only,
+        stable_id: String::new(),
     }
 }
 
@@ -349,12 +352,17 @@ fn device_from_disk(disk: &LsblkDisk, scan_result: Option<VolumeScan>) -> Volume
         warnings,
         raw_access,
         elevated: false,
+        serial: if disk.serial.trim().is_empty() {
+            None
+        } else {
+            Some(disk.serial.clone())
+        },
     }
 }
 
-fn try_raw_scan(path: &str) -> Option<VolumeScan> {
+fn try_raw_scan(path: &str, serial: Option<&str>) -> Option<VolumeScan> {
     let device = FileDevice::open(Path::new(path)).ok()?;
-    Some(scan(&device, "linux"))
+    Some(scan_with_identity(&device, "linux", serial))
 }
 
 fn run_lsblk() -> Result<String, String> {
@@ -411,7 +419,11 @@ fn sysfs_fallback_devices() -> Vec<VolumeDevice> {
     let mut devices = Vec::new();
     for name in sysfs_disks() {
         let path = format!("/dev/{name}");
-        let scan_result = try_raw_scan(&path);
+        let serial = std::fs::read_to_string(format!("/sys/class/block/{name}/device/serial"))
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        let scan_result = try_raw_scan(&path, serial.as_deref());
         let size = sysfs_size(&name);
         let mut warnings = Vec::new();
         let (scheme, table_name, volumes, raw_access) = match scan_result {
@@ -446,6 +458,7 @@ fn sysfs_fallback_devices() -> Vec<VolumeDevice> {
             warnings,
             raw_access,
             elevated: false,
+            serial,
         });
     }
     devices
@@ -458,8 +471,9 @@ fn build_discovery(elevated: bool, allow_raw: bool) -> VolumeDeviceList {
             Ok(disks) => disks
                 .iter()
                 .map(|disk| {
+                    let serial = (!disk.serial.trim().is_empty()).then_some(disk.serial.as_str());
                     let scan_result = if allow_raw {
-                        try_raw_scan(&disk.path)
+                        try_raw_scan(&disk.path, serial)
                     } else {
                         None
                     };
@@ -542,9 +556,193 @@ pub fn launch_volume_scan_helper(exe: &Path, out_path: &Path) -> Result<(), Kest
         })
 }
 
+// ---------------------------------------------------------------------------
+// Raw block device for the privileged broker helper (Linux)
+// ---------------------------------------------------------------------------
+
+const BLKGETSIZE64_REQUEST: u64 = 0x8008_1272;
+
+struct RawBlockDevice {
+    file: std::fs::File,
+    len: u64,
+    writable: bool,
+}
+
+impl BlockDevice for RawBlockDevice {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn writable(&self) -> bool {
+        self.writable
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), VolumeError> {
+        use std::os::unix::fs::FileExt;
+        let end = offset
+            .checked_add(buf.len() as u64)
+            .ok_or_else(|| VolumeError::new("Read range overflow."))?;
+        if end > self.len {
+            return Err(VolumeError::new("Read past the end of the device."));
+        }
+        let mut done = 0usize;
+        while done < buf.len() {
+            let read = self
+                .file
+                .read_at(&mut buf[done..], offset + done as u64)
+                .map_err(|error| VolumeError::new(error.to_string()))?;
+            if read == 0 {
+                return Err(VolumeError::new("Unexpected end of device."));
+            }
+            done += read;
+        }
+        Ok(())
+    }
+
+    fn write_at(&self, offset: u64, buf: &[u8]) -> Result<(), VolumeError> {
+        use std::os::unix::fs::FileExt;
+        if !self.writable {
+            return Err(VolumeError::new(
+                "This volume is opened read-only; enable editing first.",
+            ));
+        }
+        let end = offset
+            .checked_add(buf.len() as u64)
+            .ok_or_else(|| VolumeError::new("Write range overflow."))?;
+        if end > self.len {
+            return Err(VolumeError::new("Write past the end of the device."));
+        }
+        let mut done = 0usize;
+        while done < buf.len() {
+            let written = self
+                .file
+                .write_at(&buf[done..], offset + done as u64)
+                .map_err(|error| VolumeError::new(error.to_string()))?;
+            if written == 0 {
+                return Err(VolumeError::new("The device accepted no write bytes."));
+            }
+            done += written;
+        }
+        Ok(())
+    }
+
+    fn flush(&self) -> Result<(), VolumeError> {
+        self.file.sync_all().map_err(|error| {
+            VolumeError::new(format!("The device cache could not be flushed: {error}"))
+        })
+    }
+}
+
+/// Only plain `/dev/<name>` block-device paths are accepted. Symlinks are
+/// canonicalized and must still resolve inside `/dev`.
+pub fn is_valid_raw_device_path(path: &str) -> bool {
+    let Some(name) = path.strip_prefix("/dev/") else {
+        return false;
+    };
+    !name.is_empty()
+        && !name.contains('/')
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+}
+
+/// Opens a raw block device for the privileged broker helper. Only `/dev/...`
+/// block-device nodes are accepted; writable sessions take an exclusive open
+/// so a kernel-mounted or otherwise busy device is refused.
+pub fn open_raw_device(
+    device: &str,
+    writable: bool,
+) -> Result<std::sync::Arc<dyn BlockDevice>, String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::io::AsRawFd;
+    if !is_valid_raw_device_path(device) {
+        return Err("The raw device path is not a /dev block device.".into());
+    }
+    let canonical = std::fs::canonicalize(device)
+        .map_err(|error| format!("The block device could not be resolved: {error}"))?;
+    let canonical_text = canonical.to_string_lossy();
+    if !canonical_text.starts_with("/dev/") || canonical_text.contains("..") {
+        return Err("The block device path resolves outside /dev.".into());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(writable);
+    if writable {
+        options.custom_flags(libc::O_EXCL);
+    }
+    let file = options.open(&canonical).map_err(|error| {
+        format!(
+            "The block device could not be opened: {error}. Administrator permission may be required."
+        )
+    })?;
+    let mut len = 0u64;
+    let result = unsafe {
+        libc::ioctl(
+            file.as_raw_fd(),
+            BLKGETSIZE64_REQUEST as _,
+            &mut len as *mut u64,
+        )
+    };
+    if result != 0 || len == 0 {
+        return Err(format!(
+            "The size of {device} could not be determined: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(std::sync::Arc::new(RawBlockDevice {
+        file,
+        len,
+        writable,
+    }))
+}
+
+/// Launches the on-demand privileged volume broker helper through `pkexec`.
+/// Returns as soon as pkexec is started; the helper exits when its single
+/// broker session closes.
+pub fn launch_volume_broker_helper(
+    exe: &Path,
+    endpoint: &str,
+    token: &str,
+) -> Result<(), KestrelError> {
+    Command::new("pkexec")
+        .arg(exe)
+        .arg("--volume-broker-helper")
+        .arg(endpoint)
+        .arg(token)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| {
+            KestrelError::access_denied(
+                "Administrator permission was not granted for the volume helper.",
+            )
+            .with_detail(format!(
+                "Could not start pkexec: {error}. Install polkit/pkexec or run Kestrel with the required permissions."
+            ))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_raw_device_paths_strictly() {
+        assert!(is_valid_raw_device_path("/dev/sda"));
+        assert!(is_valid_raw_device_path("/dev/nvme0n1"));
+        assert!(is_valid_raw_device_path("/dev/sdb1"));
+        assert!(!is_valid_raw_device_path("/dev/../etc/passwd"));
+        assert!(!is_valid_raw_device_path("/dev/sda/../../etc/passwd"));
+        assert!(!is_valid_raw_device_path("/tmp/disk.img"));
+        assert!(!is_valid_raw_device_path(r"\\.\PhysicalDrive0"));
+        let error = match open_raw_device("/tmp/disk.img", false) {
+            Ok(_) => panic!("a non-/dev path must be rejected"),
+            Err(error) => error,
+        };
+        assert!(error.contains("not a /dev block device"));
+    }
 
     #[test]
     fn discovers_devices_without_panicking() {
@@ -686,6 +884,7 @@ mod tests {
                     mount_point: None,
                     mounted: false,
                     os_read_only: false,
+                    stable_id: "vol-test-1".to_string(),
                 },
                 ScannedVolume {
                     index: 2,
@@ -707,6 +906,7 @@ mod tests {
                     mount_point: None,
                     mounted: false,
                     os_read_only: false,
+                    stable_id: "vol-test-2".to_string(),
                 },
             ],
             warnings: Vec::new(),

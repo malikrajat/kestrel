@@ -115,6 +115,15 @@
   --window-close-active: #b3261e;
   --window-close-foreground: #ffffff;
 
+  /* GitHub Sponsors accent: readable pink (≥5:1 with white) for the Sponsor
+     buttons in the title bar, Home, About, Help and command palette. */
+  --sponsor: #bf3989;
+  --sponsor-hover: #9d2c70;
+  --sponsor-on: #ffffff;
+  --sponsor-ink: #9d2c70;
+  --sponsor-soft: color-mix(in srgb, var(--sponsor) 10%, transparent);
+  --sponsor-border: color-mix(in srgb, var(--sponsor) 32%, transparent);
+
   --z-dropdown: 100;
   --z-overlay: 200;
   /* Toasts sit above the page but below modal dialogs so a notification can
@@ -161,6 +170,7 @@
   --warning-soft: rgba(252, 225, 0, 0.14);
   --info: #4da3ff;
   --info-soft: rgba(77, 163, 255, 0.16);
+  --sponsor-ink: #f472b6;
   --icon-file: var(--text-tertiary);
   --icon-executable: #74b9ff;
   --icon-archive: #f0b44c;
@@ -220,5 +230,11 @@
     --shadow-lg: none;
     --shadow-dialog: none;
     --shadow-control: none;
+    --sponsor: Highlight;
+    --sponsor-hover: Highlight;
+    --sponsor-on: HighlightText;
+    --sponsor-ink: CanvasText;
+    --sponsor-soft: Canvas;
+    --sponsor-border: CanvasText;
   }
 }

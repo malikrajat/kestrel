@@ -2,11 +2,13 @@
 // https://rajatmalik.dev/llms.txt). Kept in one data module so About, Help
 // and diagnostics surfaces all show the same accurate contact details.
 
+import type { MessageKey } from "@/i18n";
+
 export interface DeveloperLink {
   id: "portfolio" | "email" | "github" | "linkedin" | "x" | "medium" | "substack" | "resume";
   label: string;
   url: string;
-  descriptionKey: string;
+  descriptionKey: MessageKey;
 }
 
 export const DEVELOPER_PROFILE = {

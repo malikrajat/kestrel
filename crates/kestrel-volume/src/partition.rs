@@ -14,12 +14,18 @@ pub(crate) struct RawPartition {
     pub offset: u64,
     pub size: u64,
     pub bootable: bool,
+    /// Stable partition identity from the table (GPT unique GUID, or
+    /// MBR signature + start LBA). Never a drive letter.
+    pub unique_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DetectedTable {
     pub scheme: PartitionScheme,
     pub table_name: String,
+    /// Disk-level identity (GPT disk GUID or MBR disk signature) used for
+    /// stable volume ids and hotplug identity re-checks.
+    pub disk_id: Option<String>,
     pub partitions: Vec<RawPartition>,
     pub warnings: Vec<String>,
 }
@@ -111,6 +117,7 @@ struct GptHeader {
     entry_count: u32,
     entry_size: u32,
     entries_crc: u32,
+    disk_guid: Option<String>,
 }
 
 fn parse_gpt_header(buf: &[u8], capacity: u64, sector_size: u64) -> Result<GptHeader, String> {
@@ -144,11 +151,13 @@ fn parse_gpt_header(buf: &[u8], capacity: u64, sector_size: u64) -> Result<GptHe
     if entries_lba == 0 || start.saturating_add(entries_bytes) > capacity {
         return Err("GPT partition entry array is outside the device".into());
     }
+    let disk_guid = gpt_guid(&buf[56..72.min(buf.len())]);
     Ok(GptHeader {
         entries_lba,
         entry_count,
         entry_size,
         entries_crc,
+        disk_guid,
     })
 }
 
@@ -259,6 +268,7 @@ pub(crate) fn parse_gpt(
         let attributes = le_u64(entry, 48).unwrap_or(0);
         let name = utf16le_name(&entry[56..entry.len().min(128)])
             .unwrap_or_else(|| format!("Partition {}", slot + 1));
+        let unique_id = gpt_guid(&entry[16..32]).map(|guid| format!("gpt-{guid}"));
         partitions.push(RawPartition {
             index: (slot + 1) as u32,
             scheme: PartitionScheme::Gpt,
@@ -267,11 +277,13 @@ pub(crate) fn parse_gpt(
             offset,
             size,
             bootable: attributes & 0x4 != 0,
+            unique_id,
         });
     }
     Ok(DetectedTable {
         scheme: PartitionScheme::Gpt,
         table_name: "GPT".into(),
+        disk_id: header.disk_guid.map(|guid| format!("gpt-disk-{guid}")),
         partitions,
         warnings,
     })
@@ -328,6 +340,12 @@ pub(crate) fn parse_mbr(
     let Some(table) = read_mbr_entries(&mbr) else {
         return Err("no MBR boot signature".into());
     };
+    let disk_signature = mbr
+        .get(440..444)
+        .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
+    let disk_id = disk_signature
+        .filter(|value| *value != 0)
+        .map(|value| format!("mbr-signature-{value:08x}"));
     let mut warnings = Vec::new();
     let mut partitions = Vec::new();
     let mut extended: Option<(u32, u8)> = None;
@@ -354,6 +372,10 @@ pub(crate) fn parse_mbr(
         let Some((offset, size)) = clamp_range(offset, size, len, &label, &mut warnings) else {
             continue;
         };
+        let unique_id = Some(match disk_signature {
+            Some(signature) if signature != 0 => format!("mbr-{signature:08x}-{lba}"),
+            _ => format!("mbr-{lba}-{sectors}"),
+        });
         partitions.push(RawPartition {
             index: (slot + 1) as u32,
             scheme: PartitionScheme::Mbr,
@@ -362,6 +384,7 @@ pub(crate) fn parse_mbr(
             offset,
             size,
             bootable: status == 0x80,
+            unique_id,
         });
     }
     if let Some((base_lba, _kind)) = extended {
@@ -401,6 +424,13 @@ pub(crate) fn parse_mbr(
                     if let Some((offset, size)) =
                         clamp_range(offset, size, len, &label, &mut warnings)
                     {
+                        let absolute_lba = current.saturating_add(rel_lba as u64);
+                        let unique_id = Some(match disk_signature {
+                            Some(signature) if signature != 0 => {
+                                format!("mbr-{signature:08x}-{absolute_lba}")
+                            }
+                            _ => format!("mbr-{absolute_lba}-{sectors}"),
+                        });
                         partitions.push(RawPartition {
                             index: logical_number,
                             scheme: PartitionScheme::Mbr,
@@ -409,6 +439,7 @@ pub(crate) fn parse_mbr(
                             offset,
                             size,
                             bootable: status == 0x80,
+                            unique_id,
                         });
                     }
                 }
@@ -430,6 +461,7 @@ pub(crate) fn parse_mbr(
     Ok(DetectedTable {
         scheme: PartitionScheme::Mbr,
         table_name: "MBR".into(),
+        disk_id,
         partitions,
         warnings,
     })
@@ -531,11 +563,13 @@ pub(crate) fn parse_apm(device: &dyn BlockDevice) -> Option<DetectedTable> {
             offset,
             size,
             bootable: false,
+            unique_id: Some(format!("apm-{start_block}-{count}")),
         });
     }
     Some(DetectedTable {
         scheme: PartitionScheme::Apm,
         table_name: "Apple Partition Map".into(),
+        disk_id: None,
         partitions,
         warnings,
     })

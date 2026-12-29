@@ -1,5 +1,3 @@
-// biome-ignore-all lint/a11y/useSemanticElements: card grids and menus follow the existing WAI-ARIA roving-focus pattern
-// biome-ignore-all lint/a11y/noStaticElementInteractions: grid containers use arrow-key roving focus across card buttons
 // Phase 10 This PC / Computer hub: folders, drives with capacity, network
 // locations, cloud roots, WSL (Windows) and the portable-device fallback.
 
@@ -139,6 +137,7 @@ function DriveCard({ drive }: { drive: DriveInfo }) {
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
+        {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
         <div
           data-testid={`drive-card-${key}`}
           data-drive-id={drive.id}
@@ -553,6 +552,7 @@ export function ComputerHub() {
             icon={<FolderIcon size={14} className="text-[var(--accent)]" />}
             title={t("computer.folders")}
           />
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: pointer interaction; keyboard equivalent is provided elsewhere */}
           <div
             data-testid="computer-folders"
             onKeyDown={handleCardGridKeys}
@@ -599,6 +599,7 @@ export function ComputerHub() {
               />
             </div>
           ) : (
+            // biome-ignore lint/a11y/noStaticElementInteractions: pointer interaction; keyboard equivalent is provided elsewhere
             <div
               data-testid="computer-drives"
               onKeyDown={handleCardGridKeys}

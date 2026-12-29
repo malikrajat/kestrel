@@ -1,6 +1,7 @@
 // Drag-and-drop resolution rules (Phase 4, items 4.08/4.10; Section 5.5).
 // Pure functions keep volume/modifier/invalid-drop rules testable.
 
+import type { MessageKey } from "@/i18n";
 import { isPathInside } from "@/lib/pathDisplay";
 
 export type DragEffect = "move" | "copy" | "link" | "none";
@@ -55,7 +56,7 @@ export interface DropTargetInfo {
 
 export interface DropValidation {
   valid: boolean;
-  reason?: string;
+  reason?: MessageKey;
 }
 
 export function validateDrop(
@@ -65,6 +66,30 @@ export function validateDrop(
 ): DropValidation {
   const provider = context.provider ?? "local";
   if (sources.length === 0) return { valid: false, reason: "browser.drop.noSources" };
+  if (provider === "volume") {
+    if (context.readOnly) {
+      return { valid: false, reason: "browser.reason.volumeReadOnly" };
+    }
+    switch (target.kind) {
+      case "folder":
+      case "current":
+      case "breadcrumb":
+      case "pathbar":
+      case "column":
+        if (!target.path) return { valid: false, reason: "browser.drop.invalidTarget" };
+        if (sources.some((source) => source.path.startsWith("volume-entry:"))) {
+          return { valid: false, reason: "browser.reason.volumeUnsupported" };
+        }
+        return { valid: true };
+      case "trash":
+      case "tag":
+      case "favorites":
+      case "smart-folder":
+      case "tab":
+      case "sidebar-folder":
+        return { valid: false, reason: "browser.reason.volumeUnsupported" };
+    }
+  }
   if (provider !== "local" || context.readOnly) {
     return { valid: false, reason: "browser.reason.readOnlyProvider" };
   }
@@ -128,7 +153,7 @@ export function parentPath(path: string, platform: string): string {
   return index <= 0 ? "/" : normalized.slice(0, index);
 }
 
-export function effectLabelKey(effect: DragEffect, targetLabel?: string): string {
+export function effectLabelKey(effect: DragEffect, targetLabel?: string): MessageKey {
   if (effect === "copy") return "browser.drag.copyTo";
   if (effect === "link") return "browser.drag.linkTo";
   if (effect === "move") return "browser.drag.moveTo";

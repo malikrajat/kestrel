@@ -5,7 +5,7 @@
 
 import { create } from "zustand";
 import { announceGlobal } from "@/components/a11y/LiveRegion";
-import { t } from "@/i18n";
+import { type MessageKey, t } from "@/i18n";
 import { parseArchiveEntryId } from "@/lib/archivePath";
 import {
   type DragEffect,
@@ -20,6 +20,13 @@ import { api, isTauriRuntime, toErrorEnvelope } from "@/lib/ipc/client";
 import type { Entry, TabLocation } from "@/lib/ipc/types";
 import { isImeComposing } from "@/lib/keymap";
 import { isPathInside, splitPathSegments } from "@/lib/pathDisplay";
+import {
+  decodeVolumeEntryId,
+  formatVolumeLocationFromParts,
+  isVolumeLocationPath,
+  parseVolumeLocationPath,
+  volumeStableIdOfPath,
+} from "@/lib/volumePath";
 import { localLocation, pathBaseName, samePath, useBrowserStore } from "@/stores/browser";
 import { createLinksInFolder } from "@/stores/links";
 import { startOperation } from "@/stores/operations";
@@ -192,6 +199,32 @@ function sourceItemsFor(source: DragSourceInfo, extraPaths?: string[]) {
   return source.entries.map((entry) => ({ path: entry.id, kind: entry.kind }));
 }
 
+/** Resolves a drop target's folder location path when it belongs to a volume. */
+function volumeFolderPathOf(target: DragTargetState | null): string | null {
+  const raw = target?.path;
+  if (!raw) return null;
+  if (raw.startsWith("volume-entry:")) {
+    const decoded = decodeVolumeEntryId(raw);
+    return decoded ? formatVolumeLocationFromParts(decoded.parts) : null;
+  }
+  if (isVolumeLocationPath(raw)) return raw;
+  return null;
+}
+
+function volumeWritableForTarget(target: DragTargetState | null): boolean {
+  const folder = volumeFolderPathOf(target);
+  if (!folder) return false;
+  const parsed = parseVolumeLocationPath(folder);
+  if (!parsed) return false;
+  const browser = useBrowserStore.getState();
+  const tab = browser.tabs.find(
+    (item) =>
+      item.location.provider === "volume" &&
+      volumeStableIdOfPath(item.location.path) === parsed.deviceId,
+  );
+  return Boolean(tab?.volumeInfo?.writeEnabled && tab.volumeInfo.capabilities.write);
+}
+
 function updateHighlight(target: DragTargetState | null, valid: boolean): void {
   clearHighlight();
   if (!target) return;
@@ -249,7 +282,7 @@ function autoScrollAt(x: number, y: number): void {
   else if (y >= rect.bottom - edge) scroller.scrollTop += step;
 }
 
-function showInvalidDrop(reasonKey?: string): void {
+function showInvalidDrop(reasonKey?: MessageKey): void {
   const message = t(reasonKey ?? "browser.drop.invalidTarget");
   useToastStore.getState().push({
     title: message,
@@ -381,6 +414,8 @@ function applyHover(x: number, y: number, sequence: number): void {
     ? "local"
     : rawProvider;
   const target = resolveTargetAt(x, y);
+  const targetVolumeFolder = volumeFolderPathOf(target);
+  const targetIsVolume = Boolean(targetVolumeFolder);
   const sources = state.source
     ? sourceItemsFor(state.source, state.external ? state.externalPaths : undefined)
     : [];
@@ -393,6 +428,7 @@ function applyHover(x: number, y: number, sequence: number): void {
     handleSpringHover(null, false, dragSession);
     return;
   }
+  const validationProvider = targetIsVolume ? "volume" : provider;
   const validation = validateDrop(sources, target, {
     platform: browser.platform,
     provider:
@@ -401,12 +437,16 @@ function applyHover(x: number, y: number, sequence: number): void {
       target.kind === "tag" ||
       target.kind === "trash" ||
       target.kind === "smart-folder"
-        ? "local"
-        : provider,
+        ? targetIsVolume
+          ? "volume"
+          : "local"
+        : validationProvider,
+    readOnly: targetIsVolume ? !volumeWritableForTarget(target) : undefined,
   });
+  const defaultSameVolume = !(targetIsVolume || rawProvider === "volume");
   const baseEffect: DragEffect = validation.valid
     ? resolveDragEffect({
-        sameVolume: state.sameVolume,
+        sameVolume: defaultSameVolume,
         modifiers,
         rightDrag: state.button === 2,
       })
@@ -416,6 +456,7 @@ function applyHover(x: number, y: number, sequence: number): void {
   useDragStore.setState({
     target,
     effect: validation.valid ? baseEffect : "none",
+    sameVolume: defaultSameVolume,
   });
   if (!validation.valid) {
     // Keep the target for tooltip context but mark invalid visually.
@@ -425,7 +466,13 @@ function applyHover(x: number, y: number, sequence: number): void {
 
   // Resolve volume asynchronously to refine move vs copy defaults.
   const targetPath = target.path;
-  if (validation.valid && targetPath && state.source) {
+  if (
+    validation.valid &&
+    targetPath &&
+    state.source &&
+    !targetIsVolume &&
+    rawProvider !== "volume"
+  ) {
     const sourcePath = state.source.paths[0] ?? "";
     if (sourcePath) {
       const seq = ++hoverSequence;
@@ -455,18 +502,19 @@ function startDragFromCandidate(event: PointerEvent): void {
   const tab = browser.tabs.find((item) => item.id === candidate?.tabId);
   if (
     !tab ||
-    !["local", "search", "smart-folder", "gallery", "archive"].includes(tab.location.provider)
+    !["local", "search", "smart-folder", "gallery", "archive", "volume"].includes(
+      tab.location.provider,
+    )
   ) {
     cancelCandidate();
     return;
   }
   const entry = candidate.entry;
   let entries: Entry[];
-  if (tab.selection.includes(entry.id)) {
+  if (tab.selection.length > 0 && new Set(tab.selection).has(entry.id)) {
+    const entryById = new Map(tab.entries.map((item) => [item.id, item]));
     entries = tab.selection
-      .map(
-        (id) => tab.entries.find((item) => item.id === id) ?? candidate?.resolveEntry?.(id) ?? null,
-      )
+      .map((id) => entryById.get(id) ?? candidate?.resolveEntry?.(id) ?? null)
       .filter((item): item is Entry => item !== null);
     if (entries.length === 0) entries = [entry];
   } else {
@@ -636,6 +684,90 @@ function performDrop(
   if (!valid || effect === "none") return;
   const browser = useBrowserStore.getState();
   const tabId = browser.activeTabId;
+  const targetVolumeFolder = volumeFolderPathOf(target);
+  const sourceProvider = source.originLocation.provider;
+  const settings = useSettingsStore.getState().settings;
+  if (sourceProvider === "volume") {
+    if (targetVolumeFolder) {
+      showInvalidDrop("browser.reason.volumeUnsupported");
+      return;
+    }
+    if (target.kind === "tab") {
+      const folder = source.entries.find((entry) => entry.kind === "folder");
+      const decoded = folder ? decodeVolumeEntryId(folder.id) : null;
+      if (decoded) {
+        browser.createTab(
+          {
+            provider: "volume",
+            path: formatVolumeLocationFromParts(decoded.parts),
+            display: folder?.name ?? decoded.parts.deviceId,
+          },
+          { activate: true },
+        );
+        announceGlobal(t("browser.drag.openedNewTab"));
+      } else {
+        showInvalidDrop("browser.drop.tabNeedsFolder");
+      }
+      return;
+    }
+    if (["trash", "tag", "favorites", "smart-folder"].includes(target.kind)) {
+      showInvalidDrop("browser.reason.volumeUnsupported");
+      return;
+    }
+    if (effect === "link") {
+      showInvalidDrop("browser.reason.volumeUnsupported");
+      return;
+    }
+    const destination =
+      target.path ?? (tabId ? browser.tabs.find((tab) => tab.id === tabId)?.location.path : "");
+    if (!destination) {
+      showInvalidDrop("browser.drop.invalidTarget");
+      return;
+    }
+    const entries = source.entries
+      .filter((entry) => entry.location.provider === "volume")
+      .map((entry) => entry.name);
+    const volume =
+      source.originLocation.provider === "volume"
+        ? source.originLocation.path
+        : source.entries[0]?.location.path;
+    if (entries.length === 0 || !volume) {
+      showInvalidDrop("browser.drop.invalidTarget");
+      return;
+    }
+    void startOperation({
+      kind: "copy",
+      sources: [],
+      volume,
+      entries,
+      destination,
+      preserveTimestamps: settings?.operations.preserveTimestamps ?? true,
+      verifyCopy: settings?.operations.verifyCopy ?? false,
+    });
+    return;
+  }
+  if (
+    targetVolumeFolder &&
+    ["folder", "current", "breadcrumb", "pathbar", "column"].includes(target.kind)
+  ) {
+    if (!volumeWritableForTarget(target)) {
+      showInvalidDrop("browser.reason.volumeReadOnly");
+      return;
+    }
+    if (effect === "link") {
+      showInvalidDrop("browser.reason.volumeUnsupported");
+      return;
+    }
+    const kind = effect === "move" ? "move" : "copy";
+    void startOperation({
+      kind,
+      sources: source.paths,
+      volume: targetVolumeFolder,
+      preserveTimestamps: settings?.operations.preserveTimestamps ?? true,
+      verifyCopy: kind === "move" ? true : (settings?.operations.verifyCopy ?? false),
+    });
+    return;
+  }
   switch (target.kind) {
     case "tab": {
       const folder = source.entries.find((entry) => entry.kind === "folder");
@@ -827,12 +959,30 @@ function maybeStartOsDragOut(x: number, y: number): boolean {
   const outside = x <= 0 || y <= 0 || x >= width || y >= height;
   if (!outside) return false;
   osDragStarting = true;
-  const paths = state.source.paths;
+  const source = state.source;
+  const paths = source.paths;
   const allowMove = state.effect !== "copy";
   clearHighlight();
   closeSpringLevels(true);
   endDragState();
   cancelCandidate();
+  if (source.originLocation.provider === "volume") {
+    void (async () => {
+      try {
+        const stagedPaths: string[] = [];
+        for (const entry of source.entries) {
+          const staged = await api.stageVolumeEntry(entry.id);
+          stagedPaths.push(staged.path);
+        }
+        await triggerOsDragOut(stagedPaths, { allowMove: false });
+      } catch (error) {
+        useToastStore.getState().pushError(toErrorEnvelope(error), t("browser.drag.osDragFailed"));
+      } finally {
+        osDragStarting = false;
+      }
+    })();
+    return true;
+  }
   void triggerOsDragOut(paths, { allowMove }).finally(() => {
     osDragStarting = false;
   });
@@ -864,7 +1014,10 @@ export function updateExternalDrag(paths: string[], x: number, y: number): void 
         tabId: tab?.id ?? "",
         entries: [],
         paths: [...paths],
-        originLocation: tab?.location ?? { provider: "home", path: "", display: "" },
+        originLocation:
+          tab?.location && tab.location.provider !== "volume"
+            ? tab.location
+            : { provider: "local", path: "", display: "" },
         originHistoryIndex: tab?.historyIndex ?? 0,
       },
       externalPaths: [...paths],
@@ -1129,7 +1282,7 @@ export function isRightDragMenuTarget(target: DragTargetState): boolean {
 
 export function dragEffectLabel(effect: DragEffect, target: DragTargetState | null): string {
   return t(effectLabelKey(effect, targetLabel(target)), {
-    name: targetLabel(target) || t("browser.drop.here"),
+    name: targetLabel(target) || t("browser.drag.here"),
   });
 }
 

@@ -683,7 +683,7 @@ mod tests {
         let paths = test_paths(dir.path());
         paths.ensure_dirs().unwrap();
         let (store, note) = SettingsStore::load(paths.clone());
-        let state = AppState::new(store, paths.clone(), note);
+        let state = AppState::new(store, paths.clone(), note).unwrap();
 
         // Old rotated log + current log + old diagnostics export + old temp file.
         let old_log = paths.log_dir.join("kestrel.log.2020-01-01");

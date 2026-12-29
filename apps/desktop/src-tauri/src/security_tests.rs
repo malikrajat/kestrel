@@ -115,6 +115,36 @@ fn desktop_shell_does_not_expose_keyring_ipc_or_manual_cmd_wrappers() {
 }
 
 #[test]
+fn custom_action_shell_mode_stays_explicit_opt_in() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let core_phase12 =
+        std::fs::read_to_string(manifest_dir.join("../../../crates/kestrel-core/src/phase12.rs"))
+            .unwrap();
+    // The core shell wrapper must remain gated on the definition's explicit
+    // shell_mode flag and keep both platform wrappers visible for review.
+    assert!(core_phase12.contains("if shell_mode {"));
+    assert!(core_phase12.contains("cmd.exe"));
+    assert!(core_phase12.contains("/bin/sh"));
+    // The desktop shell must not flip shell_mode on for user-provided or
+    // imported custom actions.
+    let shell_phase12 = std::fs::read_to_string(manifest_dir.join("src/phase12.rs")).unwrap();
+    let shell_production = shell_phase12
+        .split("#[cfg(test)]")
+        .next()
+        .expect("phase12 production source");
+    assert!(!shell_production.contains("shell_mode = true"));
+    assert!(!shell_production.contains("shell_mode: true"));
+    // Common Tauri modules must not embed a raw cmd.exe wrapper.
+    for rel in ["src/commands.rs", "src/phase14.rs", "src/phase15.rs"] {
+        let text = std::fs::read_to_string(manifest_dir.join(rel)).unwrap();
+        assert!(
+            !text.contains("cmd.exe /C") && !text.contains("cmd.exe /D /S /C"),
+            "{rel} must not embed a raw cmd.exe wrapper"
+        );
+    }
+}
+
+#[test]
 fn desktop_manifest_does_not_enable_tauri_devtools() {
     assert!(
         !MANIFEST.contains("devtools"),

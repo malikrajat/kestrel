@@ -28,6 +28,24 @@ pub struct DeviceIdentity {
     pub platform: String,
 }
 
+/// Persistable TLS identity (self-signed certificate + private key DER).
+/// Keeping it stable across launches gives the device a stable certificate
+/// fingerprint that trusted peers can pin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NearbyTlsIdentity {
+    pub cert_der: Vec<u8>,
+    pub key_der: Vec<u8>,
+}
+
+/// Generates a fresh self-signed TLS identity and returns its DER parts.
+pub fn generate_tls_identity() -> Result<NearbyTlsIdentity, KestrelError> {
+    let tls = protocol::TlsIdentity::generate()?;
+    Ok(NearbyTlsIdentity {
+        cert_der: tls.cert_der,
+        key_der: tls.key_der,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscoveredDevice {
@@ -99,6 +117,9 @@ pub struct IncomingOffer {
     /// Short numeric code derived from the sender's TLS certificate (shown
     /// next to the receiver's own code for mutual verification).
     pub sender_code: String,
+    /// SHA-256 hex fingerprint of the sender's TLS certificate. This is the
+    /// authenticated value stored when the user chooses "Always allow".
+    pub sender_fingerprint: String,
     pub item_count: usize,
     pub total_bytes: u64,
     pub entries: Vec<OfferEntry>,

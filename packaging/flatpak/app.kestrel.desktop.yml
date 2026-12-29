@@ -1,9 +1,9 @@
 # Phase 14.09 Flatpak manifest template (Linux).
 #
-# Status: reference template only. flatpak-builder is not installed in the
-# Phase 14 verification environment, so this manifest has NOT been built or
-# validated end-to-end. See docs/release/build.md ("Flatpak and Snap") for
-# prerequisites and known sandbox caveats.
+# Status: built, bundled, installed and launch-checked locally in WSL2 Ubuntu
+# 24.04 (GNOME 50 / Freedesktop 25.08 runtime; see docs/qa/phase14-verification.md).
+# Snap remains a metadata-validated template only. See docs/release/build.md
+# ("Flatpak and Snap") for prerequisites and known sandbox caveats.
 #
 # Build from the repository root:
 #   flatpak-builder --force-clean --user --install-deps-from=flathub \
@@ -11,15 +11,16 @@
 #   flatpak build-bundle repo Kestrel.flatpak app.kestrel.desktop
 #
 # The runtime/SDK and extensions below are matched version families
-# (org.gnome.Platform 46 uses the Freedesktop 24.08 SDK base). Bump runtime,
-# sdk and both sdk-extensions together when moving to a newer GNOME base.
+# (org.gnome.Platform 50 uses the Freedesktop 25.08 SDK base and 25.08
+# extension branches). Bump runtime, sdk and both sdk-extensions together when
+# moving to a newer GNOME base.
 app-id: app.kestrel.desktop
 runtime: org.gnome.Platform
-runtime-version: "46"
+runtime-version: "50"
 sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
-  - org.freedesktop.Sdk.Extension.node20
+  - org.freedesktop.Sdk.Extension.node22
 command: kestrel
 finish-args:
   - --share=ipc
@@ -45,12 +46,12 @@ modules:
       build-args:
         - --share=network
       env:
-        PATH: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node20/bin:/app/bin:/usr/bin
+        PATH: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node22/bin:/app/bin:/usr/bin
+        NPM_CONFIG_PREFIX: /app
     build-commands:
       - |
         set -eux
-        corepack enable
-        corepack prepare pnpm@11.5.1 --activate
+        npm install -g pnpm@11.5.1
         pnpm install --frozen-lockfile
         pnpm --filter @kestrel/desktop build
         cargo build --release -p kestrel-desktop --features custom-protocol
@@ -63,3 +64,13 @@ modules:
     sources:
       - type: dir
         path: ../..
+        skip:
+          - .git
+          - .pnpm-store
+          - artifacts
+          - target
+          - node_modules
+          - apps/desktop/node_modules
+          - apps/desktop/dist
+          - flatpak-build
+          - flatpak-repo

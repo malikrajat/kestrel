@@ -8,6 +8,7 @@ pub mod clipboard;
 pub mod entry;
 pub mod error;
 pub mod features;
+pub mod file_uri;
 pub mod ids;
 pub mod links;
 pub mod location;
@@ -20,6 +21,7 @@ pub mod platform;
 pub mod provider;
 pub mod settings;
 pub mod trash;
+pub mod vcs;
 
 pub use clipboard::ClipboardPayload;
 pub use entry::{Entry, EntryKind};
@@ -48,6 +50,7 @@ pub use platform::{
 pub use provider::{Capabilities, ListRequest, Provider, WatchEvent, WatchEventKind, WatchHandle};
 pub use settings::{Settings, UpdateSettings};
 pub use trash::TrashEntry;
+pub use vcs::{VcsContext, VcsEntry, VcsEntryKind, VcsEntryStatus};
 
 /// Application product name shared by the backend and diagnostics.
 pub const APP_NAME: &str = "Kestrel";

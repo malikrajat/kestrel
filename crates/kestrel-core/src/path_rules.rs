@@ -8,7 +8,7 @@
 use crate::error::{ErrorCode, KestrelError};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,61 +63,8 @@ fn is_windows_style() -> bool {
 }
 
 fn decode_file_uri(uri: &str) -> Result<String, KestrelError> {
-    let rest = uri
-        .strip_prefix("file://")
-        .ok_or_else(|| KestrelError::invalid_input("Not a file URI."))?;
-    // file:///C:/x or file://localhost/C:/x or file://server/share/x
-    let without_localhost = match rest.strip_prefix("localhost/") {
-        Some(path) => format!("/{path}"),
-        None => rest.to_string(),
-    };
-    let bytes = without_localhost.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hi = hex_val(bytes[i + 1]);
-            let lo = hex_val(bytes[i + 2]);
-            if let (Some(hi), Some(lo)) = (hi, lo) {
-                decoded.push((hi << 4) | lo);
-                i += 3;
-                continue;
-            }
-        }
-        decoded.push(bytes[i]);
-        i += 1;
-    }
-    let text = String::from_utf8(decoded)
-        .map_err(|_| KestrelError::invalid_input("The file URI is not valid UTF-8."))?;
-    // Windows drive path: /C:/Users -> C:/Users
-    let text = if text.len() >= 3
-        && text.starts_with('/')
-        && text.as_bytes()[1].is_ascii_alphabetic()
-        && text.as_bytes()[2] == b':'
-    {
-        text[1..].to_string()
-    } else if let Some(unc) = text.strip_prefix("//") {
-        format!(r"\\{unc}")
-    } else if let Some(server) = text.strip_prefix('/') {
-        // file://server/share/path (host part preserved as UNC when it is not a drive letter)
-        if cfg!(windows) && !text.starts_with("/home/") && !text.starts_with("/Users/") {
-            server.to_string()
-        } else {
-            text
-        }
-    } else {
-        text
-    };
-    Ok(text)
-}
-
-fn hex_val(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
+    crate::file_uri::file_uri_to_local_path(uri)
+        .ok_or_else(|| KestrelError::invalid_input("Not a file URI."))
 }
 
 fn expand_tilde(input: &str, env: &dyn EnvLookup) -> Result<String, KestrelError> {
@@ -341,14 +288,82 @@ pub fn display_name_for_path(path: &str) -> String {
 }
 
 /// Validates that a single path component is safe to join under a directory.
-pub fn validate_child_name(name: &str) -> Result<(), KestrelError> {
-    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
-        return Err(KestrelError::invalid_input("The name is not valid."));
+/// Validates a single file/folder name against platform rules. `is_windows`
+/// is parameterized so Windows rules are unit-tested on Unix hosts too.
+pub fn validate_name_for(name: &str, is_windows: bool) -> Result<(), KestrelError> {
+    if name.is_empty() {
+        return Err(KestrelError::new(
+            ErrorCode::NameInvalid,
+            "The name cannot be empty.",
+        ));
+    }
+    if name == "." || name == ".." {
+        return Err(KestrelError::new(
+            ErrorCode::NameInvalid,
+            "The name is reserved.",
+        ));
+    }
+    if name.contains('\0') || name.chars().any(|ch| ch.is_control()) {
+        return Err(KestrelError::new(
+            ErrorCode::NameInvalid,
+            "The name contains an invalid character.",
+        ));
+    }
+    if name.contains(['/', '\\']) {
+        return Err(KestrelError::new(
+            ErrorCode::NameInvalid,
+            "The name contains a path separator.",
+        ));
+    }
+    if is_windows {
+        if name
+            .chars()
+            .any(|ch| ch < '\u{20}' || matches!(ch, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        {
+            return Err(KestrelError::new(
+                ErrorCode::NameInvalid,
+                "The name contains characters that are not allowed on Windows.",
+            ));
+        }
+        if name.ends_with(' ') || name.ends_with('.') {
+            return Err(KestrelError::new(
+                ErrorCode::NameInvalid,
+                "Windows names cannot end with a space or a period.",
+            ));
+        }
+        let stem = name.split('.').next().unwrap_or(name).to_uppercase();
+        let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+                && stem.len() == 4
+                && stem.as_bytes()[3].is_ascii_digit()
+                && stem.as_bytes()[3] != b'0');
+        if reserved {
+            return Err(KestrelError::new(
+                ErrorCode::NameInvalid,
+                "The name is reserved on Windows.",
+            ));
+        }
+        if name.encode_utf16().count() > 255 {
+            return Err(KestrelError::new(
+                ErrorCode::NameTooLong,
+                "The name is too long.",
+            ));
+        }
+    } else if name.len() > 255 {
+        return Err(KestrelError::new(
+            ErrorCode::NameTooLong,
+            "The name is too long.",
+        ));
     }
     Ok(())
 }
 
-#[cfg(not(windows))]
+/// Validates a child name using the rules of the host platform.
+pub fn validate_child_name(name: &str) -> Result<(), KestrelError> {
+    validate_name_for(name, cfg!(windows))
+}
+
+#[cfg(target_os = "linux")]
 fn default_xdg_user_dirs(env: &dyn EnvLookup) -> Vec<StandardLocation> {
     let home = home_dir_with(env).unwrap_or_else(|| "/".to_string());
     let home = home.trim_end_matches('/').to_string();
@@ -387,7 +402,7 @@ fn default_xdg_user_dirs(env: &dyn EnvLookup) -> Vec<StandardLocation> {
     ]
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn parse_xdg_user_dirs(text: &str, home: &str) -> Vec<(String, String)> {
     let mut result: Vec<(String, String)> = Vec::new();
     for line in text.lines() {
@@ -485,7 +500,44 @@ pub fn standard_locations_with(env: &dyn EnvLookup) -> Vec<StandardLocation> {
             },
         ]);
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let home = home.trim_end_matches('/').to_string();
+        let join = |name: &str| format!("{home}/{name}");
+        locations.extend([
+            StandardLocation {
+                id: "desktop".into(),
+                label: "Desktop".into(),
+                path: join("Desktop"),
+            },
+            StandardLocation {
+                id: "documents".into(),
+                label: "Documents".into(),
+                path: join("Documents"),
+            },
+            StandardLocation {
+                id: "downloads".into(),
+                label: "Downloads".into(),
+                path: join("Downloads"),
+            },
+            StandardLocation {
+                id: "pictures".into(),
+                label: "Pictures".into(),
+                path: join("Pictures"),
+            },
+            StandardLocation {
+                id: "music".into(),
+                label: "Music".into(),
+                path: join("Music"),
+            },
+            StandardLocation {
+                id: "videos".into(),
+                label: "Movies".into(),
+                path: join("Movies"),
+            },
+        ]);
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         let mut dirs = default_xdg_user_dirs(env);
         let config_home = env
@@ -534,7 +586,7 @@ mod tests {
                 files: HashMap::new(),
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         fn with_file(mut self, path: &str, text: &str) -> Self {
             self.files.insert(PathBuf::from(path), text.to_string());
             self
@@ -667,14 +719,25 @@ mod tests {
     }
 
     #[test]
-    fn child_name_validation_rejects_traversal() {
+    fn child_name_validation_rejects_traversal_and_invalid_names() {
         assert!(validate_child_name("notes.txt").is_ok());
-        for bad in ["", ".", "..", "a/b", r"a\b", "a\0b"] {
+        for bad in ["", ".", "..", "a/b", r"a\b", "a\0b", "bad\nname"] {
             assert!(
                 validate_child_name(bad).is_err(),
                 "{bad:?} should be rejected"
             );
         }
+        // Colon and reserved device names follow the target platform rules.
+        assert!(validate_name_for("a:b", false).is_ok());
+        assert!(validate_name_for("a:b", true).is_err());
+        for reserved in ["CON", "con.txt", "COM1", "LPT9.log"] {
+            assert!(validate_name_for(reserved, false).is_ok());
+            assert!(validate_name_for(reserved, true).is_err());
+        }
+        assert!(validate_name_for("COM0.log", true).is_ok());
+        assert!(validate_name_for("trailing.", true).is_err());
+        assert!(validate_name_for("trailing ", true).is_err());
+        assert!(validate_name_for(&"x".repeat(256), false).is_err());
     }
 
     #[test]
@@ -698,7 +761,24 @@ mod tests {
         assert!(standard_location("nope").is_none());
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_standard_locations_use_finder_folders() {
+        let env = FakeEnv::new(&[("HOME", "/Users/rajat")]);
+        let locations = standard_locations_with(&env);
+        let by_id = |id: &str| {
+            locations
+                .iter()
+                .find(|l| l.id == id)
+                .map(|l| l.path.as_str())
+                .unwrap()
+        };
+        assert_eq!(by_id("home"), "/Users/rajat");
+        assert_eq!(by_id("documents"), "/Users/rajat/Documents");
+        assert_eq!(by_id("videos"), "/Users/rajat/Movies");
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn linux_xdg_user_dirs_override_defaults() {
         let env = FakeEnv::new(&[("HOME", "/home/rajat")]).with_file(

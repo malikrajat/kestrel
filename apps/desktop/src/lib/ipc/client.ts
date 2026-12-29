@@ -56,11 +56,15 @@ import type {
   FolderComparison,
   FolderCustomization,
   FolderStructureResult,
+  FolderSyncRequest,
+  FolderSyncResult,
   FolderViewPrefs,
   FrontendErrorReport,
   GalleryRequest,
   GalleryResponse,
   GallerySource,
+  HelperResponse,
+  HelperVolumeSelector,
   HistoryState,
   IconImage,
   IconOverlay,
@@ -84,7 +88,9 @@ import type {
   NetworkDiscovery,
   NewTemplate,
   OpenEditorResult,
+  OpenedVolume,
   OpenTerminalResult,
+  OpenVolumeResponse,
   OpenWithApp,
   OperationJob,
   OperationRecoveryInfo,
@@ -106,6 +112,7 @@ import type {
   RecentItem,
   RecentSearch,
   RecentServer,
+  RootInfo,
   RotateDirection,
   RotateImageResult,
   RotateMode,
@@ -128,6 +135,7 @@ import type {
   SplitFileRequest,
   SplitPdfRequest,
   SplitResult,
+  StagedVolumeEntry,
   StreamSummary,
   SystemAppearance,
   TabLocation,
@@ -141,7 +149,9 @@ import type {
   TrashEntryInfo,
   UpdateCheckResult,
   UpdateDownloadResult,
+  VcsContext,
   VolumeDeviceList,
+  VolumeHelperStatus,
   VolumeImageScan,
   WindowSession,
   WslDiscovery,
@@ -380,6 +390,13 @@ export const api = {
   // ---- Phase 2 browser API ------------------------------------------------
   getBrowserBootstrap(windowLabel: string): Promise<BrowserBootstrap> {
     return invokeCommand("get_browser_bootstrap", { windowLabel });
+  },
+  getBrowserRoots(): Promise<RootInfo[]> {
+    return invokeCommand("get_browser_roots", undefined);
+  },
+  /** Read-only Git context for a local folder (branch, operation, conflicts). */
+  getVcsContext(path: string): Promise<VcsContext | null> {
+    return invokeCommand("get_vcs_context", { path });
   },
   resolvePathInput(input: string): Promise<TabLocation> {
     return invokeCommand("resolve_path_input", { input });
@@ -1079,6 +1096,9 @@ export const api = {
   compareFolders(request: FolderCompareRequest): Promise<FolderComparison> {
     return invokeCommand("compare_folders", { request });
   },
+  applyFolderSync(request: FolderSyncRequest): Promise<FolderSyncResult> {
+    return invokeCommand("apply_folder_sync", { request });
+  },
   scanDiskUsage(request: DiskUsageRequest): Promise<DiskUsageReport> {
     return invokeCommand("scan_disk_usage", { request });
   },
@@ -1166,6 +1186,28 @@ export const api = {
   launchWslDistro(distro: string): Promise<null> {
     return invokeCommand("launch_wsl_distro", { distro });
   },
+  createWslDistro(distro: string): Promise<null> {
+    return invokeCommand("create_wsl_distro", { distro });
+  },
+  importWslDistro(
+    distro: string,
+    installLocation: string,
+    tarPath: string,
+    version = 2,
+  ): Promise<null> {
+    return invokeCommand("import_wsl_distro", {
+      distro,
+      installLocation,
+      tarPath,
+      version,
+    });
+  },
+  exportWslDistro(distro: string, tarPath: string): Promise<null> {
+    return invokeCommand("export_wsl_distro", { distro, tarPath });
+  },
+  unregisterWslDistro(distro: string): Promise<null> {
+    return invokeCommand("unregister_wsl_distro", { distro });
+  },
   listExternalIndexConnectors(): Promise<ExternalIndexConnector[]> {
     return invokeCommand("list_external_index_connectors", undefined);
   },
@@ -1185,6 +1227,79 @@ export const api = {
   },
   scanVolumeImage(path: string): Promise<VolumeImageScan> {
     return invokeCommand("scan_volume_image", { path });
+  },
+  getVolumeHelperStatus(): Promise<VolumeHelperStatus> {
+    return invokeCommand("get_volume_helper_status", undefined);
+  },
+  openVolume(
+    stableId: string,
+    password?: string | null,
+    selector?: HelperVolumeSelector | null,
+  ): Promise<OpenVolumeResponse> {
+    return invokeCommand("open_volume", {
+      stableId,
+      password: password ?? null,
+      selector: selector ?? null,
+    });
+  },
+  enableVolumeWrite(location: TabLocation, remember: boolean): Promise<OpenedVolume> {
+    return invokeCommand("enable_volume_write", { location, remember });
+  },
+  volumeLocationInfo(location: TabLocation): Promise<OpenedVolume> {
+    return invokeCommand("volume_location_info", { location });
+  },
+  volumeParentLocation(location: TabLocation): Promise<TabLocation | null> {
+    return invokeCommand("volume_parent_location", { location });
+  },
+  stageVolumeEntry(entryId: string): Promise<StagedVolumeEntry> {
+    return invokeCommand("stage_volume_entry", { entryId });
+  },
+  unlockVolume(stableId: string, password: string): Promise<HelperResponse> {
+    return invokeCommand("unlock_volume", { stableId, password });
+  },
+  safelyEjectVolume(stableId: string): Promise<null> {
+    return invokeCommand("safely_eject_volume", { stableId });
+  },
+  async listVolumeDirectoryStream(input: {
+    location: TabLocation;
+    requestId: string;
+    batchSize: number;
+    onBatch: (event: DirEntryBatchEvent) => void;
+  }): Promise<StreamSummary> {
+    if (!isTauriRuntime()) {
+      const mock = mockModule ?? (await loadMockModule());
+      return mock.mockStreamVolumeEntries(input);
+    }
+    const channel = new Channel<DirEntryBatchEvent>();
+    let sawFinalBatch = false;
+    let resolveFinalBatch: (() => void) | null = null;
+    const finalBatch = new Promise<void>((resolve) => {
+      resolveFinalBatch = resolve;
+    });
+    channel.onmessage = (event) => {
+      if (event.isFinal) sawFinalBatch = true;
+      input.onBatch(event);
+      if (event.isFinal) resolveFinalBatch?.();
+    };
+    try {
+      const summary = (await invoke("list_volume_directory_stream", {
+        requestId: input.requestId,
+        location: input.location,
+        batchSize: input.batchSize,
+        onBatch: channel,
+      })) as StreamSummary;
+      if (summary.items > 0 && !summary.cancelled && !sawFinalBatch) {
+        await Promise.race([
+          finalBatch,
+          new Promise<void>((resolve) => {
+            setTimeout(resolve, 10000);
+          }),
+        ]);
+      }
+      return summary;
+    } catch (error) {
+      throw new IpcError(toErrorEnvelope(error));
+    }
   },
   async spikeStreamDirectory(input: StreamDirectoryInput): Promise<StreamSummary> {
     const { path, requestId, batchSize, onBatch } = input;
@@ -1217,11 +1332,3 @@ export const api = {
     }
   },
 };
-
-/** Returns a user-facing message for an error envelope. */
-export function describeError(envelope: ErrorEnvelope, translate: (key: string) => string): string {
-  const codeKey = Object.hasOwn(envelope, "code") ? `errors.${envelope.code}` : "errors.UNKNOWN";
-  const translated = translate(codeKey);
-  if (translated !== codeKey) return `${envelope.message} (${envelope.code})`;
-  return envelope.message;
-}

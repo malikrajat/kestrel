@@ -1,25 +1,80 @@
 #!/usr/bin/env node
 // Generates a CycloneDX 1.5 SBOM for Kestrel from Cargo.lock metadata and
 // the pnpm production dependency tree. Output: docs/release/sbom.cdx.json
+//
+// By default `cargo metadata` may access the registry/cache to fetch missing
+// crates (needed on fresh CI runners). Pass `--offline` to forbid network use.
+// The timestamp is derived from SOURCE_DATE_EPOCH or the last git commit time
+// so repeated generation from the same revision is reproducible.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+let offline = false;
+let outArg = null;
+for (let index = 0; index < args.length; index += 1) {
+  const arg = args[index];
+  if (arg === "--offline") offline = true;
+  else if (arg === "--out") {
+    outArg = args[index + 1];
+    index += 1;
+    if (!outArg) {
+      console.error("generate-sbom: --out requires a file path");
+      process.exit(1);
+    }
+  } else if (arg === "--help" || arg === "-h") {
+    console.log("Usage: node scripts/generate-sbom.mjs [--offline] [--out <file>]");
+    process.exit(0);
+  } else {
+    console.error(`generate-sbom: unknown argument: ${arg}`);
+    process.exit(1);
+  }
+}
+
 const appPkg = JSON.parse(fs.readFileSync(path.join(root, "apps/desktop/package.json"), "utf8"));
 const version = appPkg.version ?? "0.1.0";
 
-function cargoComponents() {
-  const raw = execFileSync(
-    "cargo",
-    ["metadata", "--format-version", "1", "--locked", "--offline"],
-    {
+function isoNoMillis(date) {
+  return date.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+function resolveTimestamp() {
+  const rawEpoch = process.env.SOURCE_DATE_EPOCH;
+  if (rawEpoch !== undefined && rawEpoch !== "") {
+    const epoch = Number(rawEpoch);
+    if (!Number.isFinite(epoch)) {
+      console.error("generate-sbom: SOURCE_DATE_EPOCH must be a Unix timestamp in seconds");
+      process.exit(1);
+    }
+    return isoNoMillis(new Date(epoch * 1000));
+  }
+  try {
+    const raw = execFileSync("git", ["log", "-1", "--format=%ct"], {
       cwd: root,
       encoding: "utf8",
-      maxBuffer: 128 * 1024 * 1024,
-    },
-  );
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const seconds = Number(raw);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return isoNoMillis(new Date(seconds * 1000));
+    }
+  } catch {
+    // Not a git checkout or git is unavailable; fall back to wall clock time.
+  }
+  return isoNoMillis(new Date());
+}
+
+function cargoComponents() {
+  const cargoArgs = ["metadata", "--format-version", "1", "--locked"];
+  if (offline) cargoArgs.push("--offline");
+  const raw = execFileSync("cargo", cargoArgs, {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 128 * 1024 * 1024,
+  });
   const meta = JSON.parse(raw);
   const seen = new Set();
   const components = [];
@@ -81,12 +136,13 @@ const npm = npmComponents();
 const components = [...rust, ...npm].sort((a, b) =>
   `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`),
 );
+const timestamp = resolveTimestamp();
 const bom = {
   bomFormat: "CycloneDX",
   specVersion: "1.5",
   version: 1,
   metadata: {
-    timestamp: new Date().toISOString(),
+    timestamp,
     tools: {
       components: [{ type: "application", name: "kestrel-sbom-generator", version: "1.0.0" }],
     },
@@ -106,9 +162,12 @@ const bom = {
   },
   components,
 };
-const outFile = path.join(root, "docs", "release", "sbom.cdx.json");
+const outFile = outArg
+  ? path.resolve(process.cwd(), outArg)
+  : path.join(root, "docs", "release", "sbom.cdx.json");
+fs.mkdirSync(path.dirname(outFile), { recursive: true });
 fs.writeFileSync(outFile, `${JSON.stringify(bom, null, 2)}\n`, "utf8");
 const unknown = components.filter((c) => c.licenses?.[0]?.license?.name === "UNKNOWN").length;
 console.log(
-  `SBOM wrote ${components.length} components (rust=${rust.length}, npm=${npm.length}, unknown-license=${unknown}) -> ${path.relative(root, outFile)}`,
+  `SBOM wrote ${components.length} components (rust=${rust.length}, npm=${npm.length}, unknown-license=${unknown}, timestamp=${timestamp}) -> ${path.relative(root, outFile) || outFile}`,
 );

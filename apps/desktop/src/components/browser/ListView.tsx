@@ -1,10 +1,8 @@
-// biome-ignore-all lint/a11y/useSemanticElements: virtualized WAI-ARIA grids/rows cannot use native table semantics
-// biome-ignore-all lint/a11y/useFocusableInteractive: the focusable view container owns keyboard navigation; items are pointer conveniences
-// biome-ignore-all lint/a11y/useKeyWithClickEvents: keyboard navigation lives on the focusable container; item clicks are pointer conveniences
 // Phase 3 compact List view (item 3.07): vertical columns flowing left-to-right.
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo } from "react";
 import { EntryCheckbox, EntryVisual } from "@/components/browser/EntryVisual";
+import { VcsEntryMark } from "@/components/browser/VcsEntryMark";
 import {
   currentDropTargetProps,
   dragSourcePointerDown,
@@ -21,6 +19,7 @@ import {
   useMarqueeSelection,
   useTypeAhead,
   useViewScroll,
+  viewEntryDomId,
 } from "@/components/browser/viewShared";
 import { EntryTagDots } from "@/components/tags/TagChecklist";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui";
@@ -50,7 +49,7 @@ export function ListView({ tab }: { tab: TabState }) {
     scrollRef as React.RefObject<HTMLElement | null>,
     "horizontal",
   );
-  const { contextTarget, setContextTarget, handleContextMenu } = useEntryContextMenu(tab);
+  const { contextTarget, handleContextMenu, menuOpen, handleOpenChange } = useEntryContextMenu(tab);
 
   const visible = useMemo(
     () =>
@@ -168,11 +167,7 @@ export function ListView({ tab }: { tab: TabState }) {
   };
 
   return (
-    <ContextMenu
-      onOpenChange={(open) => {
-        if (!open) setContextTarget(null);
-      }}
-    >
+    <ContextMenu onOpenChange={handleOpenChange}>
       <ContextMenuTrigger asChild>
         <div
           ref={scrollRef}
@@ -181,6 +176,11 @@ export function ListView({ tab }: { tab: TabState }) {
           tabIndex={0}
           aria-label={tab.title}
           aria-multiselectable="true"
+          aria-activedescendant={
+            activeTabId === tab.id && tab.activeId
+              ? viewEntryDomId(tab.id, tab.activeId)
+              : undefined
+          }
           onKeyDown={handleKeyDown}
           onContextMenu={handleContextMenu}
           onScroll={onScroll}
@@ -217,8 +217,10 @@ export function ListView({ tab }: { tab: TabState }) {
                     const selected = selectedSet.has(entry.id);
                     const active = activeTabId === tab.id && tab.activeId === entry.id;
                     return (
+                      // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useKeyWithClickEvents: the focusable view container owns keyboard navigation; item clicks are pointer conveniences
                       <div
                         key={entry.id}
+                        id={viewEntryDomId(tab.id, entry.id)}
                         role="option"
                         aria-selected={selected}
                         data-entry-id={entry.id}
@@ -256,6 +258,11 @@ export function ListView({ tab }: { tab: TabState }) {
                         >
                           {displayNameFor(entry, showExtensions)}
                         </span>
+                        <VcsEntryMark
+                          folderPath={tab.location.path}
+                          entryName={entry.name}
+                          iconOnly
+                        />
                         <EntryTagDots names={entry.tags} />
                       </div>
                     );
@@ -268,7 +275,7 @@ export function ListView({ tab }: { tab: TabState }) {
           {marqueeOverlay}
         </div>
       </ContextMenuTrigger>
-      <EntryMenuContent tab={tab} contextTarget={contextTarget} />
+      <EntryMenuContent tab={tab} contextTarget={contextTarget} open={menuOpen} />
     </ContextMenu>
   );
 }

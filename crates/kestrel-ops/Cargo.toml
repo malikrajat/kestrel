@@ -9,6 +9,7 @@ authors.workspace = true
 [dependencies]
 kestrel-archive.workspace = true
 kestrel-core.workspace = true
+kestrel-volume.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
@@ -18,18 +19,21 @@ zip.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 kestrel-platform-win.workspace = true
-windows = { version = "0.62.2", features = [
+windows = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_Storage_FileSystem",
 ] }
 
-[target.'cfg(not(windows))'.dependencies]
-kestrel-platform-linux.workspace = true
-
 [target.'cfg(target_os = "linux")'.dependencies]
+kestrel-platform-linux.workspace = true
+libc.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+kestrel-platform-macos.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
 zip.workspace = true
 tar.workspace = true
+flate2.workspace = true

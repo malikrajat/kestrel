@@ -5,6 +5,92 @@ file. The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and the project follows [Semantic Versioning](https://semver.org/).
 
 
+## [Unreleased]
+
+### Added
+
+- **Read-only Git working-copy context:** inside any local Git working copy Kestrel now shows a compact repository bar (branch, detached state, in-progress merge/rebase/`am`/cherry-pick/revert/bisect with rebase step counts, conflict and changed counts) and marks conflicted/changed items beside their names in every view, including folder rollups. **Show conflicts** selects conflicted entries in the current folder. Data is parsed directly from `.git/HEAD`, operation markers and `.git/index` (v2–v4) by the new Tauri-free `kestrel-core::vcs` module and typed `get_vcs_context` command; Kestrel never runs `git`, hooks or filters, and split/SHA-256/corrupt indexes report status as unavailable.
+- **Administrator confirmation dialog:** retrying a failed item or job as administrator now opens a dedicated modal that names the operation, item, location and error, explains the single-operation scope and that declining changes nothing, notes the OS permission prompt, and offers Cancel / Continue as administrator. Both error prompts and the Job Center use it; the old inline confirmation is gone.
+- **Arke comparison and README refresh:** new `docs/arke-comparison.md` (source-backed feature, design, performance and developer-workflow comparison with Arke 0.15.1 plus an adaptation backlog), a prioritised phase playbook in `docs/priority-roadmap.md` (Core/Decision/Optional bundles, nested sub-steps, acceptance criteria, owner decision register), and an Arke-style README with fresh screenshots and logo; the `Other Libraries` footer is preserved unchanged.
+
+### Changed
+
+- `operations` store tracks `pendingElevation` so error prompts and Job Center share one elevation confirmation flow and always ask before launching the elevated helper.
+- Added `vcs.*` and `operations.elevation.*` English strings, `GitBranchIcon`/`GitMergeIcon` icons, and mock Git context for `Documents/Projects` for browser/e2e development.
+
+## [2.0.0] - 2026-12-26
+
+Major release collecting the 2026-12-26 post-1.7.0 work: native macOS universal
+support, Flatpak packaging, signed update-manifest verification, expanded plugin
+and power-tool integrations, WSL management, and a major indexed-search and
+large-folder indexing speed-up.
+
+### Added
+
+- **macOS universal app (Apple Silicon + Intel):** new Tauri-free
+  `kestrel-platform-macos` crate and macOS desktop wiring implement the same
+  features and options as Windows and Linux: Finder/Quick Look icons and
+  thumbnails, Open With application bundles, AppKit clipboard file URLs and
+  native drag-out, macOS Trash with Put Back metadata, `diskutil`/`hdiutil`
+  drives/mount/eject and Disk Utility, Finder network mounts
+  (`smb://`/`afp://`/`nfs://`/`dav://`) with Keychain storage and Bonjour
+  discovery, iCloud Drive / `~/Library/CloudStorage` cloud roots, Keychain
+  secrets, `osascript` notifications, Terminal/iTerm2/Warp/kitty/Alacritty/
+  WezTerm launching, Spotlight/Recoll connectors, `.webloc` + symlink aliases,
+  `com.kestrel.*` extended attributes, read-only volume discovery/scanning with
+  administrator authorization, and `~/Applications/Kestrel.app` launcher link.
+- macOS uses `~/Library/Application Support/Kestrel`, `~/Library/Caches/Kestrel`
+  and `~/Library/Logs/Kestrel`, `~/Movies` as the videos folder, and the
+  macOS-style keyboard preset by default (Windows-style preset remains
+  selectable).
+- **Universal build commands:** `pnpm dist:mac` (universal `.app` + `.dmg`),
+  `pnpm dist:mac:universal`, `pnpm dist:mac:app`, `pnpm dist:mac:dmg` backed by
+  `scripts/build-macos-universal.mjs` (installs both Rust targets, builds with
+  `--target universal-apple-darwin`, verifies `x86_64` + `arm64` via
+  `lipo -archs`). Added `tauri.macos.conf.json`, generated `icons/icon.icns`
+  (`scripts/generate_icns.py`), native Overlay title bar with traffic lights,
+  CI `macos-latest` + universal package job, and release universal DMG job.
+- macOS-aware updater asset selection (universal `.dmg` preferred, `.pkg`
+  fallback), frontend macOS UI strings and `/Applications` navigation.
+- **Optional macOS NTFS read-write integration:** when the external
+  **macFUSE + `ntfs-3g`** helper is installed, macOS Drive Properties offers
+  “Mount read-write with ntfs-3g…” / “Remount read-write with ntfs-3g…”. Kestrel
+  detects the helper, unmounts macOS’s read-only mount when needed, requests
+  administrator authorization through `osascript`, mounts the volume read-write
+  at `/Volumes/<name>`, and falls back to `umount` for FUSE mounts on unmount/eject.
+  Without the helper NTFS stays read-only and the drive tool is disabled with
+  install guidance. No NTFS driver is bundled.
+- Docs: `docs/qa/macos-verification.md`, `docs/limitations.md` (consolidated
+  format/platform read-write matrix and compatibility limitations), updated
+  README, build, third-party notices and reference-machine matrix.
+
+### Changed
+
+- **Major version bump to 2.0.0** with refreshed version metadata (workspace
+  Cargo manifests and lockfile, root/desktop package manifests, Tauri config,
+  Windows manifest 2.0.0.0, Snap package, Linux/Flatpak AppStream release
+  history, updater examples and tests), onboarding What's new notes, refreshed
+  SBOM and a new Windows executable.
+- **Indexed search and live indexing speed:** search index schema v2 adds stored
+  folded sort keys with an automatic v1→v2 backfill migration and covering
+  index. Exact SQL predicate pushdown handles `kind:`, `ext:`, `size:`,
+  `modified:`, `created:`, `hidden:` and `system:` filters (plus supported
+  AND/OR combinations) with a `COUNT(*)` + `ORDER BY … LIMIT/OFFSET` fast path;
+  fallback scans defer unused columns, fold path tie-breakers lazily and use
+  top-k selection. The crawler batches metadata-cache writes in 512-row
+  transactions (removing per-file autocommit fsyncs), uses one stat per entry,
+  precomputes app-dir keys, fast-paths plain exclusions, passes MIME directly and
+  writes FTS from memory. On the real WebView2 100k fixture (100,100 entries):
+  indexing dropped from 786 s to ~97 s; IPC p95 `name:invoice` 169 → 7 ms,
+  `kind:image` 868 → 3 ms, `modified:today` 680 → 146 ms; UI p95 261 → 71 ms,
+  584 → 50 ms, 889 → 186 ms.
+- Search requests now fetch up to 2000 results per page (matching the backend
+  default, with the existing truncated-results notice), skip redundant
+  client-side re-sorting for already-sorted backend results, and avoid building
+  selection-id sets when no selection is preserved.
+- Release/version surfaces updated for the new major release, including the
+  release-readiness and in-app About/update fixtures.
+
 ## [1.7.0] - 2026-12-22
 
 ### Added

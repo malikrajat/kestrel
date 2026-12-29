@@ -1,4 +1,3 @@
-// biome-ignore-all lint/a11y/useSemanticElements: compact mode button group uses an ARIA group over a div
 // Phase 14.03 batch rename dialog: find/replace (plain + regex capture
 // groups), template tokens, case options, extension handling, live preview,
 // conflict/duplicate detection and undo.
@@ -14,12 +13,25 @@ import {
   Select,
   Spinner,
 } from "@/components/ui";
-import { t } from "@/i18n";
+import { type MessageKey, t } from "@/i18n";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import type { BatchRenameOptions, BatchRenamePlan } from "@/lib/ipc/types";
 import { useBrowserStore } from "@/stores/browser";
 import { useToastStore } from "@/stores/toast";
 import { useUiStore } from "@/stores/ui";
+
+const BATCH_STATUS_KEYS: Record<string, MessageKey> = {
+  ok: "phase14.batch.status.ok",
+  unchanged: "phase14.batch.status.unchanged",
+  invalid: "phase14.batch.status.invalid",
+  conflict: "phase14.batch.status.conflict",
+  duplicate: "phase14.batch.status.duplicate",
+};
+
+function batchStatusLabel(status: string): string {
+  const key = BATCH_STATUS_KEYS[status];
+  return key ? t(key) : status;
+}
 
 const DEFAULT_OPTIONS: BatchRenameOptions = {
   template: "",
@@ -167,6 +179,7 @@ export function BatchRenameDialog() {
         data-testid="batch-rename-dialog"
       >
         <div className="scroll-area flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-5 py-4">
+          {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
           <div className="flex flex-wrap gap-2" role="group" aria-label={t("phase14.batch.mode")}>
             <Button
               size="sm"
@@ -362,7 +375,7 @@ export function BatchRenameDialog() {
                           : "text-[var(--danger)]"
                       }`}
                     >
-                      {item.error ?? t(`phase14.batch.status.${item.status}`)}
+                      {item.error ?? batchStatusLabel(item.status)}
                     </td>
                   </tr>
                 ))}

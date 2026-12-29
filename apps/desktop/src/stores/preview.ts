@@ -2,6 +2,7 @@
 // Quick Look overlay state, rotation undo stack and cache invalidation.
 
 import { create } from "zustand";
+import { t } from "@/i18n";
 import { isAppVisible } from "@/lib/activity";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import type {
@@ -564,7 +565,9 @@ export const usePreviewStore = create<PreviewState>((set, get) => {
         }
         return result;
       } catch (reason) {
-        useToastStore.getState().pushError(toErrorEnvelope(reason), "Could not rotate image");
+        useToastStore
+          .getState()
+          .pushError(toErrorEnvelope(reason), t("preview.errors.rotateFailed"));
         return null;
       } finally {
         set((state) => ({
@@ -585,7 +588,9 @@ export const usePreviewStore = create<PreviewState>((set, get) => {
         refreshAfterFileChange(result.path);
         return true;
       } catch (reason) {
-        useToastStore.getState().pushError(toErrorEnvelope(reason), "Could not undo rotation");
+        useToastStore
+          .getState()
+          .pushError(toErrorEnvelope(reason), t("preview.errors.undoRotateFailed"));
         return false;
       }
     },

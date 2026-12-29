@@ -10,17 +10,19 @@ use kestrel_power::{
     AdvancedActionResult, BatchRenamePlan, BatchRenameRequest, BatchRenameResult, ChecksumEntry,
     ChecksumManifestResult, ChecksumVerifyResult, DiskUsageReport, DiskUsageRequest,
     DuplicateReport, DuplicateRequest, ExtractPdfPagesRequest, FolderCompareRequest,
-    FolderComparison, ImageTransformRequest, JoinFilesRequest, JoinResult, MarkPdfRequest,
-    MediaConvertRequest, MediaToolsStatus, MediaTrimRequest, MergePdfRequest, PdfOpResult,
-    PluginActionResult, PluginCatalog, PluginInfo, PluginProviderResult, SaveImageDataRequest,
-    SecureDeleteResult, SplitFileRequest, SplitPdfRequest, SplitResult, UndoRecord, UndoResult,
-    UndoStore,
+    FolderComparison, FolderSyncRequest, FolderSyncResult, ImageTransformRequest, JoinFilesRequest,
+    JoinResult, MarkPdfRequest, MediaConvertRequest, MediaToolsStatus, MediaTrimRequest,
+    MergePdfRequest, PdfOpResult, PluginActionResult, PluginCatalog, PluginInfo,
+    PluginProviderResult, SaveImageDataRequest, SecureDeleteResult, SplitFileRequest,
+    SplitPdfRequest, SplitResult, UndoRecord, UndoResult, UndoStore,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::State;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 use kestrel_platform_linux::phase14 as platform_phase14;
+#[cfg(target_os = "macos")]
+use kestrel_platform_macos::phase14 as platform_phase14;
 #[cfg(windows)]
 use kestrel_platform_win::phase14 as platform_phase14;
 
@@ -54,8 +56,13 @@ where
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub fn plan_batch_rename(request: BatchRenameRequest) -> Result<BatchRenamePlan, KestrelError> {
-    kestrel_power::plan_batch_rename(&request, now_ms())
+pub async fn plan_batch_rename(
+    request: BatchRenameRequest,
+) -> Result<BatchRenamePlan, KestrelError> {
+    blocking("Batch rename planning", move || {
+        kestrel_power::plan_batch_rename(&request, now_ms())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -126,6 +133,18 @@ pub async fn compare_folders(
 ) -> Result<FolderComparison, KestrelError> {
     blocking("Folder compare", move || {
         kestrel_power::compare_folders(&request)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apply_folder_sync(
+    state: State<'_, AppState>,
+    request: FolderSyncRequest,
+) -> Result<FolderSyncResult, KestrelError> {
+    let store = undo_store(&state);
+    blocking("Folder sync", move || {
+        kestrel_power::apply_folder_sync(&request, &store)
     })
     .await
 }
@@ -278,8 +297,12 @@ pub async fn mark_pdf(
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub fn list_plugins(state: State<'_, AppState>) -> PluginCatalog {
-    kestrel_power::list_plugins(&plugins_dir(&state))
+pub async fn list_plugins(state: State<'_, AppState>) -> Result<PluginCatalog, KestrelError> {
+    let dir = plugins_dir(&state);
+    blocking("List plugins", move || {
+        Ok(kestrel_power::list_plugins(&dir))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -303,8 +326,15 @@ pub fn set_plugin_enabled(
 }
 
 #[tauri::command]
-pub fn remove_plugin(state: State<'_, AppState>, plugin_id: String) -> Result<(), KestrelError> {
-    kestrel_power::remove_plugin(&plugins_dir(&state), &plugin_id)
+pub async fn remove_plugin(
+    state: State<'_, AppState>,
+    plugin_id: String,
+) -> Result<(), KestrelError> {
+    let dir = plugins_dir(&state);
+    blocking("Remove plugin", move || {
+        kestrel_power::remove_plugin(&dir, &plugin_id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -368,6 +398,31 @@ pub fn terminate_wsl_distro(distro: String) -> Result<(), KestrelError> {
 #[tauri::command]
 pub fn launch_wsl_distro(distro: String) -> Result<(), KestrelError> {
     platform_phase14::launch_wsl_distro(&distro)
+}
+
+#[tauri::command]
+pub fn create_wsl_distro(distro: String) -> Result<(), KestrelError> {
+    platform_phase14::create_wsl_distro(&distro)
+}
+
+#[tauri::command]
+pub fn import_wsl_distro(
+    distro: String,
+    install_location: String,
+    tar_path: String,
+    version: Option<u8>,
+) -> Result<(), KestrelError> {
+    platform_phase14::import_wsl_distro(&distro, &install_location, &tar_path, version.unwrap_or(2))
+}
+
+#[tauri::command]
+pub fn export_wsl_distro(distro: String, tar_path: String) -> Result<(), KestrelError> {
+    platform_phase14::export_wsl_distro(&distro, &tar_path)
+}
+
+#[tauri::command]
+pub fn unregister_wsl_distro(distro: String) -> Result<(), KestrelError> {
+    platform_phase14::unregister_wsl_distro(&distro)
 }
 
 #[tauri::command]

@@ -141,20 +141,25 @@ done in this slice (recorded in the Phase 14.10 parking lot).
   overflow menu; secondary buttons collapse below `2xl` to preserve the 125%-scale layout budget.
 - **Bookmarks** (`extras.bookmarks`) appear in the sidebar with add/remove and in the palette; **view presets**
   (`extras.viewPresets`) capture the active view/sort/group/stacks/icon/text/grid settings and apply from
-  View Options on demand. Named presets are global; binding a default preset to a specific folder is not yet
-  implemented (parked in 14.10 — per-folder view memory still stores the last used state as before).
+  View Options on demand. Named presets are global; 2026-12-26 follow-up adds per-folder default preset binding via `presetId` in view memory and View Options/Extras (manual view changes clear the binding).
 
 ### 10. Platform extras (14.09)
 
 Flatpak and Snap **reference templates** are added under `packaging/flatpak/` and `packaging/snap/` with
-desktop/metainfo/icon assets and build instructions in `docs/release/build.md`. They are intentionally marked
-unvalidated: `flatpak-builder`/`snapcraft` are not available in the verification environment. ARM64 guidance is
+desktop/metainfo/icon assets and build instructions in `docs/release/build.md`. **2026-12-26 second
+follow-up:** the Flatpak manifest was updated to GNOME 50 / Freedesktop 25.08 (`rust-stable` + `node22`,
+`NPM_CONFIG_PREFIX=/app`, source skip list), built with `flatpak-builder` 1.4.2 in WSL2 Ubuntu 24.04,
+bundled (`Kestrel_1.7.0_x86_64.flatpak` 9,834,152 B), installed via `flatpak install --user` and launched
+under WSLg (`Kestrel shell ready`); built metainfo passes `appstreamcli validate --no-net`. Snap remains a
+metadata-validated template only (`snapcraft` unavailable, `snapd` inactive in WSL); Flathub/store
+publishing and interactive strict-sandbox QA are still open. ARM64 guidance is
 documented (Windows Arm64 best-effort via the standard `aarch64-pc-windows-msvc` Rust target; Linux Arm64
-source builds only per D-14) and `scripts/build-msix.mjs` now resolves the `target/aarch64-pc-windows-msvc`
+source builds only per D-14) and `scripts/build-msix.mjs` resolves the `target/aarch64-pc-windows-msvc`
 release directory and passes `--target` when `--arch arm64` is requested, while preserving fixed MSIX output
-paths. Additional languages remain deferred under D-17 (English-only catalog but fully externalized), the
-memory-below-100 MB stretch goal is not met (466 MB WS/193 MB private measured in Phase 13), and the Details
-10k@125% performance gap remains a documented candidate for future column virtualization/DOM containment work.
+paths (local x64 MSVC tools lack the ARM64 linker, so no ARM64 bundle was built here). Additional languages
+remain deferred under D-17 (English-only catalog but fully externalized), the memory-below-100 MB stretch
+goal is not met (466 MB WS/193 MB private measured in Phase 13), and the Details 10k@125% performance gap
+remains a documented candidate for future column virtualization/DOM containment work.
 
 ### 11. Verification strategy
 
@@ -178,13 +183,11 @@ or external-tool paths fail safely with typed errors and undo where feasible; th
 versioned contract and samples; deferred providers degrade gracefully across both OSes; packaging templates
 and ARM64 guidance give release engineering a starting point.
 
-**Trade-offs and follow-ups (tracked in 14.10):** plugin actions/providers are not yet surfaced in the main
-context menu/preview/column/archive flows; the plugin permission model is advisory rather than sandboxed;
-icon themes are CSS treatments rather than installable icon packs; per-folder default view preset binding
-and folder compare apply/sync are not implemented (compare is preview-only); media
+**Trade-offs and follow-ups (tracked in 14.10):** plugin actions/providers are wired into item context menus/Quick Look, preview panes, Details columns and archive browsing (2026-12-26); the plugin permission model is advisory rather than sandboxed;
+icon themes are CSS treatments rather than installable icon packs; per-folder default view preset binding and folder compare apply/sync were added in the 2026-12-26 follow-up; media
 trim/convert beyond PCM WAV depends on optional ffmpeg; Tracker/Recoll/Windows Search connectors depend on
-external binaries/indexes; WSL management covers set-default/terminate/launch but not distro creation/import;
-Flatpak/Snap manifests need real Linux packaging runs; 14.09 translations/ARM64 promotion/memory stretch are
+external binaries/indexes; WSL management covers set-default/terminate/launch plus create/import/export/unregister (2026-12-26);
+Flatpak is now built/bundled/installed/launch-checked locally (Snap still needs a real Linux packaging run); 14.09 translations/ARM64 promotion/memory stretch are
 not complete, so item 14.09 stays unchecked with partial-delivery notes.
 
 **References:** `KESTREL-PLAN.md` Phase 14, `docs/plugins.md`, `docs/qa/phase14-verification.md`,

@@ -1,4 +1,3 @@
-// biome-ignore-all lint/a11y/useSemanticElements: custom styled checkbox button follows the WAI-ARIA checkbox pattern
 // Shared entry visual: native icon or thumbnail with overlay badges, checkbox
 // overlay and generic SVG fallback (Phase 3 items 3.02/3.04/3.14).
 
@@ -67,6 +66,7 @@ export function EntryCheckbox({
   size?: number;
 }) {
   return (
+    // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
     <button
       type="button"
       role="checkbox"

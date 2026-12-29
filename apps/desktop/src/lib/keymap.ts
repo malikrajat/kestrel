@@ -2,6 +2,7 @@
 // The Windows/PC preset is the default on both platforms; macOS-style resolves
 // Cmd to Ctrl and swaps Enter/rename semantics.
 
+import type { MessageKey } from "@/i18n";
 import type { KeyboardPreset } from "@/lib/ipc/types";
 
 export type KeymapAction =
@@ -86,7 +87,7 @@ export const EXTRA_ACTION_DEFAULTS: Partial<Record<KeymapAction, string[]>> = {
   newTextDocument: [],
 };
 
-export const KEYMAP_ACTION_LABELS: Record<KeymapAction, string> = {
+export const KEYMAP_ACTION_LABELS: Record<KeymapAction, MessageKey> = {
   open: "phase14.keybindings.actions.open",
   openInNewTab: "phase14.keybindings.actions.openInNewTab",
   rename: "phase14.keybindings.actions.rename",

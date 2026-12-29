@@ -48,6 +48,7 @@ export function NetworkConnectDialog() {
   const open = dialog !== null;
   const mode = dialog?.mode ?? "connect";
   const isWindows = capabilities?.platform === "windows";
+  const isMac = capabilities?.platform === "macos";
   const mapMode = mode === "map" && capabilities?.supportsMapNetworkDrive === true;
   const showDriveLetter = capabilities?.supportsMapNetworkDrive === true && mode === "map";
 
@@ -195,7 +196,6 @@ export function NetworkConnectDialog() {
             hint={mapMode ? t("network.folderPathHint") : t("network.addressHint")}
             value={uri}
             disabled={busy}
-            autoFocus
             spellCheck={false}
             autoComplete="off"
             onChange={(event) => {
@@ -241,9 +241,19 @@ export function NetworkConnectDialog() {
           <div className="flex flex-col gap-2.5">
             <Checkbox
               data-testid="network-remember"
-              label={isWindows ? t("network.rememberWindows") : t("network.rememberLinux")}
+              label={
+                isWindows
+                  ? t("network.rememberWindows")
+                  : isMac
+                    ? t("network.rememberMac")
+                    : t("network.rememberLinux")
+              }
               description={
-                isWindows ? t("network.rememberWindowsHint") : t("network.rememberLinuxHint")
+                isWindows
+                  ? t("network.rememberWindowsHint")
+                  : isMac
+                    ? t("network.rememberMacHint")
+                    : t("network.rememberLinuxHint")
               }
               checked={remember}
               disabled={busy}
@@ -262,7 +272,11 @@ export function NetworkConnectDialog() {
             data-testid="network-security-note"
             className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-[length:var(--text-xs)] text-[var(--text-secondary)]"
           >
-            {isWindows ? t("network.securityWindows") : t("network.securityLinux")}
+            {isWindows
+              ? t("network.securityWindows")
+              : isMac
+                ? t("network.securityMac")
+                : t("network.securityLinux")}
           </p>
 
           <div className="flex items-center justify-end gap-2 pt-1">

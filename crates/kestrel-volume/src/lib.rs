@@ -11,17 +11,27 @@
 //! access and UI live in the platform crates and the desktop command layer.
 
 mod block;
+pub mod broker;
 mod detect;
+pub mod fs;
 mod partition;
 mod scan;
+pub mod service;
 mod types;
 
 #[cfg(test)]
 mod tests;
 
-pub use block::{read_exact_at, read_prefix, BlockDevice, FileDevice, SliceDevice, VolumeError};
+pub use block::{
+    read_exact_at, read_prefix, BlockDevice, FileDevice, SliceDevice, SliceDeviceOwned, VolumeError,
+};
 pub use detect::detect_filesystem;
-pub use scan::{mounted_volume, scan, scan_image};
+pub use scan::{mounted_volume, scan, scan_image, scan_with_identity};
+pub use service::{
+    in_app_write_supported, parse_volume_entry_id, stable_child_volume_id, volume_entry_id,
+    OpenedVolume, VolumeChoice, VolumeLocationPath, VolumeManager, VolumeOpenOutcome,
+    VolumeRegistration, VolumeSession, VolumeSource,
+};
 pub use types::{
     support_for, FsDetection, FsKind, FsSupport, PartitionScheme, ScannedVolume, VolumeDevice,
     VolumeDeviceList, VolumeImageScan, VolumeScan,

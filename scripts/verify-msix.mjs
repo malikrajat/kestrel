@@ -45,6 +45,23 @@ function isHttps(value) {
   return typeof value === "string" && value.startsWith("https://");
 }
 
+function toMsixVersion(version) {
+  const core = String(version ?? "")
+    .trim()
+    .replace(/^v/i, "")
+    .split("+")[0]
+    .split("-")[0];
+  const parts = core.split(".").map((part) => Number(part));
+  if (
+    parts.length < 3 ||
+    parts.length > 4 ||
+    parts.some((part) => !Number.isInteger(part) || part < 0 || part > 65535)
+  ) {
+    return null;
+  }
+  return [parts[0], parts[1], parts[2], parts[3] ?? 0].join(".");
+}
+
 // 1. Store identity config ----------------------------------------------------
 const config = readJson(path.join(MSIX_DIR, "store.config.json"));
 if (config) {
@@ -185,13 +202,13 @@ if (listing) {
   );
 }
 
-// 5. Tauri bundle configuration: NSIS replaced by MSIX ------------------------
+// 5. Tauri default bundle configuration: MSI default; NSIS via explicit scripts ---
 const tauriConfig = readJson(path.join(TAURI_DIR, "tauri.conf.json"));
 if (tauriConfig) {
   const windowsTargets = tauriConfig.bundle?.targets ?? [];
   check(
     Array.isArray(windowsTargets) && !windowsTargets.includes("nsis"),
-    "tauri.conf.json no longer builds NSIS bundles",
+    "tauri.conf.json default Windows target does not bundle NSIS (NSIS is built explicitly by release scripts)",
   );
   check(!tauriConfig.bundle?.windows?.nsis, "tauri.conf.json has no NSIS configuration");
 }
@@ -211,20 +228,32 @@ check(
 );
 
 // 6. Build outputs (when present) --------------------------------------------
+const expectedMsixVersion = tauriConfig ? toMsixVersion(tauriConfig.version) : null;
+check(
+  Boolean(expectedMsixVersion),
+  `tauri.conf.json version is a valid MSIX version (${expectedMsixVersion})`,
+);
 const buildInfoPath = path.join(BUNDLE_DIR, "build-info.json");
 if (fs.existsSync(buildInfoPath)) {
   const info = readJson(buildInfoPath);
   if (info) {
-    const packagePath = info.path ?? path.join(BUNDLE_DIR, info.package ?? "");
+    const packagePath = info.path
+      ? path.resolve(ROOT, info.path)
+      : path.join(BUNDLE_DIR, info.package ?? "");
+    check(
+      info.version === expectedMsixVersion,
+      `built MSIX version matches current project version ${expectedMsixVersion} (found ${info.version})`,
+    );
+    const expectedPackage = `Kestrel_${expectedMsixVersion}_${info.arch}.msix`;
+    check(
+      info.package === expectedPackage,
+      `built MSIX package name matches Kestrel_${expectedMsixVersion}_<arch>.msix (found ${info.package})`,
+    );
     if (fs.existsSync(packagePath)) {
       const bytes = fs.statSync(packagePath).size;
       const hash = createHash("sha256").update(fs.readFileSync(packagePath)).digest("hex");
       check(bytes === info.bytes, "built MSIX size matches build-info.json");
       check(hash === info.sha256, "built MSIX sha256 matches build-info.json");
-      check(
-        /^Kestrel_\d+\.\d+\.\d+\.\d+_(x64|arm64)\.msix$/.test(info.package ?? ""),
-        "built MSIX package name follows Kestrel_<version>_<arch>.msix",
-      );
     } else {
       issues.push(`build-info.json points to a missing MSIX: ${packagePath}`);
     }

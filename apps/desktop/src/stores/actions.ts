@@ -1,6 +1,7 @@
 // Phase 12.04 custom actions catalog + execution store.
 
 import { create } from "zustand";
+import { t } from "@/i18n";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import type { ActionResult, CustomActionCatalog, ErrorEnvelope } from "@/lib/ipc/types";
 import { useSettingsStore } from "@/stores/settings";
@@ -62,7 +63,7 @@ export const useActionsStore = create<ActionsState>((set, get) => ({
       }
       return result;
     } catch (reason) {
-      useToastStore.getState().pushError(toErrorEnvelope(reason), "Could not run action");
+      useToastStore.getState().pushError(toErrorEnvelope(reason), t("actions.errors.runFailed"));
       return null;
     }
   },
@@ -70,7 +71,7 @@ export const useActionsStore = create<ActionsState>((set, get) => ({
   requestRunAction: async (actionId, paths) => {
     if (paths.length === 0) {
       useToastStore.getState().push({
-        title: "Select at least one item before running an action.",
+        title: t("actions.errors.selectItems"),
         tone: "info",
         durationMs: 2000,
       });

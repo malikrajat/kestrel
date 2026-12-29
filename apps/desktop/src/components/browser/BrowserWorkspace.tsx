@@ -1,4 +1,3 @@
-// biome-ignore-all lint/a11y/useSemanticElements: the custom split divider needs keyboard resize handlers beyond native hr
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
 import { useAnnouncer } from "@/components/a11y/LiveRegion";
@@ -17,6 +16,7 @@ import { RecentsView } from "@/components/browser/RecentsView";
 import { RowsView } from "@/components/browser/RowsView";
 import { TilesView } from "@/components/browser/TilesView";
 import { TrashView } from "@/components/browser/TrashView";
+import { VcsContextBar } from "@/components/browser/VcsContextBar";
 import {
   AlertTriangleIcon,
   ChevronUpIcon,
@@ -31,6 +31,7 @@ import { formatNumber, t } from "@/i18n";
 import { api, isTauriRuntime, toErrorEnvelope } from "@/lib/ipc/client";
 import { subscribeIpcEvent } from "@/lib/ipc/events";
 import type { CliOpenRequest, DirectoryChangedEvent, TabLocation } from "@/lib/ipc/types";
+import { useWindowPointerDrag } from "@/lib/useWindowPointerDrag";
 import { browserEntryVisible, type PaneId, type TabState, useBrowserStore } from "@/stores/browser";
 import { pathUnderCloudRoot, useNetworkStore } from "@/stores/network";
 import { useSettingsStore } from "@/stores/settings";
@@ -358,12 +359,14 @@ function PaneSurface({
   split,
   active,
   style,
+  className = "",
 }: {
   pane: PaneId;
   tab: TabState | null;
   split: boolean;
   active: boolean;
   style?: React.CSSProperties;
+  className?: string;
 }) {
   const setActivePane = useBrowserStore((state) => state.setActivePane);
   const closeSplitPane = useBrowserStore((state) => state.closeSplitPane);
@@ -375,7 +378,12 @@ function PaneSurface({
       data-pane={pane}
       data-drop-kind="pane"
       data-drop-pane={pane}
-      data-drop-path={tab?.location.provider === "local" ? tab.location.path : undefined}
+      data-drop-path={
+        tab?.location.provider === "local" ||
+        (tab?.location.provider === "volume" && tab.volumeInfo?.writeEnabled === true)
+          ? tab.location.path
+          : undefined
+      }
       data-focus-region={pane === "primary" ? "content" : split ? "content-secondary" : undefined}
       tabIndex={-1}
       style={style}
@@ -387,7 +395,7 @@ function PaneSurface({
       }}
       className={`flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--bg-content)] focus:outline-none ${
         split ? "min-w-[220px]" : "flex-1"
-      } ${
+      } ${className} ${
         split && active
           ? "ring-2 ring-inset ring-[var(--accent)]"
           : split
@@ -425,6 +433,7 @@ function PaneSurface({
         </div>
       ) : null}
       {tab?.location.provider === "archive" && !tab.error ? <ArchiveNotice tab={tab} /> : null}
+      {tab?.location.provider === "local" && !tab.error ? <VcsContextBar tab={tab} /> : null}
       <TabBody tab={tab} />
     </section>
   );
@@ -461,6 +470,7 @@ export function BrowserWorkspace({
   const resortTabs = useBrowserStore((state) => state.resortTabs);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const { start: startPointerDrag } = useWindowPointerDrag();
   const previousViewRef = useRef(activeTab?.viewMode);
   const previousTabIdRef = useRef(activeTab?.id);
   const previousPathRef = useRef(activeTab?.location.path);
@@ -689,13 +699,10 @@ export function BrowserWorkspace({
       useBrowserStore.setState({ splitRatio: next });
     };
     const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
       const ratio = useBrowserStore.getState().splitRatio;
       setSplitRatio(ratio);
     };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    startPointerDrag({ onMove, onEnd: onUp });
   };
 
   return (
@@ -729,6 +736,7 @@ export function BrowserWorkspace({
           }
         />
         {splitEnabled ? (
+          // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
           <div
             role="separator"
             aria-orientation={splitHorizontal ? "vertical" : "horizontal"}
@@ -762,7 +770,7 @@ export function BrowserWorkspace({
             tab={secondaryTab}
             split={true}
             active={activePane === "secondary"}
-            style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0 }}
+            className="flex-1"
           />
         ) : null}
       </div>

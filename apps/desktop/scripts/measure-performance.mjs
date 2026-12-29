@@ -14,7 +14,9 @@ import { chromium } from "@playwright/test";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(scriptDir, "../../..");
-const exe = path.join(repo, "target", "release", "kestrel.exe");
+const exe = process.env.KESTREL_PERF_EXE
+  ? path.resolve(repo, process.env.KESTREL_PERF_EXE)
+  : path.join(repo, "target", "release", "kestrel.exe");
 // Keep audit fixtures outside the default Home index root (C:\Users\<user>) so
 // the live unindexed search path is exercised deterministically.
 const tmpRoot = path.join(path.dirname(repo), "kestrel-perf-audit");
@@ -159,6 +161,8 @@ async function cdpPages() {
   }
 }
 
+let runningInstance = null;
+
 async function launch() {
   const startedAt = Date.now();
   const child = spawn(exe, [], {
@@ -166,6 +170,7 @@ async function launch() {
       ...process.env,
       KESTREL_HOME: configDir,
       KESTREL_DISABLE_TRASH_AUTOPURGE: "1",
+      KESTREL_DISABLE_SINGLE_INSTANCE: "1",
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=*`,
     },
     stdio: "ignore",
@@ -196,7 +201,14 @@ async function launch() {
   const shellMs = Date.now() - startedAt;
   await page.locator('[data-testid="home-hub"]').first().waitFor();
   const interactiveMs = Date.now() - startedAt;
-  return { child, browser, page, startup: { cdpReadyMs, shellMs, interactiveMs } };
+  const instance = {
+    child,
+    browser,
+    page,
+    startup: { cdpReadyMs, shellMs, interactiveMs },
+  };
+  runningInstance = instance;
+  return instance;
 }
 
 async function closeApp(instance) {
@@ -215,6 +227,7 @@ async function closeApp(instance) {
   } catch {
     // already closed
   }
+  if (runningInstance === instance) runningInstance = null;
   await sleep(500);
 }
 
@@ -594,7 +607,11 @@ async function main() {
 main().catch((error) => {
   console.error(error);
   try {
-    spawnSync("taskkill", ["/IM", "kestrel.exe", "/T", "/F"], { stdio: "ignore" });
+    if (runningInstance?.child?.exitCode === null) {
+      spawnSync("taskkill", ["/PID", String(runningInstance.child.pid), "/T", "/F"], {
+        stdio: "ignore",
+      });
+    }
   } catch {
     // ignore
   }

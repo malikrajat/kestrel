@@ -1,12 +1,9 @@
-// biome-ignore-all lint/a11y/noNoninteractiveTabindex: keyboard focus lives on the view region; filmstrip items use roving selection
-// biome-ignore-all lint/a11y/useSemanticElements: virtualized WAI-ARIA grids/rows cannot use native table semantics
-// biome-ignore-all lint/a11y/useFocusableInteractive: the focusable view container owns keyboard navigation; items are pointer conveniences
-// biome-ignore-all lint/a11y/useKeyWithClickEvents: keyboard navigation lives on the focusable container; item clicks are pointer conveniences
 // Phase 3 Gallery view (item 3.10): large preview, metadata card and a
 // virtualized filmstrip. Full Quick Look rendering continues in Phase 7.
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useEffect, useMemo, useRef } from "react";
 import { EntryCheckbox, EntryVisual } from "@/components/browser/EntryVisual";
+import { VcsEntryMark } from "@/components/browser/VcsEntryMark";
 import {
   clearSelectionOnEmptyPointerDown,
   currentDropTargetProps,
@@ -20,6 +17,7 @@ import {
   useEntryContextMenu,
   useTypeAhead,
   useViewScroll,
+  viewEntryDomId,
 } from "@/components/browser/viewShared";
 import {
   ImageIcon,
@@ -64,7 +62,7 @@ export function GalleryView({ tab }: { tab: TabState }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [filmstripRef] = useElementSize<HTMLDivElement>();
   const { onScroll: persistScroll } = useViewScroll(tab, "gallery", filmstripRef, "horizontal");
-  const { contextTarget, setContextTarget, handleContextMenu } = useEntryContextMenu(tab);
+  const { contextTarget, handleContextMenu, menuOpen, handleOpenChange } = useEntryContextMenu(tab);
   const quickLookEnabled = settings?.preview.quickLookEnabled !== false;
   const rotatingPaths = usePreviewStore((state) => state.rotatingPaths);
   const rotateUndoStack = usePreviewStore((state) => state.rotateUndoStack);
@@ -283,8 +281,9 @@ export function GalleryView({ tab }: { tab: TabState }) {
           data-testid="gallery-metadata"
           className="flex max-w-[640px] flex-col items-center gap-1 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-center"
         >
-          <p className="max-w-full break-words text-[length:var(--text-md)] font-semibold text-[var(--text-primary)]">
-            {displayNameFor(selected, showExtensions)}
+          <p className="flex max-w-full flex-wrap items-center justify-center gap-1.5 break-words text-[length:var(--text-md)] font-semibold text-[var(--text-primary)]">
+            <span>{displayNameFor(selected, showExtensions)}</span>
+            <VcsEntryMark folderPath={tab.location.path} entryName={selected.name} />
           </p>
           <p className="text-[length:var(--text-xs)] text-[var(--text-tertiary)]">
             {entryTypeLabel(selected)}
@@ -308,17 +307,15 @@ export function GalleryView({ tab }: { tab: TabState }) {
   };
 
   return (
-    <ContextMenu
-      onOpenChange={(open) => {
-        if (!open) setContextTarget(null);
-      }}
-    >
+    <ContextMenu onOpenChange={handleOpenChange}>
       <ContextMenuTrigger asChild>
+        {/* biome-ignore lint/a11y/useSemanticElements: gallery region is a custom WAI-ARIA view container */}
         <div
           ref={rootRef}
           data-testid="gallery-view"
           data-view-root="true"
           role="region"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: the focusable gallery view owns keyboard navigation
           tabIndex={0}
           aria-label={tab.title}
           onKeyDown={handleKeyDown}
@@ -438,8 +435,14 @@ export function GalleryView({ tab }: { tab: TabState }) {
                 ref={filmstripRef}
                 data-testid="gallery-filmstrip"
                 role="listbox"
+                tabIndex={0}
                 aria-multiselectable="true"
                 aria-label={t("browser.gallery.filmstrip")}
+                aria-activedescendant={
+                  activeTabId === tab.id && tab.activeId
+                    ? viewEntryDomId(tab.id, tab.activeId)
+                    : undefined
+                }
                 onScroll={persistScroll}
                 className="scroll-area relative h-full overflow-x-auto overflow-y-hidden"
               >
@@ -455,6 +458,7 @@ export function GalleryView({ tab }: { tab: TabState }) {
                     return (
                       <button
                         key={entry.id}
+                        id={viewEntryDomId(tab.id, entry.id)}
                         type="button"
                         role="option"
                         aria-selected={isSelected}
@@ -523,7 +527,7 @@ export function GalleryView({ tab }: { tab: TabState }) {
           ) : null}
         </div>
       </ContextMenuTrigger>
-      <EntryMenuContent tab={tab} contextTarget={contextTarget} />
+      <EntryMenuContent tab={tab} contextTarget={contextTarget} open={menuOpen} />
     </ContextMenu>
   );
 }

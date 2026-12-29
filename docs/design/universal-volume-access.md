@@ -1,11 +1,36 @@
 # Universal drive access — open any drive on any OS inside Kestrel
 
-- **Date:** 2026-12-22
-- **Status:** Design approved by the owner on 2026-12-22 and promoted to **Phase 15** in `KESTREL-PLAN.md`. **15.01
-  (read-only partition/filesystem discovery, Volume Hub, disk-image inspection and the read-only elevated scan
-  helper) is implemented and verified locally** — see `docs/qa/phase15-verification.md`. 15.02–15.06 (in-app
-  read-only browsing, safe writes, optional helpers, encrypted volumes, macOS backend) remain pending owner
-  scheduling and are not implemented.
+- **Date:** 2026-12-22 (updated 2026-12-26 after 15.02–15.05 implementation and 15.06 DiskArbitration/IOKit discovery)
+- **Status:** Design approved by the owner on 2026-12-22 and promoted to **Phase 15** in `KESTREL-PLAN.md`.
+  **15.01–15.05 are implemented and verified locally** (read-only discovery, in-app read-only browsing/copy-out,
+  safe FAT32/exFAT writes, gated optional write helpers, gated encrypted-volume unlock UX and remaining-format
+  detect-only handling) — see `docs/qa/phase15-verification.md`. **15.06 (macOS backend)** was originally out of
+  scope; the 2026-12-26 macOS port added compile-checked direct DiskArbitration/IOKit `IOMedia`/`DADiskCopyDescription`
+  discovery with `diskutil` fallback, `osascript`-authorized helpers and optional external macFUSE + `ntfs-3g`
+  NTFS read-write remount. It remains **unchecked** pending real-Mac hardware QA and Apple Developer
+  signing/notarization; no in-app NTFS write helper/FSKit is bundled.
+- **Implementation status (2026-12-26):**
+  - FAT12/16/32 + exFAT read/write use pure-Rust `hadris-fat` 3.0.0-rc.5 (MIT) in-process; first open of a volume
+    is always read-only and editing requires the explicit per-session confirmation dialog (optional remember
+    toggle defaults to OFF and stores only stable ids, never secrets).
+  - NTFS read uses pure-Rust `hadris-ntfs` 3.0.0-rc.5 (MIT) in-process; ext2/3/4 read uses `ext4-view` 1.0.0
+    (MIT/Apache-2.0); ISO 9660/UDF read uses `hadris-iso`/`hadris-udf` (MIT).
+  - APFS and HFS+ read run in an out-of-process pure-decoder helper (`kestrel-volume-helper`, same executable
+    branch `--volume-read-helper`, `hadris-apfs` 3.0.0-rc.5 + `hfsplus` 0.6.1, both permissive) over a versioned
+    stdio protocol with bounded block-read callbacks. APFS is never advertised writable outside macOS; HFS+ is
+    read-only (journaled/inconsistent volumes flagged).
+  - Raw device access runs through the on-demand elevated broker helper (`--volume-broker-helper`) with a private
+    token-authenticated endpoint (0600 Unix socket / ACL-restricted Windows named pipe), identity re-check by
+    device re-scan, bounded per-session ranges and read-only handles for read sessions. No resident daemon.
+  - Optional ext4/HFS+ write helpers and BitLocker/LUKS unlock helpers are **gated and not shipped in this build**:
+    capabilities report them unavailable, the helper protocol returns typed `HELPER_MISSING` errors, the UI shows
+    "helper not installed" guidance, and real unlock/write is pending manual QA with a helper build. FileVault
+    APFS unlock code paths exist but are not validated against a macOS-created FileVault image yet.
+  - btrfs, XFS, ReFS, classic HFS, swap and LVM2 remain detect-only with clear notes.
+  - Preview, Open With and drag-out use bounded temp staging with cleanup; copy-out supports progress/ETA/pause/
+    cancel, conflicts (Replace/Skip/Keep Both/Merge), verify-copy and the job journal. Volume copy-in writes to a
+    temporary name, verifies when requested (always for move), renames and cleans up on failure/cancel; copy-in
+    undo removes created entries and move-in undo restores the trashed local source.
 - **Owner request (paraphrased from case study):** Drives formatted by another OS (e.g. an NTFS pen drive on a
   MacBook, a Mac APFS/HFS+ pen drive on Windows or Linux, a Linux ext4 stick on Windows, a bootable
   multi-partition installer stick) should not be blocked just because the host OS refuses to mount them.
@@ -106,8 +131,8 @@ Platform discovery stays in the existing platform crates:
 - `kestrel-platform-win`: SetupAPI/IOCTL disk + partition enumeration, volume-to-disk extents, removable media
   serial identity, hotplug notifications, mount/eject via shell APIs.
 - `kestrel-platform-linux`: `/sys/class/block`, udev, `udisks2` D-Bus (mount/eject/polkit), raw `/dev/*` identity.
-- `kestrel-platform-macos` (future): DiskArbitration + IOKit enumeration, `diskutil` plist fallback, raw
-  `/dev/rdisk*`.
+- `kestrel-platform-macos`: DiskArbitration + IOKit enumeration implemented (with `diskutil` plist fallback), raw
+  `/dev/rdisk*` access and `osascript`-authorized broker/scan helpers.
 
 ### 3.2 Privileged Volume Broker (required for raw access)
 

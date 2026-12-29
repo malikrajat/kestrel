@@ -54,6 +54,70 @@ pub fn archive_parent_location(
     })
 }
 
+/// Executable/script/shortcut extensions that must not be extracted-and-launched
+/// straight from an untrusted archive with a single click.
+const BLOCKED_ARCHIVE_OPEN_EXTENSIONS: &[&str] = &[
+    "exe",
+    "msi",
+    "msix",
+    "msixbundle",
+    "appx",
+    "bat",
+    "cmd",
+    "com",
+    "pif",
+    "scr",
+    "ps1",
+    "psm1",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "hta",
+    "cpl",
+    "lnk",
+    "url",
+    "desktop",
+    "app",
+    "command",
+    "appimage",
+    "run",
+    "sh",
+    "bash",
+    "zsh",
+    "py",
+    "pl",
+    "rb",
+    "jar",
+    "reg",
+    "scf",
+];
+
+fn archive_open_block_reason(entry: &str) -> Option<&'static str> {
+    let lower = entry.to_ascii_lowercase();
+    let name = lower.rsplit(['/', '\\']).next().unwrap_or(lower.as_str());
+    let extension = name.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
+    if BLOCKED_ARCHIVE_OPEN_EXTENSIONS.contains(&extension) {
+        Some("Executable or script files inside archives must be extracted first and opened explicitly.")
+    } else {
+        None
+    }
+}
+
+/// On Windows, mark files extracted from an archive with Mark-of-the-Web
+/// (`Zone.Identifier` ZoneId=3) so SmartScreen/Office treat them as downloaded.
+#[cfg(windows)]
+fn mark_extracted_with_motw(path: &Path) {
+    let mut stream = path.as_os_str().to_os_string();
+    stream.push(":Zone.Identifier");
+    let _ = std::fs::write(PathBuf::from(stream), "[ZoneTransfer]\r\nZoneId=3\r\n");
+}
+
+#[cfg(not(windows))]
+fn mark_extracted_with_motw(_path: &Path) {}
+
 #[tauri::command]
 pub async fn open_archive_entry(
     state: State<'_, AppState>,
@@ -68,11 +132,8 @@ pub async fn open_archive_entry(
             "No archive entry was selected.",
         ));
     }
-    let lower = inner.to_ascii_lowercase();
-    if lower.ends_with(".desktop") || lower.ends_with(".lnk") || lower.ends_with(".url") {
-        return Err(KestrelError::invalid_input(
-            "Shortcuts inside archives must be extracted before they can be opened.",
-        ));
+    if let Some(reason) = archive_open_block_reason(&inner) {
+        return Err(KestrelError::invalid_input(reason));
     }
     let service = Arc::clone(&state.archive);
     let extracted = tokio::task::spawn_blocking(move || {
@@ -82,6 +143,7 @@ pub async fn open_archive_entry(
     .map_err(|error| {
         KestrelError::internal("Archive extraction task failed.").with_detail(error.to_string())
     })??;
+    mark_extracted_with_motw(&extracted);
     crate::platform_open_default(&extracted)?;
     Ok(extracted.to_string_lossy().to_string())
 }
@@ -281,6 +343,39 @@ pub fn new_archive_service(cache_dir: &Path) -> Arc<ArchiveService> {
 mod tests {
     use super::*;
     use kestrel_core::LinkKind;
+
+    #[test]
+    fn archive_open_blocks_executables_and_allows_documents() {
+        for blocked in [
+            "setup.exe",
+            "folder/INSTALL.BAT",
+            "installer.msi",
+            "script.ps1",
+            "payload.js",
+            "Shortcut.lnk",
+            "app.desktop",
+            "run.sh",
+            "bundle.appimage",
+            "folder/archive.SCR",
+        ] {
+            assert!(
+                archive_open_block_reason(blocked).is_some(),
+                "{blocked} should be blocked"
+            );
+        }
+        for allowed in [
+            "report.pdf",
+            "photo.png",
+            "notes.txt",
+            "data.json",
+            "folder/readme.md",
+        ] {
+            assert!(
+                archive_open_block_reason(allowed).is_none(),
+                "{allowed} should be allowed"
+            );
+        }
+    }
 
     fn create_req(
         directory: &Path,

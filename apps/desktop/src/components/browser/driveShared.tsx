@@ -1,7 +1,7 @@
 // Shared drive presentation helpers (capacity bars, type glyphs/labels).
 
 import { HardDriveIcon, NetworkIcon } from "@/components/icons";
-import { formatBytes, t } from "@/i18n";
+import { formatBytes, type MessageKey, t } from "@/i18n";
 import type { DriveInfo } from "@/lib/ipc/types";
 
 export function driveUsedBytes(drive: DriveInfo): number {
@@ -17,16 +17,33 @@ export function driveUsedPercent(drive: DriveInfo): number {
   return Math.min(100, Math.max(0, Math.round((driveUsedBytes(drive) / total) * 100)));
 }
 
-export function driveMediaLabelKey(drive: DriveInfo): string {
+const DRIVE_MEDIA_KEYS: Record<string, MessageKey> = {
+  ssd: "drive.type.ssd",
+  hdd: "drive.type.hdd",
+  removable: "drive.type.removable",
+  optical: "drive.type.optical",
+  network: "drive.type.network",
+  root: "drive.type.root",
+  unknown: "drive.type.unknown",
+};
+
+const DRIVE_KIND_KEYS: Record<string, MessageKey> = {
+  fixed: "drive.kind.fixed",
+  removable: "drive.kind.removable",
+  optical: "drive.kind.optical",
+  network: "drive.kind.network",
+  ramdisk: "drive.kind.ramdisk",
+  root: "drive.kind.root",
+  unknown: "drive.kind.unknown",
+};
+
+export function driveMediaLabelKey(drive: DriveInfo): MessageKey {
   const key = drive.mediaType || drive.kind;
-  const known = ["ssd", "hdd", "removable", "optical", "network", "root", "unknown"];
-  return known.includes(key) ? `drive.type.${key}` : "drive.type.unknown";
+  return DRIVE_MEDIA_KEYS[key] ?? "drive.type.unknown";
 }
 
-export function driveKindLabelKey(drive: DriveInfo): string {
-  const known = ["fixed", "removable", "optical", "network", "ramdisk", "root", "unknown"];
-  const key = known.includes(drive.kind) ? drive.kind : "unknown";
-  return `drive.kind.${key}`;
+export function driveKindLabelKey(drive: DriveInfo): MessageKey {
+  return DRIVE_KIND_KEYS[drive.kind] ?? "drive.kind.unknown";
 }
 
 export function DriveGlyph({

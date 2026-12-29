@@ -62,7 +62,7 @@ describe("AboutPanel", () => {
     const user = userEvent.setup();
     render(<AboutPanel />);
     expect(screen.getByTestId("about-hero")).toHaveTextContent("Kestrel");
-    expect(screen.getByTestId("about-hero")).toHaveTextContent("v1.7.0");
+    expect(screen.getByTestId("about-hero")).toHaveTextContent("v2.0.0");
     expect(screen.getByTestId("about-hero")).toHaveTextContent("Built by Rajat Malik");
     expect(screen.getByTestId("about-hero")).toHaveTextContent("MIT");
 
@@ -83,6 +83,18 @@ describe("AboutPanel", () => {
       expect(mockGetOpenedUrls()).toContain(
         "https://github.com/malikrajat/kestrel/issues/new/choose",
       ),
+    );
+  });
+
+  it("shows the GitHub Sponsors button in About and opens the sponsor page", async () => {
+    const user = userEvent.setup();
+    render(<AboutPanel />);
+    const sponsor = screen.getByTestId("about-sponsor");
+    expect(sponsor).toHaveTextContent("Sponsor Kestrel");
+    expect(sponsor).toHaveTextContent("GitHub Sponsors");
+    await user.click(screen.getByTestId("about-sponsor-button"));
+    await waitFor(() =>
+      expect(mockGetOpenedUrls()).toContain("https://github.com/sponsors/malikrajat"),
     );
   });
 

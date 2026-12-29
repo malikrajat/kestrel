@@ -1,0 +1,40 @@
+[package]
+name = "kestrel-platform-macos"
+description = "macOS desktop integration adapters (Finder/AppKit bridges, volumes, Trash, icons) for Kestrel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+kestrel-core.workspace = true
+kestrel-volume.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+plist = "1.10.5"
+image.workspace = true
+uuid.workspace = true
+libc.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", features = [
+  "std",
+  "NSArray",
+  "NSData",
+  "NSDictionary",
+  "NSError",
+  "NSGeometry",
+  "NSObject",
+  "NSString",
+  "NSURL",
+] }
+objc2-app-kit = { version = "0.3.2", features = [
+  "std",
+  "NSPasteboard",
+  "NSPasteboardItem",
+] }
+core-foundation = "0.10.1"
+
+[dev-dependencies]
+tempfile.workspace = true

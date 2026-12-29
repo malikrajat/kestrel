@@ -1,10 +1,8 @@
-// biome-ignore-all lint/a11y/useSemanticElements: virtualized WAI-ARIA grids/rows cannot use native table semantics
-// biome-ignore-all lint/a11y/useFocusableInteractive: the focusable view container owns keyboard navigation; items are pointer conveniences
-// biome-ignore-all lint/a11y/useKeyWithClickEvents: keyboard navigation lives on the focusable container; item clicks are pointer conveniences
 // Phase 3 Content view (item 3.06): virtualized rows with metadata lines.
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EntryCheckbox, EntryVisual } from "@/components/browser/EntryVisual";
+import { VcsEntryMark } from "@/components/browser/VcsEntryMark";
 import {
   currentDropTargetProps,
   dragSourcePointerDown,
@@ -20,6 +18,7 @@ import {
   useMarqueeSelection,
   useTypeAhead,
   useViewScroll,
+  viewEntryDomId,
 } from "@/components/browser/viewShared";
 import { ChevronDownIcon, ChevronRightIcon } from "@/components/icons";
 import { EntryTagDots } from "@/components/tags/TagChecklist";
@@ -57,7 +56,7 @@ export function ContentView({ tab }: { tab: TabState }) {
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const { onScroll } = useViewScroll(tab, "content", scrollRef);
-  const { contextTarget, setContextTarget, handleContextMenu } = useEntryContextMenu(tab);
+  const { contextTarget, handleContextMenu, menuOpen, handleOpenChange } = useEntryContextMenu(tab);
 
   const visible = useMemo(
     () =>
@@ -193,12 +192,9 @@ export function ContentView({ tab }: { tab: TabState }) {
   };
 
   return (
-    <ContextMenu
-      onOpenChange={(open) => {
-        if (!open) setContextTarget(null);
-      }}
-    >
+    <ContextMenu onOpenChange={handleOpenChange}>
       <ContextMenuTrigger asChild>
+        {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
         <div
           ref={scrollRef}
           data-testid="content-view"
@@ -206,6 +202,11 @@ export function ContentView({ tab }: { tab: TabState }) {
           tabIndex={0}
           aria-label={tab.title}
           aria-multiselectable="true"
+          aria-activedescendant={
+            activeTabId === tab.id && tab.activeId
+              ? viewEntryDomId(tab.id, tab.activeId)
+              : undefined
+          }
           onKeyDown={handleKeyDown}
           onContextMenu={handleContextMenu}
           onScroll={onScroll}
@@ -223,6 +224,7 @@ export function ContentView({ tab }: { tab: TabState }) {
               if (row.kind === "header") {
                 const collapsed = tab.collapsedGroups.includes(row.group.id);
                 return (
+                  // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
                   <div
                     key={row.key}
                     role="row"
@@ -232,6 +234,7 @@ export function ContentView({ tab }: { tab: TabState }) {
                       transform: `translateY(${virtualRow.start}px)`,
                     }}
                   >
+                    {/* biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation; custom WAI-ARIA widget semantics */}
                     <div role="gridcell" aria-colindex={1} className="flex">
                       <button
                         type="button"
@@ -257,8 +260,10 @@ export function ContentView({ tab }: { tab: TabState }) {
               const active = activeTabId === tab.id && tab.activeId === entry.id;
               const lines = secondaryInfoLines(entry);
               return (
+                // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useKeyWithClickEvents lint/a11y/useSemanticElements: focusable container owns keyboard navigation; keyboard navigation lives on the container
                 <div
                   key={row.key}
+                  id={viewEntryDomId(tab.id, entry.id)}
                   role="row"
                   aria-selected={selected}
                   data-entry-id={entry.id}
@@ -282,6 +287,7 @@ export function ContentView({ tab }: { tab: TabState }) {
                     contain: "layout paint style",
                   }}
                 >
+                  {/* biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation */}
                   <div
                     role="gridcell"
                     aria-colindex={1}
@@ -311,6 +317,11 @@ export function ContentView({ tab }: { tab: TabState }) {
                         >
                           {displayNameFor(entry, showExtensions)}
                         </span>
+                        <VcsEntryMark
+                          folderPath={tab.location.path}
+                          entryName={entry.name}
+                          iconOnly
+                        />
                         <EntryTagDots names={entry.tags} />
                       </span>
                       {lines.map((line) => (
@@ -335,7 +346,7 @@ export function ContentView({ tab }: { tab: TabState }) {
           {marqueeOverlay}
         </div>
       </ContextMenuTrigger>
-      <EntryMenuContent tab={tab} contextTarget={contextTarget} />
+      <EntryMenuContent tab={tab} contextTarget={contextTarget} open={menuOpen} />
     </ContextMenu>
   );
 }

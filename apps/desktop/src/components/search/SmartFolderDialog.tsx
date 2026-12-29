@@ -4,14 +4,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Dialog, DialogContent, Input, Switch } from "@/components/ui";
 import { DEFAULT_SMART_FOLDER_COLOR } from "@/config/colors";
-import { t } from "@/i18n";
+import { type MessageKey, t } from "@/i18n";
 import type { SavedSearchInput, SmartFolder } from "@/lib/ipc/types";
 import { buildFilterToken, validateQuery } from "@/lib/search/query";
 import { useBrowserStore } from "@/stores/browser";
 import { useSearchStore } from "@/stores/search";
 import { useUiStore } from "@/stores/ui";
 
-const VIEW_OPTIONS = [
+const VIEW_OPTIONS: { value: string; labelKey: MessageKey }[] = [
   { value: "", labelKey: "search.smart.inherit" },
   { value: "details", labelKey: "settings.views.viewDetails" },
   { value: "icons", labelKey: "settings.views.viewIcons" },
@@ -23,7 +23,7 @@ const VIEW_OPTIONS = [
   { value: "gallery", labelKey: "settings.views.viewGallery" },
 ];
 
-const SORT_OPTIONS = [
+const SORT_OPTIONS: { value: string; labelKey: MessageKey }[] = [
   { value: "", labelKey: "search.smart.inherit" },
   { value: "name", labelKey: "browser.sort.name" },
   { value: "modified", labelKey: "browser.sort.modified" },
@@ -33,7 +33,7 @@ const SORT_OPTIONS = [
   { value: "path", labelKey: "browser.sort.path" },
 ];
 
-const GROUP_OPTIONS = [
+const GROUP_OPTIONS: { value: string; labelKey: MessageKey }[] = [
   { value: "", labelKey: "search.smart.inherit" },
   { value: "none", labelKey: "search.group.none" },
   { value: "kind", labelKey: "search.group.kind" },

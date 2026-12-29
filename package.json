@@ -1,8 +1,8 @@
 {
   "name": "kestrel",
   "private": true,
-  "version": "1.7.0",
-  "description": "Kestrel — Windows power. Finder flow. Kestrel speed. Monorepo: Tauri 2 + Rust + React + TypeScript",
+  "version": "2.0.0",
+  "description": "Kestrel — Windows power. Finder flow. Kestrel speed. Monorepo: Tauri 2 + Rust + React + TypeScript (Windows, Linux, macOS universal)",
   "license": "MIT",
   "packageManager": "pnpm@11.5.1",
   "engines": {
@@ -20,7 +20,10 @@
     "dist:win": "pnpm --filter @kestrel/desktop tauri build --bundles nsis",
     "dist:win:msi": "pnpm --filter @kestrel/desktop tauri build --bundles msi",
     "dist:win:all": "pnpm --filter @kestrel/desktop tauri build --bundles nsis,msi",
-    "dist:mac": "pnpm --filter @kestrel/desktop tauri build --target universal-apple-darwin --bundles dmg",
+    "dist:mac": "node scripts/build-macos-universal.mjs app,dmg",
+    "dist:mac:universal": "node scripts/build-macos-universal.mjs app,dmg",
+    "dist:mac:app": "node scripts/build-macos-universal.mjs app",
+    "dist:mac:dmg": "node scripts/build-macos-universal.mjs dmg",
     "dist:linux": "pnpm --filter @kestrel/desktop tauri build --bundles appimage",
     "dist:linux:deb": "pnpm --filter @kestrel/desktop tauri build --bundles deb",
     "dist:linux:rpm": "pnpm --filter @kestrel/desktop tauri build --bundles rpm",
@@ -35,7 +38,10 @@
     "bench:ui": "pnpm --filter @kestrel/desktop bench:ui",
     "msix": "node scripts/build-msix.mjs",
     "verify:store": "node scripts/verify-msix.mjs",
+    "verify:packaging": "node scripts/verify-packaging.mjs",
     "verify:security": "node scripts/security-audit.mjs",
+    "verify:versions": "node scripts/verify-versions.mjs",
+    "verify:commands": "node scripts/verify-command-contract.mjs",
     "generate:sbom": "node scripts/generate-sbom.mjs",
     "checksums": "node scripts/release-checksums.mjs"
   },

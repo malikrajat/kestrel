@@ -20,6 +20,23 @@
     }
   ],
   "previewProviders": [],
-  "columnProviders": [],
-  "archiveProviders": []
+  "columnProviders": [
+    {
+      "id": "summary",
+      "name": "File summary",
+      "runtime": "node",
+      "entry": "column.mjs",
+      "args": ["{path}"]
+    }
+  ],
+  "archiveProviders": [
+    {
+      "id": "knote-archive",
+      "name": "KNOTE bundle",
+      "extensions": [".knote"],
+      "runtime": "node",
+      "entry": "archive.mjs",
+      "args": ["{path}"]
+    }
+  ]
 }

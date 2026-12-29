@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "@/App";
-import { createDefaultSettings, resetMockState } from "@/lib/ipc/mock";
+import { createDefaultSettings, mockGetOpenedUrls, resetMockState } from "@/lib/ipc/mock";
 import { useSettingsStore } from "@/stores/settings";
 import { useToastStore } from "@/stores/toast";
 import { useUiStore } from "@/stores/ui";
@@ -46,6 +46,22 @@ describe("AppShell", () => {
     // Skip links and semantic landmarks exist for keyboard/screen-reader users.
     expect(screen.getByRole("button", { name: "Skip to main content" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Navigation sidebar" })).toBeInTheDocument();
+  });
+
+  it("shows Sponsor buttons in the title bar and Home and opens GitHub Sponsors", async () => {
+    const user = userEvent.setup();
+    await renderApp();
+    expect(await screen.findByTestId("home-sponsor")).toHaveTextContent("Sponsor Kestrel");
+    await user.click(screen.getByTestId("titlebar-sponsor"));
+    await waitFor(() =>
+      expect(mockGetOpenedUrls()).toContain("https://github.com/sponsors/malikrajat"),
+    );
+    await user.click(screen.getByTestId("home-sponsor-button"));
+    await waitFor(() =>
+      expect(
+        mockGetOpenedUrls().filter((url) => url === "https://github.com/sponsors/malikrajat"),
+      ).toHaveLength(2),
+    );
   });
 
   it("toggles the sidebar with the command bar and persists the state", async () => {

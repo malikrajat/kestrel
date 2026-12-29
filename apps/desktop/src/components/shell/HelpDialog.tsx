@@ -1,15 +1,15 @@
-// biome-ignore-all lint/a11y/noNoninteractiveTabindex: scrollable help tabpanel must be keyboard-focusable for long shortcut/parity content
 // Phase 12.10 Help dialog (F1): keyboard shortcut cheat sheet, getting
 // started/firewall/privacy guide, parity notes/known limitations, licenses and
 // diagnostics actions.
 
 import { useEffect, useMemo, useState } from "react";
-import { InfoIcon } from "@/components/icons";
+import { ExternalLinkIcon, HeartIcon, InfoIcon } from "@/components/icons";
 import { Banner, Button, Dialog, DialogContent, DialogFooter, Input } from "@/components/ui";
-import { t } from "@/i18n";
+import { type MessageKey, t } from "@/i18n";
 import { DEVELOPER_PROFILE } from "@/lib/developerProfile";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import { SHORTCUT_GROUPS } from "@/lib/shortcuts";
+import { SPONSOR_URL } from "@/lib/sponsor";
 import { useSettingsStore } from "@/stores/settings";
 import { useToastStore } from "@/stores/toast";
 import { useUiStore } from "@/stores/ui";
@@ -132,7 +132,7 @@ export function HelpDialog() {
                 ["shortcuts", "help.tabShortcuts"],
                 ["guide", "help.tabGuide"],
                 ["parity", "help.tabParity"],
-              ] as [HelpTab, string][]
+              ] as [HelpTab, MessageKey][]
             ).map(([id, label]) => (
               <button
                 key={id}
@@ -157,6 +157,7 @@ export function HelpDialog() {
 
           <div
             className="scroll-area min-h-0 flex-1 overflow-auto px-5 py-4"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: focusable view region owns keyboard navigation
             tabIndex={0}
             role="tabpanel"
             id={`help-panel-${tab}`}
@@ -201,14 +202,16 @@ export function HelpDialog() {
                   </p>
                 ) : null}
                 <div className="flex flex-wrap gap-1.5">
-                  {[
-                    ["F1", "help.shortcuts.thisHelp"],
-                    ["Ctrl+,", "help.shortcuts.settings"],
-                    ["Alt+P", "help.shortcuts.previewPane"],
-                    ["Alt+Shift+P", "help.shortcuts.detailsPane"],
-                    ["Alt+Shift+Space", "help.shortcuts.quickLookFullscreen"],
-                    ["F11", "help.shortcuts.fullscreen"],
-                  ].map(([keys, label]) => (
+                  {(
+                    [
+                      ["F1", "help.shortcuts.thisHelp"],
+                      ["Ctrl+,", "help.shortcuts.settings"],
+                      ["Alt+P", "help.shortcuts.previewPane"],
+                      ["Alt+Shift+P", "help.shortcuts.detailsPane"],
+                      ["Alt+Shift+Space", "help.shortcuts.quickLookFullscreen"],
+                      ["F11", "help.shortcuts.fullscreen"],
+                    ] as [string, MessageKey][]
+                  ).map(([keys, label]) => (
                     <span
                       key={keys}
                       className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[length:var(--text-xs)] text-[var(--text-secondary)]"
@@ -216,7 +219,7 @@ export function HelpDialog() {
                       <kbd className="font-[var(--font-mono)] text-[var(--text-primary)]">
                         {keys}
                       </kbd>
-                      {t(label ?? "")}
+                      {t(label)}
                     </span>
                   ))}
                 </div>
@@ -388,6 +391,7 @@ export function HelpDialog() {
                       website: appInfo?.websiteUrl ?? "https://kestrel.rajatmalik.dev",
                     })}
                   </p>
+                  <p>{t("settings.about.sponsorNote")}</p>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     <Button
                       size="sm"
@@ -400,6 +404,16 @@ export function HelpDialog() {
                       }
                     >
                       kestrel.rajatmalik.dev
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="sponsor"
+                      data-testid="help-sponsor"
+                      onClick={() => void openDeveloperLink(SPONSOR_URL)}
+                    >
+                      <HeartIcon size={13} />
+                      {t("settings.about.sponsorButton")}
+                      <ExternalLinkIcon size={11} />
                     </Button>
                     {DEVELOPER_PROFILE.links.map((link) => (
                       <Button

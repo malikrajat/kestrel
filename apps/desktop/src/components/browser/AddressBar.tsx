@@ -1,8 +1,3 @@
-// biome-ignore-all lint/a11y/noNoninteractiveTabindex: the breadcrumb bar itself is a keyboard stop; Enter opens editable path mode
-// biome-ignore-all lint/a11y/useSemanticElements: ARIA combobox/listbox path suggestions use WAI-ARIA patterns over divs and lists
-// biome-ignore-all lint/a11y/noNoninteractiveElementToInteractiveRole: listbox options are custom buttons inside the ARIA listbox
-// biome-ignore-all lint/a11y/useFocusableInteractive: options are focusable buttons; the listbox wrapper is presentational
-// biome-ignore-all lint/a11y/useKeyWithClickEvents: background click starts address editing; Ctrl+L and the edit button cover keyboard users
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArchiveIcon,
@@ -28,6 +23,7 @@ import {
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import type { ChildFolder, TabLocation } from "@/lib/ipc/types";
 import { firstDroppedPath, type PathSegment, splitPathSegmentsDisplay } from "@/lib/pathDisplay";
+import { parseVolumeLocationPath, volumeBreadcrumbs, volumeUriForPath } from "@/lib/volumePath";
 import { localLocation, samePath, useBrowserStore } from "@/stores/browser";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
@@ -224,7 +220,9 @@ export function AddressBar() {
           ? tab.location.path
           : tab?.location.provider === "archive"
             ? archiveUriForPath(tab.location.path)
-            : "";
+            : tab?.location.provider === "volume"
+              ? volumeUriForPath(tab.location.path)
+              : "";
     setInput(localDisplay);
     setError(null);
     inputRef.current?.focus();
@@ -249,7 +247,11 @@ export function AddressBar() {
   };
 
   const startEdit = () => {
-    if (activeTab?.location.provider !== "local" && activeTab?.location.provider !== "archive") {
+    if (
+      activeTab?.location.provider !== "local" &&
+      activeTab?.location.provider !== "archive" &&
+      activeTab?.location.provider !== "volume"
+    ) {
       return;
     }
     beginEdit();
@@ -308,12 +310,14 @@ export function AddressBar() {
           </p>
         ) : suggestions.length > 0 ? (
           <ul
+            // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: virtualized ARIA widget uses div elements
             role="listbox"
             aria-label={t("browser.pathSuggestions")}
             data-testid="address-suggestions"
             className="surface-popover absolute left-0 top-full z-30 mt-1 max-h-[260px] w-full overflow-auto p-1"
           >
             {suggestions.map((suggestion) => (
+              // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole lint/a11y/useFocusableInteractive: virtualized ARIA widget uses div elements; focusable container owns keyboard navigation
               <li key={suggestion.path} role="option" aria-selected={false}>
                 <button
                   type="button"
@@ -368,6 +372,69 @@ export function AddressBar() {
           <NetworkIcon size={14} /> {activeTab.location.display || t("network.title")}
         </span>
       );
+    }
+    if (activeTab.location.provider === "volume") {
+      const parsed = parseVolumeLocationPath(activeTab.location.path);
+      if (!parsed || activeTab.location.provider !== "volume") {
+        return (
+          <span className="truncate px-1 text-[var(--text-tertiary)]">
+            {activeTab.location.display || activeTab.location.path}
+          </span>
+        );
+      }
+      const rootLabel =
+        activeTab.volumeInfo?.location.display ||
+        activeTab.location.display?.split("/")[0] ||
+        activeTab.title;
+      const crumbs = volumeBreadcrumbs(
+        activeTab.location.path,
+        rootLabel,
+        activeTab.location.display,
+      );
+      const goVolume = (path: string, index: number) => {
+        const tabId = useBrowserStore.getState().activeTabId;
+        if (!tabId) return;
+        const labels = crumbs.slice(0, index + 1).map((crumb) => crumb.label);
+        void navigate(
+          tabId,
+          {
+            provider: "volume",
+            path,
+            display: labels.join("/"),
+          },
+          { recordRecent: false },
+        );
+      };
+      return crumbs.map((crumb, index) => {
+        const isLast = index === crumbs.length - 1;
+        return (
+          <Fragment key={`volume-${crumb.path}`}>
+            <button
+              type="button"
+              data-testid={`volume-breadcrumb-${index}`}
+              data-drop-kind="breadcrumb"
+              data-drop-path={crumb.path}
+              data-drop-label={crumb.label}
+              onClick={() => goVolume(crumb.path, index)}
+              aria-current={isLast ? "location" : undefined}
+              title={crumb.path}
+              className={`flex h-7 min-w-6 max-w-[200px] cursor-pointer items-center gap-1.5 rounded-[var(--radius-sm)] px-1.5 text-[length:var(--text-md)] transition-colors hover:bg-[var(--bg-hover)] ${
+                isLast ? "font-medium text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
+              }`}
+            >
+              {index === 0 ? (
+                <HardDriveIcon size={14} className="shrink-0 text-[var(--accent)]" />
+              ) : (
+                <FolderIcon size={14} className="shrink-0 text-[var(--accent)]" />
+              )}
+              <span className="truncate-1">{crumb.label}</span>
+            </button>
+            {!isLast ? (
+              <ChevronRightIcon size={12} className="shrink-0 text-[var(--text-tertiary)]" />
+            ) : null}
+          </Fragment>
+        );
+      });
     }
     if (activeTab.location.provider === "archive") {
       const parsed = parseArchivePath(activeTab.location.path);
@@ -642,10 +709,12 @@ export function AddressBar() {
   };
 
   return (
+    // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
     <div
       role="navigation"
       aria-label={t("shell.address")}
       data-testid="address-bar"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: focusable view region owns keyboard navigation
       tabIndex={0}
       onKeyDown={(event) => {
         if (event.key === "Enter" && event.target === event.currentTarget) {
@@ -697,7 +766,9 @@ export function AddressBar() {
         aria-label={t("browser.editPath")}
         title={t("browser.editPath")}
         disabled={
-          activeTab?.location.provider !== "local" && activeTab?.location.provider !== "archive"
+          activeTab?.location.provider !== "local" &&
+          activeTab?.location.provider !== "archive" &&
+          activeTab?.location.provider !== "volume"
         }
         onClick={startEdit}
         className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-tertiary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-40"
@@ -739,6 +810,7 @@ export function PathBar() {
       ? splitPathSegmentsDisplay(activeTab.location.path, platform)
       : [];
   return (
+    // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
     <div
       data-testid="path-bar"
       role="navigation"

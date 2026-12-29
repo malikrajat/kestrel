@@ -97,7 +97,7 @@ function JobActions({ job, compact = false }: { job: OperationJob; compact?: boo
   const resumeJob = useOperationsStore((state) => state.resumeJob);
   const requestCancelJob = useOperationsStore((state) => state.requestCancelJob);
   const retryFailed = useOperationsStore((state) => state.retryFailed);
-  const retryElevated = useOperationsStore((state) => state.retryElevated);
+  const requestRetryElevated = useOperationsStore((state) => state.requestRetryElevated);
   const removeJob = useOperationsStore((state) => state.removeJob);
   const size = compact ? "sm" : "sm";
   const active = isActive(job);
@@ -154,7 +154,7 @@ function JobActions({ job, compact = false }: { job: OperationJob; compact?: boo
           variant="secondary"
           size={size}
           data-testid="job-retry-elevated"
-          onClick={() => void retryElevated(job.id)}
+          onClick={() => requestRetryElevated(job.id)}
         >
           {t("operations.jobCenter.retryElevated")}
         </Button>
@@ -447,7 +447,7 @@ export function JobStatusButton() {
         type="button"
         data-testid="job-status-button"
         aria-expanded={open}
-        aria-haspopup="dialog"
+        aria-controls={open ? "job-status-popover" : undefined}
         onClick={toggle}
         className="flex cursor-pointer items-center gap-1.5 rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[length:var(--text-xs)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
       >
@@ -466,8 +466,8 @@ export function JobStatusButton() {
         ) : null}
       </button>
       {open ? (
-        <div
-          role="dialog"
+        <section
+          id="job-status-popover"
           aria-label={t("operations.jobCenter.title")}
           data-testid="job-status-popover"
           className="surface-popover absolute bottom-[calc(100%+8px)] right-0 z-[var(--z-dropdown)] w-[360px] max-w-[calc(100vw-24px)] p-3"
@@ -513,7 +513,7 @@ export function JobStatusButton() {
                 </div>
               ))}
           </div>
-        </div>
+        </section>
       ) : null}
     </div>
   );

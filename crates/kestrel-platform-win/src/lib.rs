@@ -25,6 +25,10 @@ mod imp {
         Vec::new()
     }
 
+    pub fn is_fixed_local_path(_path: &Path) -> bool {
+        false
+    }
+
     pub fn extract_shell_image(_path: &Path, _size: u32) -> Result<IconImage, KestrelError> {
         Err(KestrelError::unsupported(
             "Windows shell integration is only available on Windows.",
@@ -343,7 +347,7 @@ pub use jump_list::{set_app_user_model_id, update_jump_list};
 
 pub use imp::{
     enumerate_context_menu, extract_shell_image, extract_shell_thumbnail, file_identity,
-    get_clipboard_payload, get_windows_attributes, invoke_context_menu_verb,
+    get_clipboard_payload, get_windows_attributes, invoke_context_menu_verb, is_fixed_local_path,
     launch_elevated_helper, list_new_templates, list_roots, list_trash, open_native_properties,
     open_url, open_with_app, open_with_apps, open_with_chooser, open_with_default_app,
     open_with_program, read_portable_metadata, send_os_notification, set_clipboard_payload,

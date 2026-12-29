@@ -40,17 +40,65 @@ fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Builds the quoted sign-in command line for the background helper.
-fn daemon_command_line(exe: &Path) -> String {
-    format!("\"{}\" {DAEMON_ARG}", exe.to_string_lossy())
+/// Builds the quoted sign-in command line for the background helper. Returns
+/// `None` for relative paths, paths containing quotes/control characters, or
+/// executables running from a temporary directory so the Run key never points
+/// at a transient or unquoted command line.
+fn daemon_command_line(exe: &Path) -> Option<String> {
+    if !exe.is_absolute() {
+        return None;
+    }
+    let text = exe.to_string_lossy();
+    if text.is_empty() || text.chars().any(|ch| ch.is_control() || ch == '"') {
+        return None;
+    }
+    let raw_temp = std::env::temp_dir();
+    if is_under_directory(exe, &raw_temp) {
+        return None;
+    }
+    if let Ok(temp) = std::fs::canonicalize(&raw_temp) {
+        if is_under_directory(exe, &temp) {
+            return None;
+        }
+        if let Ok(canonical) = std::fs::canonicalize(exe) {
+            if is_under_directory(&canonical, &temp) {
+                return None;
+            }
+        }
+    }
+    Some(format!("\"{text}\" {DAEMON_ARG}"))
 }
 
-/// Sign-in auto-start is enabled for release builds on normal user desktops.
-/// Debug builds and explicit opt-outs (CI, portable testing) skip the registry
-/// entry so local development binaries never hijack the user's logon.
+fn normalize_path_text(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('/', "\\");
+    let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw
+    };
+    stripped.trim_end_matches('\\').to_lowercase()
+}
+
+fn is_under_directory(path: &Path, dir: &Path) -> bool {
+    let path_text = normalize_path_text(path);
+    let dir_text = normalize_path_text(dir);
+    if dir_text.is_empty() {
+        return false;
+    }
+    path_text == dir_text
+        || path_text
+            .strip_prefix(&dir_text)
+            .is_some_and(|rest| rest.starts_with('\\'))
+}
+
+/// Sign-in auto-start is strictly opt-in via `KESTREL_ENABLE_HOTKEY_AUTOSTART=1`
+/// (and can be disabled with `KESTREL_NO_HOTKEY_AUTOSTART`). Kestrel never
+/// silently writes the current user's Run key just because release builds run.
 fn should_register_autostart() -> bool {
-    std::env::var_os(DISABLE_AUTOSTART_ENV).is_none()
-        && (!cfg!(debug_assertions) || std::env::var_os(DEBUG_AUTOSTART_ENV).is_some())
+    std::env::var_os(DEBUG_AUTOSTART_ENV).is_some()
+        && std::env::var_os(DISABLE_AUTOSTART_ENV).is_none()
 }
 
 fn reg_set_string(
@@ -106,7 +154,11 @@ fn register_hotkey_autostart_for(
     subkey: &str,
     value_name: &str,
 ) -> Result<(), KestrelError> {
-    let command = daemon_command_line(exe);
+    let Some(command) = daemon_command_line(exe) else {
+        return Err(KestrelError::invalid_input(
+            "The running executable path is not safe for sign-in auto-start.",
+        ));
+    };
     reg_set_string(HKEY_CURRENT_USER, subkey, value_name, &command)
 }
 
@@ -280,26 +332,26 @@ mod tests {
 
     #[test]
     fn daemon_command_line_quotes_executable_path() {
-        let spaced = Path::new(r"C:\Users\Rajat Malik\AppData\Local\Kestrel\kestrel.exe");
+        let spaced = Path::new(r"C:\Users\Alex\AppData\Local\Kestrel\kestrel.exe");
         assert_eq!(
-            daemon_command_line(spaced),
-            r#""C:\Users\Rajat Malik\AppData\Local\Kestrel\kestrel.exe" --hotkey-daemon"#
+            daemon_command_line(spaced).as_deref(),
+            Some(r#""C:\Users\Alex\AppData\Local\Kestrel\kestrel.exe" --hotkey-daemon"#)
         );
         let plain = Path::new(r"C:\Kestrel\kestrel.exe");
         assert_eq!(
-            daemon_command_line(plain),
-            r#""C:\Kestrel\kestrel.exe" --hotkey-daemon"#
+            daemon_command_line(plain).as_deref(),
+            Some(r#""C:\Kestrel\kestrel.exe" --hotkey-daemon"#)
         );
     }
 
     #[test]
     fn autostart_entry_updates_and_removes() {
         let subkey = unique_test_key();
-        let exe = Path::new(r"C:\Users\Rajat Malik\AppData\Local\Kestrel\kestrel.exe");
+        let exe = Path::new(r"C:\Users\Alex\AppData\Local\Kestrel\kestrel.exe");
         register_hotkey_autostart_for(exe, &subkey, RUN_VALUE_NAME).unwrap();
         assert_eq!(
             query_string(HKEY_CURRENT_USER, &subkey, RUN_VALUE_NAME).as_deref(),
-            Some(r#""C:\Users\Rajat Malik\AppData\Local\Kestrel\kestrel.exe" --hotkey-daemon"#)
+            Some(r#""C:\Users\Alex\AppData\Local\Kestrel\kestrel.exe" --hotkey-daemon"#)
         );
         // Moving/reinstalling updates the existing entry instead of duplicating it.
         register_hotkey_autostart_for(Path::new(r"D:\Moved\kestrel.exe"), &subkey, RUN_VALUE_NAME)
@@ -315,5 +367,18 @@ mod tests {
         );
         let wide_key = wide(&subkey);
         let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(wide_key.as_ptr())) };
+    }
+}
+
+#[cfg(test)]
+mod hotkey_tests {
+    use super::*;
+
+    #[test]
+    fn sign_in_command_line_rejects_unsafe_paths() {
+        assert!(daemon_command_line(Path::new("relative\\kestrel.exe")).is_none());
+        assert!(daemon_command_line(Path::new(r"C:\Program Files\Kestrel\kestrel.exe")).is_some());
+        let temp = std::env::temp_dir().join("kestrel-hotkey-test.exe");
+        assert!(daemon_command_line(&temp).is_none());
     }
 }

@@ -123,6 +123,14 @@ describe("sorting engine", () => {
     expect(parseDimensions("invalid")).toBeNull();
   });
 
+  it("keeps already sorted input in order and returns a fresh array", () => {
+    const sorted = [entry({ name: "a.txt" }), entry({ name: "b.txt" }), entry({ name: "c.txt" })];
+    const result = sortEntries(sorted, "name", "asc", true);
+    expect(names(result)).toEqual(["a.txt", "b.txt", "c.txt"]);
+    expect(result).not.toBe(sorted);
+    expect(names(sortEntries(result, "name", "desc", true))).toEqual(["c.txt", "b.txt", "a.txt"]);
+  });
+
   it("treats hidden entries as normal items when they are shown", () => {
     const items = [
       entry({ name: "z-visible.txt" }),

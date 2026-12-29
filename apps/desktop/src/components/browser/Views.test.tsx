@@ -111,12 +111,20 @@ describe("Phase 3 views", () => {
 
     await user.click(screen.getByTestId("view-switcher"));
     await user.click(await screen.findByRole("menuitem", { name: "Icons" }));
-    expect(await screen.findByTestId("icons-view")).toBeInTheDocument();
+    const iconsView = await screen.findByTestId("icons-view");
+    expect(iconsView).toBeInTheDocument();
     expect(screen.getByTestId("status-summary")).toHaveTextContent("1 selected");
     const selectedCell = screen
       .getAllByRole("gridcell")
       .find((cell) => cell.getAttribute("aria-selected") === "true");
     expect(selectedCell).toHaveTextContent("notes.txt");
+    // The focusable grid owns keyboard focus and points assistive tech at the
+    // active gridcell through aria-activedescendant.
+    const activeCellId = iconsView.getAttribute("aria-activedescendant");
+    expect(activeCellId).toBeTruthy();
+    expect(activeCellId ? document.getElementById(activeCellId) : null).toHaveTextContent(
+      "notes.txt",
+    );
 
     // Windows keyboard preset: Ctrl+Shift+1 = extra-large icons, Ctrl+Shift+6 = details.
     fireEvent.keyDown(window, { key: "!", code: "Digit1", ctrlKey: true, shiftKey: true });

@@ -94,7 +94,7 @@ export function ExtractDialog() {
       entries: dialog.entries,
       destination,
       password: password.trim() ? password : null,
-      allowSymlinks: platform === "linux" ? allowSymlinks : false,
+      allowSymlinks: platform !== "windows" ? allowSymlinks : false,
       showWhenDone,
       tabId: dialog.tabId ?? tab?.id ?? null,
     });
@@ -215,7 +215,7 @@ export function ExtractDialog() {
             label={t("archive.extract.showWhenDone")}
           />
 
-          {platform === "linux" ? (
+          {platform !== "windows" ? (
             <Checkbox
               data-testid="extract-allow-symlinks"
               checked={allowSymlinks}

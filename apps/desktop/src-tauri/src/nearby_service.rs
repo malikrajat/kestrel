@@ -3,15 +3,18 @@
 //! save-to, allowed devices) onto the node configuration and forwards node
 //! events to the webview (`nearby-event`).
 
+use base64::Engine;
 use kestrel_core::{AppPaths, Settings};
 use kestrel_transfer::{
-    DeviceIdentity, EventSink, NearbyConfig, NearbyEvent, NearbyNode, DEFAULT_DISCOVERY_PORT,
-    DEFAULT_TRANSFER_PORT,
+    generate_tls_identity, DeviceIdentity, EventSink, NearbyConfig, NearbyEvent, NearbyNode,
+    NearbyTlsIdentity, DEFAULT_DISCOVERY_PORT, DEFAULT_TRANSFER_PORT,
 };
 use parking_lot::Mutex;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
+
+const TLS_IDENTITY_FILE: &str = "nearby-tls-identity.json";
 
 pub struct NearbyService {
     node: NearbyNode,
@@ -21,7 +24,7 @@ pub struct NearbyService {
 }
 
 impl NearbyService {
-    pub fn new(paths: &AppPaths, settings: &Settings) -> Self {
+    pub fn new(paths: &AppPaths, settings: &Settings) -> Result<Self, kestrel_core::KestrelError> {
         let app: Arc<Mutex<Option<AppHandle>>> = Arc::new(Mutex::new(None));
         let app_slot = Arc::clone(&app);
         let events: EventSink = Arc::new(move |event: NearbyEvent| {
@@ -30,14 +33,36 @@ impl NearbyService {
             }
         });
         let device_id = persistent_device_id(paths, settings);
-        let node = NearbyNode::new(device_identity(settings, &device_id), events)
-            .expect("Nearby Transfer TLS identity initialization failed");
-        Self {
+        let identity = device_identity(settings, &device_id);
+        // Reuse the persisted certificate/key so "Always allow" entries pinned
+        // to this device's TLS fingerprint stay valid across launches.
+        let existing = load_tls_identity(paths).and_then(|tls| {
+            NearbyNode::new_with_tls(identity.clone(), tls, Arc::clone(&events)).ok()
+        });
+        let node = match existing {
+            Some(node) => node,
+            None => {
+                let tls = generate_tls_identity().map_err(|error| {
+                    kestrel_core::KestrelError::internal(
+                        "Nearby Transfer TLS identity generation failed.",
+                    )
+                    .with_detail(error.to_string())
+                })?;
+                persist_tls_identity(paths, &tls);
+                NearbyNode::new_with_tls(identity, tls, events).map_err(|error| {
+                    kestrel_core::KestrelError::internal(
+                        "Nearby Transfer TLS identity initialization failed.",
+                    )
+                    .with_detail(error.to_string())
+                })?
+            }
+        };
+        Ok(Self {
             node,
             paths: paths.clone(),
             app,
             device_id,
-        }
+        })
     }
 
     pub fn set_app_handle(&self, handle: AppHandle) {
@@ -78,6 +103,39 @@ impl NearbyService {
         config.discoverable = false;
         let _ = self.node.configure(config).await;
     }
+}
+
+fn load_tls_identity(paths: &AppPaths) -> Option<NearbyTlsIdentity> {
+    let text = std::fs::read_to_string(paths.config_dir.join(TLS_IDENTITY_FILE)).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let cert = value.get("certDer")?.as_str()?;
+    let key = value.get("keyDer")?.as_str()?;
+    let engine = base64::engine::general_purpose::STANDARD;
+    let cert_der = engine.decode(cert).ok()?;
+    let key_der = engine.decode(key).ok()?;
+    if cert_der.is_empty() || key_der.is_empty() {
+        return None;
+    }
+    Some(NearbyTlsIdentity { cert_der, key_der })
+}
+
+fn persist_tls_identity(paths: &AppPaths, tls: &NearbyTlsIdentity) {
+    let engine = base64::engine::general_purpose::STANDARD;
+    let payload = serde_json::json!({
+        "certDer": engine.encode(&tls.cert_der),
+        "keyDer": engine.encode(&tls.key_der),
+    });
+    let _ = std::fs::create_dir_all(&paths.config_dir);
+    let _ = kestrel_core::restrict_dir_permissions(&paths.config_dir);
+    let target = paths.config_dir.join(TLS_IDENTITY_FILE);
+    let temp = paths.config_dir.join(format!("{TLS_IDENTITY_FILE}.tmp"));
+    if std::fs::write(&temp, payload.to_string()).is_ok() {
+        let _ = kestrel_core::restrict_file_permissions(&temp);
+        if std::fs::rename(&temp, &target).is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
+    }
+    let _ = kestrel_core::restrict_file_permissions(&target);
 }
 
 fn device_display_name(settings: &Settings) -> String {
@@ -159,6 +217,31 @@ mod tests {
             log_dir: root.join("logs"),
             portable: false,
         }
+    }
+
+    #[test]
+    fn tls_identity_is_persisted_and_reused() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = test_paths(dir.path());
+        paths.ensure_dirs().unwrap();
+        assert!(load_tls_identity(&paths).is_none());
+        let tls = generate_tls_identity().unwrap();
+        persist_tls_identity(&paths, &tls);
+        let loaded = load_tls_identity(&paths).expect("persisted identity should load");
+        assert_eq!(loaded, tls);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(paths.config_dir.join(TLS_IDENTITY_FILE))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        // A corrupt file is ignored so the caller can regenerate an identity.
+        std::fs::write(paths.config_dir.join(TLS_IDENTITY_FILE), "not json").unwrap();
+        assert!(load_tls_identity(&paths).is_none());
     }
 
     #[test]

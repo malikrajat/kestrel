@@ -1,9 +1,9 @@
-// biome-ignore-all lint/a11y/noStaticElementInteractions: tab strip drag/drop handlers live on wrappers; keyboard interactions are real buttons
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type DragEvent, useEffect, useRef, useState } from "react";
 import {
   ClockIcon,
   FolderIcon,
+  HeartIcon,
   HomeIcon,
   KestrelLogo,
   MinusIcon,
@@ -25,6 +25,7 @@ import {
 import { t } from "@/i18n";
 import { isTauriRuntime } from "@/lib/ipc/client";
 import { pathToFileUri } from "@/lib/pathDisplay";
+import { openSponsorPage } from "@/lib/sponsor";
 import { minimizeWindow, toggleMaximizeWindow } from "@/lib/window";
 import { useBrowserStore } from "@/stores/browser";
 import { useSettingsStore } from "@/stores/settings";
@@ -132,8 +133,10 @@ export function TitleBar() {
   };
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: pointer interaction; keyboard equivalent is provided elsewhere
     <header
       data-testid="title-bar"
+      data-tauri-drag-region
       className="app-drag-region surface-titlebar flex h-[var(--titlebar-height)] shrink-0 select-none items-stretch border-b border-[var(--border-subtle)]"
       onDoubleClick={(event) => {
         if ((event.target as HTMLElement).closest("[data-tauri-drag-region], .app-drag-region")) {
@@ -141,6 +144,7 @@ export function TitleBar() {
         }
       }}
     >
+      {platform === "macos" ? <div className="w-[72px] shrink-0" aria-hidden="true" /> : null}
       <div className="flex items-center pl-2.5 pr-1">
         <span
           title={
@@ -155,6 +159,7 @@ export function TitleBar() {
         </span>
       </div>
 
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: pointer interaction; keyboard equivalent is provided elsewhere */}
       <div
         ref={stripRef}
         data-testid="tab-strip"
@@ -162,8 +167,7 @@ export function TitleBar() {
         data-drop-kind="tab"
         data-drop-tab-id="new"
         data-drop-label={t("tabs.newTab")}
-        className="app-no-drag flex min-w-0 items-end gap-0.5 self-end overflow-x-auto"
-        style={{ scrollbarWidth: "none" }}
+        className="app-no-drag flex min-w-0 items-end gap-0.5 self-end overflow-x-auto [scrollbar-width:none]"
         onDragOver={(event) => {
           if (tabs.length === 0) return;
           const raw = event.dataTransfer.types.includes(TAB_DRAG_MIME);
@@ -203,6 +207,7 @@ export function TitleBar() {
             return (
               <ContextMenu key={tab.id}>
                 <ContextMenuTrigger asChild>
+                  {/* biome-ignore lint/a11y/noStaticElementInteractions: pointer interaction; keyboard equivalent is provided elsewhere */}
                   <div
                     data-drop-kind="tab"
                     data-drop-path={
@@ -275,6 +280,7 @@ export function TitleBar() {
                           className="shrink-0 text-[var(--accent)]"
                         />
                       ) : null}
+                      {/* biome-ignore lint/a11y/noStaticElementInteractions: pointer interaction; keyboard equivalent is provided elsewhere */}
                       <span
                         data-testid={active ? "proxy-icon" : undefined}
                         draggable={canProxy}
@@ -420,6 +426,7 @@ export function TitleBar() {
         </button>
       </div>
 
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: pointer interaction; keyboard equivalent is provided elsewhere */}
       <div
         className="min-w-3 flex-1 self-stretch"
         data-tauri-drag-region
@@ -429,7 +436,19 @@ export function TitleBar() {
         }}
       />
 
-      <div className="app-no-drag flex items-stretch">
+      <button
+        type="button"
+        data-testid="titlebar-sponsor"
+        aria-label={t("settings.about.sponsorButton")}
+        title={t("settings.about.sponsorTitle")}
+        onClick={() => void openSponsorPage()}
+        className="app-no-drag my-1.5 mr-1.5 inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 self-center rounded-full border border-[var(--sponsor-border)] bg-[var(--sponsor-soft)] px-2.5 text-[length:var(--text-xs)] font-semibold text-[var(--sponsor-ink)] transition-colors hover:border-[var(--sponsor)] hover:bg-[var(--sponsor)] hover:text-[var(--sponsor-on)]"
+      >
+        <HeartIcon size={12} />
+        <span>{t("settings.about.sponsorShort")}</span>
+      </button>
+
+      <div className={`app-no-drag flex items-stretch ${platform === "macos" ? "hidden" : ""}`}>
         <button
           type="button"
           aria-label={t("window.minimize")}

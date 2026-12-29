@@ -10,7 +10,7 @@
 - [ ] `cargo fmt --all -- --check`
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
 - [ ] `cargo test --workspace`
-- [ ] Manual platform check (Windows 11 / Linux) — note what was verified
+- [ ] Manual platform check (Windows 11 / Linux / macOS when relevant) ? note what was verified
 
 ## Checklist
 

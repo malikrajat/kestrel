@@ -543,7 +543,6 @@ export function PdfPreview({
               label={t("preview.pdf.passwordLabel")}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              autoFocus
             />
             <Button type="submit" size="sm" variant="primary" data-testid="pdf-password-submit">
               {t("preview.pdf.unlock")}
@@ -570,8 +569,7 @@ export function PdfPreview({
             <section
               data-testid="pdf-text-layer"
               aria-label={t("preview.pdf.textLayer")}
-              className="pointer-events-auto absolute inset-0 select-text overflow-hidden"
-              style={{ lineHeight: 1 }}
+              className="pointer-events-auto absolute inset-0 select-text overflow-hidden leading-none"
             >
               {textItems.map((item, index) => (
                 <span

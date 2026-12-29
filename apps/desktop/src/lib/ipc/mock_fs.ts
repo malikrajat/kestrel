@@ -1209,6 +1209,10 @@ export function mockGetSession(label: string): WindowSession | null {
   return readSessions().windows[label] ?? null;
 }
 
+export function mockGetRoots(): RootInfo[] {
+  return fs().roots;
+}
+
 export function mockBootstrap(windowLabel: string): BrowserBootstrap {
   const f = fs();
   return {

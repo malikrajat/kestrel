@@ -138,6 +138,21 @@ pub fn open_url(url: &str) -> Result<(), KestrelError> {
     }
 }
 
+/// Returns true when `path` is on a fixed local drive. Used to avoid
+/// blocking on UNC paths, mapped network drives, removable/optical media or
+/// WSL shares during UI-adjacent existence checks.
+pub fn is_fixed_local_path(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    let bytes = text.as_bytes();
+    if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+        return false;
+    }
+    let root = format!("{}:\\", bytes[0] as char);
+    let wide_root = wide_str(&root);
+    // SAFETY: NUL-terminated drive root path; GetDriveTypeW only reads it.
+    unsafe { GetDriveTypeW(PCWSTR(wide_root.as_ptr())) == 3 }
+}
+
 /// Enumerates ready logical drives with labels, type and free-space details.
 pub fn list_roots() -> Vec<RootInfo> {
     let mut roots = Vec::new();
@@ -537,6 +552,9 @@ unsafe fn bitmap_to_rgba(hbm: windows::Win32::Graphics::Gdi::HBITMAP) -> Result<
     if got == 0 || bitmap.bmWidth <= 0 || bitmap.bmHeight <= 0 {
         return Err(KestrelError::internal("Unable to read bitmap dimensions."));
     }
+    if bitmap.bmWidth > 4096 || bitmap.bmHeight > 4096 {
+        return Err(KestrelError::internal("Bitmap dimensions are too large."));
+    }
     let width = bitmap.bmWidth;
     let height = bitmap.bmHeight;
     let mut info = BITMAPINFO::default();
@@ -547,7 +565,11 @@ unsafe fn bitmap_to_rgba(hbm: windows::Win32::Graphics::Gdi::HBITMAP) -> Result<
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB.0;
 
-    let mut buffer = vec![0u8; (width as usize) * (height as usize) * 4];
+    let buffer_len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| KestrelError::internal("Bitmap dimensions are too large."))?;
+    let mut buffer = vec![0u8; buffer_len];
     // SAFETY: a screen DC is valid for GetDIBits; buffer is sized for 32bpp.
     let hdc: HDC = unsafe { GetDC(None) };
     if hdc.is_invalid() {
@@ -675,8 +697,17 @@ unsafe fn read_mask_bits(
     width: i32,
     height: i32,
 ) -> Result<Vec<u8>, KestrelError> {
+    if width <= 0 || height <= 0 || width > 4096 || height > 4096 {
+        return Err(KestrelError::internal("Icon mask dimensions are invalid."));
+    }
     let stride = (width as usize).div_ceil(32) * 4;
-    let mut buffer = vec![0u8; stride * height as usize];
+    let buffer_len = stride
+        .checked_mul(height as usize)
+        .ok_or_else(|| KestrelError::internal("Icon mask dimensions are too large."))?;
+    let bits_len = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| KestrelError::internal("Icon mask dimensions are too large."))?;
+    let mut buffer = vec![0u8; buffer_len];
     let mut info = BITMAPINFO::default();
     info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
     info.bmiHeader.biWidth = width;
@@ -701,7 +732,7 @@ unsafe fn read_mask_bits(
     if lines == 0 {
         return Err(KestrelError::internal("GetDIBits failed for icon mask."));
     }
-    let mut bits = vec![0u8; (width as usize) * (height as usize)];
+    let mut bits = vec![0u8; bits_len];
     for y in 0..height as usize {
         for x in 0..width as usize {
             let byte = buffer[y * stride + x / 8];
@@ -1063,7 +1094,6 @@ pub fn invoke_context_menu_verb(
 }
 
 struct DragDataObject {
-    #[allow(dead_code)]
     data: IDataObject,
     owned_pidls: Vec<*mut ITEMIDLIST>,
 }
@@ -1613,9 +1643,16 @@ mod tests {
     }
 
     #[test]
+    fn fixed_local_path_detection_skips_network_and_relative_paths() {
+        assert!(is_fixed_local_path(Path::new(r"C:\Windows")));
+        assert!(!is_fixed_local_path(Path::new(r"\\server\share")));
+        assert!(!is_fixed_local_path(Path::new(r"relative\path")));
+    }
+
+    #[test]
     fn hdrop_encoding_round_trips_unicode_and_multiple_paths() {
         let paths = vec![
-            PathBuf::from(r"C:\Users\Rajat\My Files\caf\u{e9}.txt"),
+            PathBuf::from(r"C:\Users\Alex\My Files\caf\u{e9}.txt"),
             PathBuf::from(r"C:\tmp\b.bin"),
         ];
         let encoded = encode_hdrop(&paths);

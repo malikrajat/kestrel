@@ -6,8 +6,8 @@
 use crate::imp::{wide, ComGuard};
 use kestrel_core::KestrelError;
 use kestrel_volume::{
-    mounted_volume, scan, support_for, BlockDevice, FsDetection, FsKind, PartitionScheme,
-    ScannedVolume, VolumeDevice, VolumeDeviceList, VolumeError,
+    mounted_volume, support_for, BlockDevice, FsDetection, FsKind, PartitionScheme, ScannedVolume,
+    VolumeDevice, VolumeDeviceList, VolumeError,
 };
 use std::ffi::c_void;
 use std::fs::File;
@@ -28,7 +28,9 @@ use windows::Win32::UI::Shell::{
 };
 
 const GENERIC_READ_ACCESS: u32 = 0x8000_0000;
+const GENERIC_WRITE_ACCESS: u32 = 0x4000_0000;
 const IOCTL_DISK_GET_LENGTH_INFO: u32 = 0x0007_405C;
+const IOCTL_DISK_GET_DRIVE_GEOMETRY_EX: u32 = 0x0007_00A0;
 const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
 const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x0056_0000;
 const STORAGE_DEVICE_PROPERTY: u32 = 0;
@@ -73,12 +75,15 @@ fn read_i64_le(bytes: &[u8], offset: usize) -> i64 {
 }
 
 // ---------------------------------------------------------------------------
-// Raw physical disk as a bounded read-only BlockDevice
+// Raw physical disk as a bounded BlockDevice (read-only unless the privileged
+// broker helper explicitly requested a writable session)
 // ---------------------------------------------------------------------------
 
 struct RawDiskDevice {
     file: File,
     len: u64,
+    writable: bool,
+    sector_size: u64,
     model: Option<String>,
     serial: Option<String>,
     bus_type: u32,
@@ -92,14 +97,37 @@ struct StoragePropertyQuery {
     additional: [u8; 1],
 }
 
+/// Only raw physical-disk paths produced by Kestrel discovery are accepted;
+/// the privileged helper never opens arbitrary files or volumes.
+pub fn is_valid_raw_device_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix(r"\\.\PhysicalDrive") else {
+        return false;
+    };
+    !rest.is_empty() && rest.len() <= 4 && rest.chars().all(|ch| ch.is_ascii_digit())
+}
+
 impl RawDiskDevice {
     fn open(path: &str) -> Result<Self, KestrelError> {
+        Self::open_internal(path, false)
+    }
+
+    fn open_internal(path: &str, writable: bool) -> Result<Self, KestrelError> {
+        if !is_valid_raw_device_path(path) {
+            return Err(KestrelError::invalid_input(
+                "The raw device path is not a physical disk.",
+            ));
+        }
         let wide_path = wide_str(path);
+        let access = if writable {
+            GENERIC_READ_ACCESS | GENERIC_WRITE_ACCESS
+        } else {
+            GENERIC_READ_ACCESS
+        };
         // SAFETY: NUL-terminated path, valid share/creation flags.
         let handle = unsafe {
             CreateFileW(
                 PCWSTR(wide_path.as_ptr()),
-                GENERIC_READ_ACCESS,
+                access,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 None,
                 OPEN_EXISTING,
@@ -109,7 +137,7 @@ impl RawDiskDevice {
         }
         .map_err(|error| {
             KestrelError::access_denied(
-                "Administrator permission is required to read a physical disk directly.",
+                "Administrator permission is required to access a physical disk directly.",
             )
             .with_detail(error.to_string())
         })?;
@@ -137,6 +165,35 @@ impl RawDiskDevice {
                 "The size of the physical disk could not be read.",
             ));
         }
+
+        // Query the logical sector size so unaligned writes can be expanded to
+        // whole sectors (raw disk handles require sector-aligned writes).
+        let mut geometry = vec![0u8; 512];
+        let mut geometry_returned = 0u32;
+        let geometry_ok = unsafe {
+            DeviceIoControl(
+                handle,
+                IOCTL_DISK_GET_DRIVE_GEOMETRY_EX,
+                None,
+                0,
+                Some(geometry.as_mut_ptr() as *mut c_void),
+                geometry.len() as u32,
+                Some(&mut geometry_returned),
+                None,
+            )
+        }
+        .is_ok();
+        let queried_sector = if geometry_ok {
+            read_u32_le(&geometry, 20)
+        } else {
+            0
+        };
+        let sector_size =
+            if (512..=65536).contains(&queried_sector) && queried_sector.is_power_of_two() {
+                u64::from(queried_sector)
+            } else {
+                512
+            };
 
         let mut identity = DiskIdentity::default();
         let query = StoragePropertyQuery {
@@ -172,11 +229,45 @@ impl RawDiskDevice {
         Ok(Self {
             file,
             len: len as u64,
+            writable,
+            sector_size,
             model: identity.model,
             serial: identity.serial,
             bus_type: identity.bus_type,
             removable: identity.removable,
         })
+    }
+
+    fn read_raw(&self, offset: u64, buf: &mut [u8]) -> Result<(), VolumeError> {
+        use std::os::windows::fs::FileExt;
+        let mut done = 0usize;
+        while done < buf.len() {
+            let read = self
+                .file
+                .seek_read(&mut buf[done..], offset + done as u64)
+                .map_err(|error| VolumeError::new(error.to_string()))?;
+            if read == 0 {
+                return Err(VolumeError::new("Unexpected end of disk."));
+            }
+            done += read;
+        }
+        Ok(())
+    }
+
+    fn write_raw(&self, offset: u64, buf: &[u8]) -> Result<(), VolumeError> {
+        use std::os::windows::fs::FileExt;
+        let mut done = 0usize;
+        while done < buf.len() {
+            let written = self
+                .file
+                .seek_write(&buf[done..], offset + done as u64)
+                .map_err(|error| VolumeError::new(error.to_string()))?;
+            if written == 0 {
+                return Err(VolumeError::new("The disk accepted no write bytes."));
+            }
+            done += written;
+        }
+        Ok(())
     }
 }
 
@@ -193,27 +284,89 @@ impl BlockDevice for RawDiskDevice {
         self.len
     }
 
+    fn writable(&self) -> bool {
+        self.writable
+    }
+
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), VolumeError> {
-        use std::os::windows::fs::FileExt;
         let end = offset
             .checked_add(buf.len() as u64)
             .ok_or_else(|| VolumeError::new("Read range overflow."))?;
         if end > self.len {
             return Err(VolumeError::new("Read past the end of the disk."));
         }
-        let mut done = 0usize;
-        while done < buf.len() {
-            let read = self
-                .file
-                .seek_read(&mut buf[done..], offset + done as u64)
-                .map_err(|error| VolumeError::new(error.to_string()))?;
-            if read == 0 {
-                return Err(VolumeError::new("Unexpected end of disk."));
-            }
-            done += read;
+        if buf.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        self.read_raw(offset, buf)
     }
+
+    fn write_at(&self, offset: u64, buf: &[u8]) -> Result<(), VolumeError> {
+        if !self.writable {
+            return Err(VolumeError::new(
+                "This volume is opened read-only; enable editing first.",
+            ));
+        }
+        let end = offset
+            .checked_add(buf.len() as u64)
+            .ok_or_else(|| VolumeError::new("Write range overflow."))?;
+        if end > self.len {
+            return Err(VolumeError::new("Write past the end of the disk."));
+        }
+        if buf.is_empty() {
+            return Ok(());
+        }
+        let sector = self.sector_size.max(512);
+        let aligned_start = offset / sector * sector;
+        let aligned_end = end.div_ceil(sector) * sector;
+        if aligned_end > self.len {
+            return Err(VolumeError::new(
+                "Write range extends beyond the last full sector of the disk.",
+            ));
+        }
+        if aligned_start == offset && aligned_end == end {
+            return self.write_raw(offset, buf);
+        }
+        // Read-modify-write the overlapping sectors so the raw handle always
+        // receives sector-aligned I/O.
+        let mut sector_buf = vec![0u8; (aligned_end - aligned_start) as usize];
+        if offset != aligned_start || end != aligned_end {
+            let head_len = (offset - aligned_start) as usize;
+            let tail_start = (end - aligned_start) as usize;
+            if head_len > 0 {
+                self.read_raw(aligned_start, &mut sector_buf[..head_len])?;
+            }
+            if tail_start < sector_buf.len() {
+                self.read_raw(
+                    aligned_start + tail_start as u64,
+                    &mut sector_buf[tail_start..],
+                )?;
+            }
+        }
+        let start = (offset - aligned_start) as usize;
+        sector_buf[start..start + buf.len()].copy_from_slice(buf);
+        self.write_raw(aligned_start, &sector_buf)
+    }
+
+    fn flush(&self) -> Result<(), VolumeError> {
+        self.file.sync_all().map_err(|error| {
+            VolumeError::new(format!("The disk cache could not be flushed: {error}"))
+        })
+    }
+}
+
+/// Opens a raw physical disk for the privileged broker helper. Only
+/// `\\.\PhysicalDriveN` paths are accepted.
+pub fn open_raw_device(
+    device: &str,
+    writable: bool,
+) -> Result<std::sync::Arc<dyn BlockDevice>, String> {
+    let opened =
+        RawDiskDevice::open_internal(device, writable).map_err(|error| match error.detail {
+            Some(detail) => format!("{}: {detail}", error.message),
+            None => error.message,
+        })?;
+    Ok(std::sync::Arc::new(opened))
 }
 
 // ---------------------------------------------------------------------------
@@ -408,7 +561,7 @@ fn scan_physical_disk(disk: u32, mounts: &[MountedDrive]) -> Option<VolumeDevice
     let serial = raw.serial.clone();
     let bus_type = raw.bus_type;
     let removable = raw.removable;
-    let mut result = scan(&raw, "windows");
+    let mut result = kestrel_volume::scan_with_identity(&raw, "windows", serial.as_deref());
     for volume in &mut result.volumes {
         if let Some(mount) = os_mount_for(mounts, disk, volume.offset) {
             attach_os_mount(volume, mount);
@@ -440,6 +593,7 @@ fn scan_physical_disk(disk: u32, mounts: &[MountedDrive]) -> Option<VolumeDevice
         warnings,
         raw_access: true,
         elevated: false,
+        serial,
     })
 }
 
@@ -500,6 +654,7 @@ fn mounted_fallback_device(mount: &MountedDrive) -> VolumeDevice {
         warnings: Vec::new(),
         raw_access: false,
         elevated: false,
+        serial: None,
     }
 }
 
@@ -626,9 +781,75 @@ pub fn launch_volume_scan_helper(exe: &Path, out_path: &Path) -> Result<(), Kest
     Ok(())
 }
 
+/// Launches the on-demand privileged volume broker helper through UAC
+/// (`runas`). Returns as soon as the helper is started; the helper exits when
+/// its single broker session closes.
+pub fn launch_volume_broker_helper(
+    exe: &Path,
+    endpoint: &str,
+    token: &str,
+) -> Result<(), KestrelError> {
+    let _com = ComGuard::new()?;
+    let params = format!("--volume-broker-helper \"{endpoint}\" \"{token}\"");
+    let wide_exe = wide(exe);
+    let verb = wide_str("runas");
+    let wide_params = wide_str(&params);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI,
+        hwnd: windows::Win32::Foundation::HWND::default(),
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(wide_exe.as_ptr()),
+        lpParameters: PCWSTR(wide_params.as_ptr()),
+        lpDirectory: PCWSTR::null(),
+        nShow: 0,
+        hInstApp: windows::Win32::Foundation::HINSTANCE::default(),
+        lpIDList: std::ptr::null_mut(),
+        lpClass: PCWSTR::null(),
+        hkeyClass: windows::Win32::System::Registry::HKEY::default(),
+        dwHotKey: 0,
+        Anonymous: SHELLEXECUTEINFOW_0 {
+            hIcon: HANDLE::default(),
+        },
+        hProcess: HANDLE::default(),
+    };
+    // SAFETY: `info` is fully initialized with valid NUL-terminated strings.
+    unsafe {
+        ShellExecuteExW(&mut info).map_err(|error| {
+            KestrelError::access_denied(
+                "Administrator privileges were not granted for the volume helper.",
+            )
+            .with_detail(error.to_string())
+        })?;
+        if !info.hProcess.is_invalid() {
+            // Do not wait: the helper lives exactly as long as the broker
+            // session. Closing our handle does not terminate it.
+            let _ = CloseHandle(info.hProcess);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_raw_device_paths_strictly() {
+        assert!(is_valid_raw_device_path(r"\\.\PhysicalDrive0"));
+        assert!(is_valid_raw_device_path(r"\\.\PhysicalDrive12"));
+        assert!(!is_valid_raw_device_path(r"\\.\PhysicalDrive"));
+        assert!(!is_valid_raw_device_path(r"\\.\PhysicalDrive0\..\x"));
+        assert!(!is_valid_raw_device_path(
+            r"C:\Windows\System32\drivers\etc\hosts"
+        ));
+        assert!(!is_valid_raw_device_path(r"\\.\C:"));
+        let error = match open_raw_device(r"C:\Windows\win.ini", false) {
+            Ok(_) => panic!("a non-device path must be rejected"),
+            Err(error) => error,
+        };
+        assert!(error.contains("not a physical disk"));
+    }
 
     #[test]
     fn discovers_mounted_drives_without_crashing() {

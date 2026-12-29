@@ -1,6 +1,3 @@
-// biome-ignore-all lint/a11y/useSemanticElements: virtualized gallery grid uses WAI-ARIA grid rows
-// biome-ignore-all lint/a11y/useFocusableInteractive: the focusable grid container owns keyboard navigation
-// biome-ignore-all lint/a11y/useKeyWithClickEvents: keyboard navigation lives on the focusable container
 // Phase 8 Gallery hub (item 8.10): unified photo/video timeline grouped by
 // date buckets with virtualized thumbnail grid, source/time filters, folder
 // management, multi-select, Quick Look, rotate, Show in Folder, copy path and
@@ -16,6 +13,7 @@ import {
   openKeyboardContextMenu,
   useElementSize,
   useEntryContextMenu,
+  viewEntryDomId,
 } from "@/components/browser/viewShared";
 import {
   CopyIcon,
@@ -125,7 +123,7 @@ export function GalleryHub({ tab }: { tab: TabState }) {
   const showCheckboxes = settings?.views.showCheckboxes ?? false;
   const [scrollRef, size] = useElementSize<HTMLDivElement>();
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const { contextTarget, setContextTarget, handleContextMenu } = useEntryContextMenu(tab);
+  const { contextTarget, handleContextMenu, menuOpen, handleOpenChange } = useEntryContextMenu(tab);
   const cutPaths = useCutPaths();
   const spec = useMemo(() => parseGallerySpec(tab.location), [tab.location]);
   const selectedSources = useMemo(() => spec.sources ?? [], [spec.sources]);
@@ -200,9 +198,11 @@ export function GalleryHub({ tab }: { tab: TabState }) {
     return tab.entries.find((entry) => entry.id === id) ?? null;
   }, [tab.activeId, tab.selection, tab.entries]);
 
+  const selectionSet = useMemo(() => new Set(tab.selection), [tab.selection]);
   const selectedEntries = useMemo(
-    () => tab.entries.filter((entry) => tab.selection.includes(entry.id)),
-    [tab.entries, tab.selection],
+    () =>
+      selectionSet.size === 0 ? [] : tab.entries.filter((entry) => selectionSet.has(entry.id)),
+    [tab.entries, selectionSet],
   );
   const rotatableSelected = Boolean(activeEntry && isRotatableImageEntry(activeEntry));
   const rotatingSelected = Boolean(activeEntry && rotatingPaths.includes(activeEntry.id));
@@ -402,6 +402,7 @@ export function GalleryHub({ tab }: { tab: TabState }) {
             </Button>
           </div>
         </div>
+        {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
         <div
           className="flex flex-wrap items-center gap-1.5"
           role="group"
@@ -583,18 +584,18 @@ export function GalleryHub({ tab }: { tab: TabState }) {
           </div>
         </div>
       ) : (
-        <ContextMenu
-          onOpenChange={(open) => {
-            if (!open) setContextTarget(null);
-          }}
-        >
+        <ContextMenu onOpenChange={handleOpenChange}>
           <ContextMenuTrigger asChild>
+            {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
             <div
               ref={scrollRef}
               role="grid"
               tabIndex={0}
               aria-label={t("galleryHub.title")}
               aria-multiselectable="true"
+              aria-activedescendant={
+                tab.activeId ? viewEntryDomId(tab.id, tab.activeId) : undefined
+              }
               data-testid="gallery-grid"
               onKeyDown={handleKeyDown}
               onContextMenu={handleContextMenu}
@@ -606,6 +607,7 @@ export function GalleryHub({ tab }: { tab: TabState }) {
                   if (!row) return null;
                   if (row.kind === "header") {
                     return (
+                      // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
                       <div
                         key={row.key}
                         role="row"
@@ -616,6 +618,7 @@ export function GalleryHub({ tab }: { tab: TabState }) {
                           transform: `translateY(${virtualRow.start}px)`,
                         }}
                       >
+                        {/* biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation */}
                         <div
                           role="gridcell"
                           aria-colindex={1}
@@ -630,6 +633,7 @@ export function GalleryHub({ tab }: { tab: TabState }) {
                     );
                   }
                   return (
+                    // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
                     <div
                       key={row.key}
                       role="row"
@@ -641,14 +645,16 @@ export function GalleryHub({ tab }: { tab: TabState }) {
                       }}
                     >
                       {row.entries.map((entry) => {
-                        const selected = tab.selection.includes(entry.id);
+                        const selected = selectionSet.has(entry.id);
                         const active = tab.activeId === entry.id;
                         const cut = cutPaths.has(entry.id);
                         const dateMs = entry.modifiedMs ?? entry.createdMs;
                         const rotatePending = rotatingPaths.includes(entry.id);
                         return (
+                          // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
                           <div
                             key={entry.id}
+                            id={viewEntryDomId(tab.id, entry.id)}
                             role="gridcell"
                             aria-selected={selected}
                             data-entry-id={entry.id}
@@ -720,7 +726,7 @@ export function GalleryHub({ tab }: { tab: TabState }) {
               </div>
             </div>
           </ContextMenuTrigger>
-          <EntryMenuContent tab={tab} contextTarget={contextTarget} />
+          <EntryMenuContent tab={tab} contextTarget={contextTarget} open={menuOpen} />
         </ContextMenu>
       )}
       <span data-testid="gallery-selection-count" className="sr-only">

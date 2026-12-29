@@ -2,6 +2,8 @@
 // Used by the mock backend and the search UI for validation, filter chips,
 // autocomplete hints and match highlighting.
 
+import type { MessageKey } from "@/i18n";
+
 export type DefaultOp = "and" | "or";
 
 export interface SizeComparison {
@@ -1189,7 +1191,7 @@ export function buildFilterToken(
   return `${prefix}${field}:${quoteTokenValue(value)}`;
 }
 
-export const FILTER_FIELD_HINTS: Array<{ field: string; labelKey: string; example: string }> = [
+export const FILTER_FIELD_HINTS: Array<{ field: string; labelKey: MessageKey; example: string }> = [
   { field: "kind", labelKey: "search.filters.kind", example: "kind:image" },
   { field: "ext", labelKey: "search.filters.ext", example: "ext:pdf" },
   { field: "tag", labelKey: "search.filters.tag", example: "tag:Work" },
@@ -1203,7 +1205,7 @@ export const FILTER_FIELD_HINTS: Array<{ field: string; labelKey: string; exampl
   { field: "path", labelKey: "search.filters.path", example: "path:Projects" },
 ];
 
-export const QUERY_SYNTAX_HELP: Array<{ token: string; descriptionKey: string }> = [
+export const QUERY_SYNTAX_HELP: Array<{ token: string; descriptionKey: MessageKey }> = [
   { token: '"annual budget"', descriptionKey: "search.syntax.phrases" },
   { token: "kind:image,document", descriptionKey: "search.syntax.kind" },
   { token: "ext:pdf,jpg", descriptionKey: "search.syntax.ext" },

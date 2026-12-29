@@ -1,19 +1,26 @@
 #!/usr/bin/env node
 // Builds the Kestrel MSIX package for Microsoft Store submission (and
-// optional local sideloading with --sign). Replaces NSIS as the Windows
-// release packaging pipeline; Tauri's MSI remains a local fallback.
+// optional local sideloading with --sign). MSIX is the Store package alongside
+// the NSIS direct-download/auto-update setup and the Tauri MSI fallback
+// (see docs/release/build.md and docs/release/microsoft-store.md).
 //
 // Usage:
 //   node scripts/build-msix.mjs                # build frontend + release exe, then pack MSIX
 //   node scripts/build-msix.mjs --skip-build   # reuse target/release/kestrel.exe
+//   node scripts/build-msix.mjs --skip-build --exe path/to/kestrel.exe
 //   node scripts/build-msix.mjs --skip-build --sign --thumbprint <sha1>
 //   node scripts/build-msix.mjs --skip-build --sign --pfx cert.pfx  (password: KESTREL_MSIX_PFX_PASSWORD)
+//
+// `CARGO_TARGET_DIR` is honored for locating/building the release executable
+// (useful when `target/release/kestrel.exe` is held open by a running Kestrel),
+// and `--exe <path>` / `KESTREL_RELEASE_EXE` reuses a prebuilt executable.
+// MSIX output always stays under target/release/bundle/msix.
 //
 // Requires Windows 10/11 SDK `makeappx.exe` (found automatically under
 // Windows Kits\10\bin or via MAKEAPPX_PATH). Packaging for the Microsoft Store
 // does not require signing: Partner Center re-signs submitted packages.
 
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -36,8 +43,17 @@ const argArch = argValue("--arch") ?? process.arch;
 const requestedArch = normalizeArch(argArch);
 if (!requestedArch) fail(`Unsupported architecture: ${argArch}`);
 const targetTriple = requestedArch === "arm64" ? "aarch64-pc-windows-msvc" : undefined;
-const releaseDir = path.join(ROOT, "target", ...(targetTriple ? [targetTriple] : []), "release");
-const RELEASE_EXE = path.join(releaseDir, "kestrel.exe");
+// Tauri invokes Cargo from apps/desktop/src-tauri, so relative CARGO_TARGET_DIR
+// values resolve against that directory. Resolve the same way here so the
+// script and `tauri build` share one target tree.
+const cargoTargetRoot = process.env.CARGO_TARGET_DIR
+  ? path.resolve(TAURI_DIR, process.env.CARGO_TARGET_DIR)
+  : path.join(ROOT, "target");
+const releaseDir = path.join(cargoTargetRoot, ...(targetTriple ? [targetTriple] : []), "release");
+const explicitExe = argValue("--exe") ?? process.env.KESTREL_RELEASE_EXE;
+const RELEASE_EXE = explicitExe
+  ? path.resolve(ROOT, explicitExe)
+  : path.join(releaseDir, "kestrel.exe");
 
 function fail(message) {
   console.error(`\n[build-msix] ERROR: ${message}`);
@@ -48,13 +64,43 @@ function log(message) {
   console.log(`[build-msix] ${message}`);
 }
 
+function isoNoMillis(date) {
+  return date.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+function resolveTimestamp() {
+  const epoch = Number(process.env.SOURCE_DATE_EPOCH);
+  if (
+    process.env.SOURCE_DATE_EPOCH !== undefined &&
+    process.env.SOURCE_DATE_EPOCH !== "" &&
+    Number.isFinite(epoch)
+  ) {
+    return isoNoMillis(new Date(epoch * 1000));
+  }
+  try {
+    const raw = execFileSync("git", ["log", "-1", "--format=%ct"], {
+      cwd: ROOT,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const seconds = Number(raw);
+    if (Number.isFinite(seconds) && seconds > 0) return isoNoMillis(new Date(seconds * 1000));
+  } catch {
+    // not a git checkout
+  }
+  return isoNoMillis(new Date());
+}
+
 function run(command, commandArgs, options = {}) {
   const result = spawnSync(command, commandArgs, {
     cwd: options.cwd ?? ROOT,
     stdio: options.capture ? "pipe" : "inherit",
     encoding: "utf8",
     shell: options.shell ?? false,
-    env: process.env,
+    env:
+      options.cwd === TAURI_DIR
+        ? { ...process.env, CARGO_TARGET_DIR: cargoTargetRoot }
+        : process.env,
   });
   if (result.error) fail(`failed to run ${command}: ${result.error.message}`);
   if (result.status !== 0) {
@@ -175,11 +221,12 @@ if (!/^#[0-9A-Fa-f]{6}$/.test(config.backgroundColor)) {
 if (!/^\d+(\.\d+){3}$/.test(config.minWindowsVersion)) {
   fail(`minWindowsVersion "${config.minWindowsVersion}" must be a 4-part Windows version.`);
 }
-if (!fs.existsSync(RELEASE_EXE) && flags.has("--skip-build")) {
+const skipBuild = flags.has("--skip-build") || Boolean(explicitExe);
+if (!fs.existsSync(RELEASE_EXE) && skipBuild) {
   fail(`Release executable not found at ${RELEASE_EXE}. Run without --skip-build first.`);
 }
 
-if (!flags.has("--skip-build")) {
+if (!skipBuild) {
   log("Building frontend (embedded by the Tauri custom-protocol feature)…");
   if (process.platform === "win32") {
     run(process.env.ComSpec ?? "cmd.exe", [
@@ -196,15 +243,19 @@ if (!flags.has("--skip-build")) {
       targetTriple ? ` --target ${targetTriple}` : ""
     })…`,
   );
-  run("cargo", [
-    "build",
-    "--release",
-    "-p",
-    "kestrel-desktop",
-    "--features",
-    "custom-protocol",
-    ...(targetTriple ? ["--target", targetTriple] : []),
-  ]);
+  run(
+    "cargo",
+    [
+      "build",
+      "--release",
+      "-p",
+      "kestrel-desktop",
+      "--features",
+      "custom-protocol",
+      ...(targetTriple ? ["--target", targetTriple] : []),
+    ],
+    { cwd: TAURI_DIR },
+  );
 }
 
 if (!fs.existsSync(RELEASE_EXE)) fail(`Release executable not found at ${RELEASE_EXE}.`);
@@ -311,7 +362,7 @@ const sha256 = fileSha256(outputPath);
 fs.writeFileSync(`${outputPath}.sha256`, `${sha256}  ${outputName}\n`, "utf8");
 const buildInfo = {
   package: outputName,
-  path: outputPath,
+  path: path.relative(ROOT, outputPath).replaceAll("\\", "/"),
   identityName: config.identityName,
   publisher: config.publisher,
   version: msixVersion,
@@ -319,7 +370,7 @@ const buildInfo = {
   bytes,
   sha256,
   signed: flags.has("--sign"),
-  builtAt: new Date().toISOString(),
+  builtAt: resolveTimestamp(),
 };
 fs.writeFileSync(
   path.join(BUNDLE_DIR, "build-info.json"),

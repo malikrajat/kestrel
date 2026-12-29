@@ -82,6 +82,64 @@
 - **WSL entries missing:** enable the WSL feature and install a distro. Refresh the sidebar or use
   Settings → Integrations.
 
+## Drives, volumes and foreign filesystems
+
+- **A drive is listed but "Open in Kestrel" is missing:** the filesystem is detect-only on
+  this host (for example btrfs, XFS, ReFS, classic HFS, swap, LVM2 or an unrecognized
+  signature). The row badge says **Detected only**; nothing is modified. On Linux, run the
+  read-only administrator scan (`pkexec`) to discover unmounted partitions if raw device
+  nodes are not readable.
+- **"Administrator permission is required" when opening a physical drive:** reading
+  `\\.\PhysicalDriveN` on Windows needs the on-demand UAC helper and `/dev/*` on Linux needs
+  the on-demand pkexec broker helper. The helper is created only for that session and exits
+  when the volume closes; there is no resident daemon. Disk images (`.img`, `.iso`, `.bin`)
+  do not need elevation.
+- **APFS/HFS+ opens with a helper error:** the read helper (`--volume-read-helper`) is
+  optional and gated. In this build it ships inside the Kestrel executable; if the helper
+  process cannot be started you get a typed "optional APFS/HFS+ read helper is not
+  available" message. APFS/HFS+ are read-only outside macOS.
+- **APFS container shows a volume chooser:** a container can hold several child volumes
+  (e.g. "Macintosh HD" and "… - Data"). Choose the volume to browse; each child is
+  registered with its own stable id, and none can be written off macOS.
+- **Editing is disabled / volume is read-only:** Kestrel first opens every volume read-only.
+  For unmounted, clean FAT/exFAT volumes click **Enable editing…**, review the identity and
+  consequence dialog, and confirm (the optional "Remember for this volume" checkbox is off
+  by default and stores only the volume's stable id). Dirty/unclean, hibernated or OS-mounted
+  volumes always stay read-only; use the OS drive path for natively mounted NTFS/ext4.
+  NTFS is read-only in the in-app driver, and ext4/HFS+ write helpers are not shipped.
+- **A failed write or full disk on FAT32:** FAT32 has a 4 GB per-file limit, illegal/reserved
+  name rules and directory-entry limits; Kestrel validates names and sizes and cleans up
+  temporary files on failure or cancel. If an operation is interrupted, check the Job Center
+  / recovery banner; unfinished jobs are reported and only Kestrel temporary files are
+  cleaned.
+- **Deleting from a volume:** volumes have no OS Trash, so delete is permanent. Kestrel
+  requires an explicit confirmation with item count/size and warns that files cannot be
+  restored. Copy-in/move-in operations support undo; permanent volume deletes do not.
+- **BitLocker/LUKS/FileVault password prompt:** passwords go only to the local unlock helper
+  over its private pipe, are zeroized after the attempt and are never stored or logged.
+  Wrong passwords show an inline error and allow retry/cancel. This build does not ship the
+  optional BitLocker/LUKS unlock engines, so those volumes show a typed "unlock helper is not
+  installed" message; FileVault APFS unlock is pending manual QA with a real FileVault image.
+- **NTFS pen drive is read-only on macOS:** macOS mounts NTFS read-only by default.
+  Install the optional external **macFUSE + `ntfs-3g`** helper
+  (`brew install --cask macfuse`, `brew install gromgit/fuse/ntfs-3g-mac`, approve the
+  system extension if prompted, then reopen Kestrel). Drive Properties then offers
+  **“Mount read-write with ntfs-3g…”** / **“Remount read-write with ntfs-3g…”**; Kestrel
+  unmounts the read-only mount, asks for macOS administrator authorization and remounts at
+  `/Volumes/<name>`. Kestrel does not bundle an NTFS driver; without the helper (and without a
+  third-party NTFS driver such as Paragon/Tuxera) writes are unavailable. A dirty or
+  hibernated Windows drive may be refused or mounted read-only — reconnect it to Windows and
+  run `chkdsk`/eject cleanly. See [`docs/limitations.md`](limitations.md) §2.3.
+- **Mac-formatted APFS/HFS+ drive on Windows:** Windows cannot mount APFS/HFS+ natively.
+  Kestrel’s in-app volume browser reads them **read-only** (browse/preview/copy-out with
+  admin helper); writing requires a third-party Windows APFS/HFS+ driver or reformatting the
+  drive as exFAT. See [`docs/limitations.md`](limitations.md) §2.4.
+- **Safely eject fails:** eject refuses while a Kestrel operation is still using the volume
+  (wait or cancel it), flushes pending writes and closes the session. For OS-mounted removable
+  media Kestrel asks the OS to eject/unmount; fixed system volumes cannot be ejected.
+- **Design and verification:** [`docs/design/universal-volume-access.md`](design/universal-volume-access.md)
+  and [`docs/qa/phase15-verification.md`](qa/phase15-verification.md).
+
 ## Accessibility and keyboard
 
 - **Focus looks lost:** F6 cycles regions (sidebar → toolbar → content → panes → status); F1 shows the

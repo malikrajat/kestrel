@@ -1,104 +1,281 @@
-# Kestrel
+<p align="center"><img src="docs/assets/kestrel.svg" width="96" alt="Kestrel logo"></p>
 
-**Windows power. Finder flow. Kestrel speed.**
+<h1 align="center">Kestrel</h1>
 
-Kestrel is a swift, lightweight file manager for **Windows 11 and newer** and **Linux**, pairing Windows File Explorer's file-management power with macOS Finder's navigation and browsing flow. Finder behaviour is re-implemented natively — no Apple frameworks, and macOS is not available yet (see [Help bring Kestrel to macOS](#help-bring-kestrel-to-macos)).
+<p align="center"><b>Windows power. Finder flow. Kestrel speed.</b><br>
+A calm, fast file manager written in Rust with Tauri 2, React and TypeScript for Windows 11, Linux and macOS.</p>
 
-**Website:** [kestrel.rajatmalik.dev](https://kestrel.rajatmalik.dev) · **Source:** [github.com/malikrajat/kestrel](https://github.com/malikrajat/kestrel)
+<p align="center">
+  <a href="https://github.com/malikrajat/kestrel/releases"><img src="https://img.shields.io/github/v/release/malikrajat/kestrel?label=release&color=0a7cff" alt="Latest release"></a>
+  <a href="https://github.com/malikrajat/kestrel/stargazers"><img src="https://img.shields.io/github/stars/malikrajat/kestrel?style=flat&label=stars&color=0a7cff" alt="GitHub stars"></a>
+  <img src="https://img.shields.io/badge/Windows-11%20%7C%20newer-0a7cff" alt="Windows 11 and newer">
+  <img src="https://img.shields.io/badge/Linux-tier%201-0a7cff" alt="Linux Tier 1">
+  <img src="https://img.shields.io/badge/macOS-universal%20port-0a7cff" alt="macOS universal port">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0a7cff" alt="MIT license"></a>
+  <a href="https://github.com/sponsors/malikrajat"><img src="https://img.shields.io/badge/Sponsor-Kestrel-ea4aaa?logo=githubsponsors&logoColor=white" alt="Sponsor Kestrel"></a>
+</p>
 
-> **Status (December 2026):** Phases 0-12 complete and locally verified on Windows 11 and WSL2 Ubuntu 24.04. Phase 13 hardening is implemented and verified locally (accessibility audit, performance audit, reliability tests, security review, localization readiness, documentation, packaging hooks) with owner-side release-candidate steps (code signing certificates, GitHub push/tag, clean-VM install matrix, owner acceptance) still pending - see [`docs/qa/phase13-verification.md`](docs/qa/phase13-verification.md). Phase 14 optional post-1.0 power features (dual pane, command palette, batch rename, advanced Quick Actions, power tools, plugin API, deferred providers, UX extras) are implemented and verified locally with 14.09 (Flatpak/Snap templates, ARM64 guidance) partially delivered - see [`docs/qa/phase14-verification.md`](docs/qa/phase14-verification.md) and [`docs/plugins.md`](docs/plugins.md). The single source of truth for scope, decisions and roadmap is [`KESTREL-PLAN.md`](KESTREL-PLAN.md).
+<p align="center">
+  <a href="#download">Download</a> ·
+  <a href="docs/user-guide.md">User guide</a> ·
+  <a href="docs/shortcuts.md">Keyboard shortcuts</a> ·
+  <a href="docs/arke-comparison.md">Kestrel vs Arke</a> ·
+  <a href="docs/priority-roadmap.md">Priority roadmap</a> ·
+  <a href="https://kestrel.rajatmalik.dev">Website</a>
+</p>
 
-![Kestrel main window (light)](docs/screenshots/main-window-light.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dual-pane-dark.png">
+  <img src="docs/screenshots/hero.png" alt="Kestrel showing a folder in a Git merge with conflicts marked, the preview pane open, and a rendered Markdown document">
+</picture>
 
-| Dark panes | Quick Look |
-|---|---|
-| ![Dark theme with preview/details panes](docs/screenshots/panes-dark.png) | ![Quick Look preview](docs/screenshots/quicklook-light.png) |
+<div align="center">
+
+### Download
+
+|  | Windows 11 x64 | Linux x64 | macOS 11+ (universal) |
+| --- | --- | --- | --- |
+| **Install** | [Microsoft Store MSIX](#install) (recommended) · [NSIS setup](https://github.com/malikrajat/kestrel/releases/latest) · MSI fallback | [AppImage, `.deb` or `.rpm`](https://github.com/malikrajat/kestrel/releases/latest) | Build with `pnpm dist:mac` → universal `.app` + `.dmg` ([details](#macos-universal)) |
+| **Portable** | Standalone `kestrel.exe` (`pnpm build:exe` → `target/release/kestrel.exe`) | AppImage | Universal `.app` bundle |
+
+Not sure which one? Most PCs are Windows 11 x64. Windows 10 is not supported. Windows 11 Arm64 is best-effort. The macOS universal build contains both Apple Silicon and Intel code; real-Mac QA and Apple signing/notarization are still manual release steps.
+
+[All releases](https://github.com/malikrajat/kestrel/releases) · [Build from source](docs/release/build.md) · [What works on each OS](docs/limitations.md)
+
+</div>
+
+> [!IMPORTANT]
+> Kestrel is published from [GitHub Releases](https://github.com/malikrajat/kestrel/releases) and the Microsoft Store (when the Store listing is live). Release artifacts carry SHA-256 checksums, and the signed update-manifest verification pipeline (Ed25519) is implemented and tested; real signing keys are still an owner-side release prerequisite. Kestrel has **no telemetry, accounts or ads**, never asks for administrator rights at startup, and only elevates the single operation that needs it after a clear confirmation and your system's own permission prompt. macOS builds are unsigned locally until Apple Developer credentials are configured.
+
+| ### 92 ms to first paint a 1,000-item folder<br>Real WebView2 p50; p95 133 ms | ### 97 s to index 100,100 entries<br>Down from 786 s after batched indexing | ### ≤ 186 ms p95 for 100k indexed search<br>Real WebView2 UI path, three query shapes | ### 0 telemetry, accounts or ads<br>Free and open source under MIT |
+| --- | --- | --- | --- |
+
+<sub>Kestrel 2.0.0 measurements on the reference Windows 11 host; real-world numbers vary with hardware, antivirus and disk state. See [Performance](#performance) and [`docs/qa/performance.md`](docs/qa/performance.md).</sub>
+
+## Why Kestrel
+
+- **It stays responsive.** Directory listings stream in batches, all eight views are virtualized, search is cancellable, and file work runs on a background Rust engine. Opening a huge folder or a slow network path never freezes the window.
+
+- **It is quick with files too.** Copies and moves stream with bounded parallel workers for small files, verify-copy is optional, and every job can be paused, resumed or cancelled. Conflicts never overwrite silently: choose Replace, Skip, Keep Both or Merge, with apply-to-all, rollback and undo.
+
+- **It recovers and explains.** A SQLite operation journal brings back the story after a crash, the Job Center shows progress, speed, ETA and per-item errors, and access-denied items can be retried as administrator through a separate helper after you confirm exactly what will run.
+
+- **It finds anything.** Opt-in SQLite FTS5 search covers names, metadata, tags, comments and optional file content. Query tokens, booleans, Smart Folders, recent searches and a cancellable live walker cover folders that are not indexed — privacy-first by default.
+
+- **It is built for many folders at once.** Tabs, pinned tabs, named workspaces, a resizable dual-pane split with linked navigation, and eight views including Miller Columns, a Rows tree and Gallery with a filmstrip.
+
+- **It gives developers context without running repository code.** Inside a Git working copy, Kestrel reads `.git/HEAD`, operation markers and `.git/index` itself to show the branch, in-progress merge, rebase, cherry-pick, revert or bisect, conflicts and modified files. It never launches `git`, hooks or filters just because a folder is open.
+
+- **It is safe with your system.** Nothing changes unless you ask. The default folder handler is reversible, shell verbs are opt-in, cloud roots are detected rather than synced by us, and Apple-only services are out of scope. See [What Kestrel won't do](#what-kestrel-wont-do).
+
+- **It feels at home on three systems.** Windows 11 gets Explorer-style commands, shell menus and the Recycle Bin; Linux gets XDG, GVFS, portals, udisks2 and Wayland/X11; macOS gets a native universal port with Finder, Quick Look, Keychain and `diskutil` integration.
+
+If Kestrel is useful to you, a ⭐ on GitHub helps other people find it.
 
 ## Features
 
-- **Fast browsing:** seven virtualized views (Icons with stacks, Tiles, Content, List, Details with sortable/resizable/reorderable columns, Miller Columns, Gallery with filmstrip) plus per-folder view memory, grouping, natural sort and type-ahead selection.
-- **Native shell feel:** tabs with tear-out/new-window/context menu, editable breadcrumb path bar, sidebar (Favorites, Quick Access, Locations, folder tree, Drives, Network, Cloud roots, WSL, Tags, Smart Folders, Trash), session restore, multi-window merge.
-- **File management:** streaming copy/move, conflict handling (Replace/Skip/Keep Both/Merge + apply-to-all), pause/resume/cancel, Trash/Recycle Bin with restore and auto-purge, undo/redo, operation journal and crash recovery, Job Center, elevation prompts, large-file and long-path support.
-- **Create & organize:** templates, New Folder With Items, inline rename with validation/extension warnings, duplicate, Get Info/properties tabs, tags, comments and folder customization.
-- **Preview & Quick Look:** sanitized Markdown/HTML/SVG, PDF.js viewer, images (rotate/copy/undo), text/code/CSV/JSON/Office/audio/video cards, archives listing, multi-select slideshow/full-screen, Preview and Details panes.
-- **Search & Smart Folders:** indexed SQLite FTS5 search (opt-in locations), cancellable unindexed live search, rich query tokens/filters, Smart Folders, Recents, Gallery hub timeline, privacy-first defaults (no automatically indexed folders; content extraction off by default).
-- **Platform integration:** Windows shell context menus/verbs (with delta-only **Show more options**), global **Win+Shift+E** open/focus shortcut, taskbar Jump List quick tasks and recent places, native properties, sharing, terminal, shell-extension/default file-manager hooks, WSL discovery; Linux XDG `.desktop` launchers, Open With, portals, mounts/eject, terminals, trash.
-- **Drives, network & cloud:** This PC drives/capacity, SMB/UNC network discovery/map/disconnect, cloud sync-root detection and provider actions (OneDrive, iCloud when present, Dropbox/Nextcloud), WSL sidebar.
-- **Archives & links:** browse compressed and nested ZIP/7z/TAR/TAR.GZ archives with extraction (zip-slip/bomb/symlink guards), compression to ZIP/7z/TAR/TAR.GZ, optional AES-256; `.lnk`/`.desktop`/symlink aliases, Make Alias, Show Original, broken-link repair (RAR read via optional 7-Zip install).
-- **Nearby Transfer, Share & Actions:** encrypted LAN-only Nearby Transfer (opt-in, mutual TLS, numeric pairing code), consolidated Share menu, user-defined custom Actions with safe argument arrays, Quick Actions v2 (Create PDF from images, Convert image PNG/JPEG/WebP with undoable Replace).
-- **Developer tools:** right-click to copy the absolute, relative, quoted, Unix-style, file-URL or Markdown path — or the folder tree structure — and open selections in Terminal or detected editors/IDEs.
-- **Settings & onboarding:** complete preference pages, first-run onboarding, F1 help/shortcut cheat sheet/parity notes, diagnostics export, settings export/import, toolbar/sidebar customization.
-- **Accessibility & polish:** WCAG A/AA automated checks (0 axe violations), keyboard-first flows, focus traps/restoration, high-contrast/forced-colors tokens, reduced motion, live-region announcements, local UI error capture/logs.
-- **Updates:** startup GitHub Release notifications with verified download/install (explicit install launch), About & Updates panel; Store/MSIX installs redirect to the Microsoft Store. No telemetry, no accounts.
-- **Automatic maintenance:** a built-in cleanup pass runs shortly after launch and every 30 minutes (plus a lightweight sweep on exit) to prune expired logs/diagnostics/update downloads, stale cache temp files and undo backups, cap disk thumbnail/preview caches, truncate SQLite WAL files, prune old metadata-cache rows and release idle icon/thumbnail/preview/shell-menu memory caches. It only touches Kestrel's own app-data folders and never modifies your files or Trash.
+| <img src="docs/screenshots/git-merge-context.png" alt="Kestrel showing a Git merge in progress with a conflicted file marked and selected"> **Git working-copy context** A merge, rebase, cherry-pick, revert or bisect is shown above the folder; conflicts and changed files are marked in every view, and **Show conflicts** selects them. Parsed read-only, never by running `git`. | <img src="docs/screenshots/quicklook.png" alt="Quick Look showing the contents of a ZIP archive"> **Quick Look** Press `Space` to preview images, PDF, Markdown, code, Office and ODF documents, audio, video, folders and archive listings with actions beside them. |
+| --- | --- |
+| <img src="docs/screenshots/dual-pane-dark.png" alt="Kestrel in dark theme with two panes, the left one showing a Git merge and the right one showing Reports"> **Split view** Two independent panes in one tab with linked navigation, drag between panes, `F5` copy and `F6` move to the other pane. | <img src="docs/screenshots/home.png" alt="Kestrel Home with quick access cards, locations, drives and a recent files timeline"> **Home, drives and places** Pinned folders and files, recent items, locations, drives with capacity, cloud roots, WSL distributions and tags in one calm hub. |
+| <img src="docs/screenshots/command-palette.png" alt="Kestrel command palette searching for batch rename"> **Command palette** `Ctrl+Shift+P` or `Ctrl+K` searches commands, settings, recent folders, Smart Folders, tags, bookmarks, workspaces, custom actions and paths. | <img src="docs/screenshots/elevation-prompt.png" alt="Kestrel administrator confirmation showing the operation, item, location, reason and what happens next"> **Clear administrator prompts** When an item truly needs administrator permission, Kestrel explains the operation, item, location and reason, and states plainly that only that step runs elevated. |
 
-## Platform support
+- **Views:** Details, List, Icons (with Stacks), Tiles, Content, Miller Columns, Rows tree and Gallery with filmstrip. Sortable, resizable and reorderable Details columns; grouping; natural sort; type-ahead selection; per-folder view, sort, grouping and column memory; named view presets.
 
-| Platform | Tier | Notes |
-|---|---|---|
-| Windows 11 x64 (and newer) | 1 | Primary; MSIX (Microsoft Store principal) + MSI fallback |
-| Windows 11 Arm64 | 2 | Best-effort / conditional |
-| Ubuntu 24.04+ / Fedora current | 1 | Wayland first, X11 supported; AppImage + deb + rpm |
-| Debian stable / Arch / openSUSE Tumbleweed | 2 | Community-tested, AppImage recommended |
-| Linux Arm64 | 3 | Source builds only |
-| macOS / MacBook | — | Not available today — see [Help bring Kestrel to macOS](#help-bring-kestrel-to-macos) |
-| Windows 10, iOS, Android | — | Not supported |
+- **File management:** Streaming copy and move, conflicts (Replace, Skip, Keep Both, Merge with apply-to-all), pause, resume and cancel, Trash/Recycle Bin with Put Back, permanent delete confirmations, undo/redo, operation journal and crash recovery, Job Center, long-path support and access-denied retry as administrator.
 
-### Help bring Kestrel to macOS
+- **Create and organise:** Folder, text document, bitmap image, Word/Excel/PowerPoint and ZIP archive templates; New Folder With Items; inline rename with validation and extension warnings; batch rename with plain or regex replacement, templates, case modes and undo; duplicate; Get Info; tags, comments and folder colours/icons/labels.
 
-Kestrel currently ships for **Windows 11+ and Linux** only. Finder was a big inspiration for Kestrel, and I would genuinely love to make a native macOS release available to the community as well — but Kestrel is built and maintained by an independent developer, and I do not currently have a MacBook or Apple hardware to build, sign and test a macOS release properly. I do not want to ship something I cannot verify on real hardware, so macOS stays unavailable for now rather than offering an untested download.
+- **Search and Smart Folders:** Indexed SQLite FTS5 search over opt-in locations, unindexed live search, query tokens (`kind:`, `ext:`, `tag:`, `size:`, `modified:`, `folder:`, `path:`, `content:`, `comment:`, `hidden:`, `system:`), AND/OR/NOT, filter builder, Smart Folders and recent searches.
 
-If Kestrel has been useful to you and you would like to see it reach macOS (and help keep the project sustainable), you can support the work through **GitHub Sponsors**:
+- **Preview and tools:** Quick Look, Preview and Details panes; PDF.js viewer; sanitized Markdown, HTML and SVG; images, text, code, CSV, JSON, Office/ODF best-effort, audio, video, folders and archives; Quick Actions for PDF creation, image conversion, image crop/resize/rotate/markup, PDF merge/split/extract/watermark/page numbers and WAV/FFmpeg media trim or convert.
 
-**[https://github.com/sponsors/malikrajat](https://github.com/sponsors/malikrajat)**
+- **Power Tools:** Duplicate finder with SHA-256, CRC32/SHA-256 checksums and manifests, folder compare with two-way sync apply and undo, disk-usage treemap, bulk metadata/tag editing, split/join with undo, the Copy/Move destination picker with pinned and recent places, and secure delete with an explicit no-SSD-guarantee disclaimer.
 
-Sponsorship helps cover the hardware, build/signing setup and time needed for a proper macOS port, while also supporting ongoing maintenance, performance work and security updates for the Windows and Linux releases. Thank you for helping make Kestrel better for everyone — and for supporting an open-source, community-driven project.
+- **Archives and links:** Browse and extract ZIP, 7z, TAR, TAR.GZ and GZ with zip-slip, bomb and symlink guards; compress to ZIP, 7z or TAR.GZ with optional AES-256; inspect `.lnk`, `.url`, `.desktop`, `.webloc` and symlinks; Make Alias, Show Original, Paste Shortcut and broken-link repair. RAR read uses an optional installed 7-Zip adapter.
+
+- **Places, network and volumes:** This PC with capacity and native drive tools, SMB/UNC discovery, map and disconnect, cloud sync-root detection with provider verbs, WSL management, Linux GVFS/portals/udisks2, macOS Finder/Quick Look/Keychain/`diskutil`/`hdiutil`, and an in-app read-only volume browser for FAT/exFAT/NTFS/ext4/ISO/UDF (safe FAT/exFAT write sessions are opt-in; APFS/HFS+ helpers and encrypted-volume unlock engines remain gated).
+
+- **Share, transfer and actions:** Encrypted LAN-only **Nearby Transfer** (opt-in, mutual TLS, numeric pairing code), consolidated Share menus, typed custom Actions with argv-safe templates, and an out-of-process **plugin API v1** for actions, preview/column providers and archive providers.
+
+- **Developer tools:** Native Git working-copy context (branch, merge/rebase state, conflicts, changed files, conflict selection), Copy Path As (absolute, relative, quoted, Unix, file URL, Markdown, folder tree), open in Terminal or detected editors/IDEs, custom Actions, command palette and rebindable shortcuts.
+
+- **Accessibility, privacy and updates:** Keyboard-first flows, focus traps and restoration, axe-core WCAG checks, high-contrast and forced-colors tokens, reduced motion, live-region announcements; no telemetry or accounts; explicit update checks and downloads with signed-manifest verification when a release key is configured, plus automatic maintenance limited to Kestrel's own app-data folders.
+
+[User guide](docs/user-guide.md) · [Keyboard shortcuts](docs/shortcuts.md) · [Known limitations](docs/limitations.md) · [Comparison with Arke](docs/arke-comparison.md) · [Plugin API](docs/plugins.md) · [Changelog](CHANGELOG.md)
+
+## Performance
+
+Media playback and real-world folders vary; these are Kestrel's own reproducible measurements, not a head-to-head race against another app. The reference machine is a Windows 11 Pro x64 host (Intel Core i7-10850H, 32 GB RAM, SSD, 125% scaling) unless noted. Arke's published numbers use a different PC and workload; read the caveats in [`docs/arke-comparison.md`](docs/arke-comparison.md#5-performance-claims-side-by-side-with-caveats).
+
+| Measure | Kestrel 2.0.0 | What it means |
+| --- | --- | --- |
+| First paint, 1,000-item folder (real WebView2) | **92 ms p50 · 133 ms p95** | Owner-approved budget ≤100 ms p50 / ≤200 ms p95 |
+| 100,000-item folder, backend scan (NTFS release) | **11.2 ms** first batch · **196 ms** full scan | Streamed in batches to a virtualized view |
+| 100k indexed search, IPC p95 (real WebView2) | `name:invoice` **7 ms** · `kind:image` **3 ms** · `modified:today` **146 ms** | 100,100-entry fixture; ≤200 ms p95 target |
+| 100k indexed search, UI p95 (real WebView2) | **71 ms** · **50 ms** · **186 ms** | Enter → rendered results, same three queries |
+| Index 100,100 entries | **97.2 s** | Down from 786.2 s after batched metadata/FTS writes and query fast paths |
+| Copy throughput | **95.3%** of native (256 MiB) · **1,457 MiB/s** on a 4 GiB file | Release engine on the reference host |
+| Warm cold-start, spawn → Home visible | **804 ms p50 · 901 ms p95** | Real WebView2 release build, warm OS cache |
+| Idle CPU | **0.0%** over 10 s | After removing implicit Home indexing on fresh installs |
+| Idle memory, Windows WebView2 process tree | **466 MB working set · 193 MB private** | App process alone: 41.4 MB WS / 12.9 MB private; approved budget ≤500 MB WS / ≤225 MB private |
+
+<details>
+<summary><b>Known performance caveats</b></summary>
+
+- The original &lt;150 MB idle-memory goal is not met with WebView2's multi-process runtime; the owner-approved revised budget is met and reported honestly.
+- Details-view scroll of 10,000 rows at 125% scaling measured 52.1 fps (Icons and the harness reach 60 fps); this remains a documented exception.
+- Linux interactive WebKitGTK sessions, real-Mac hardware, ARM64 hardware, live 150%/200% multi-monitor runs and long multi-window soaks remain manual QA items.
+- Indexed search is opt-in; an unindexed folder uses the cancellable live walker and has different timings. Content extraction is off by default.
+
+</details>
+
+Raw data: [`docs/qa/performance.md`](docs/qa/performance.md) · [`docs/qa/indexed-search-2026-12-26.json`](docs/qa/indexed-search-2026-12-26.json) · [`docs/qa/phase14-verification.md`](docs/qa/phase14-verification.md)
 
 ## Install
 
-- **Microsoft Store (recommended on Windows):** follow [`docs/release/microsoft-store.md`](docs/release/microsoft-store.md) for packaging (`pnpm msix`) and submission; Store installs are re-signed by Microsoft and update through the Store.
-- **Standalone executable (no installer):** run `pnpm build:exe` to build `target/release/kestrel.exe` (Windows) or `target/release/kestrel` (Linux), then launch it with `pnpm start`.
-- **Windows MSI fallback:** built locally with `pnpm --filter @kestrel/desktop tauri build --bundles msi` (`target/release/bundle/msi/`).
-- **Linux:** build with `pnpm --filter @kestrel/desktop tauri build --bundles appimage,deb,rpm` (`target/release/bundle/`), or install the produced `.AppImage`, `.deb` or `.rpm`. Build prerequisites are listed in [`docs/release/build.md`](docs/release/build.md).
-- **From source (both OSes):** see [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/release/build.md`](docs/release/build.md). Requires Node ≥ 22.13, pnpm 11, Rust stable, and Linux WebKitGTK 4.1 dev packages.
+Kestrel 2.0.0 is the current release line in this repository. Pick the download for your OS; every option ships the same features and settings.
 
-## Documentation
+### Windows 11
 
-- [User guide](docs/user-guide.md) — everyday workflows, Nearby Transfer, Actions, search/indexing, settings.
-- [Keyboard shortcut cheat sheet](docs/shortcuts.md) — Windows and macOS-style presets.
-- [Troubleshooting & FAQ](docs/troubleshooting.md) — firewall/Nearby Transfer, diagnostics, indexing privacy, common questions.
-- [Known limitations / parity audit](docs/qa/parity-audit.md) — documented platform differences and accepted v1.0 gaps.
-- [Phase 13 verification](docs/qa/phase13-verification.md) - accessibility, performance, data-safety, security, matrix and verification evidence.
-- [Phase 14 verification](docs/qa/phase14-verification.md) - post-1.0 power features evidence (dual pane, command palette, batch rename, power tools, plugins, providers, UX extras; 14.09 partial).
-- [Plugin API v1](docs/plugins.md) - manifest reference, runtimes, permission model, samples and security notes.
-- [Security audit report (2026-12-20)](docs/security/security-audit-2026-12-20.md) — strict pre-deployment review for company installs, fixes and residual risks.
-- [Privacy policy](docs/legal/privacy.md) · [Third-party notices](docs/legal/third-party.md) · [Security policy](SECURITY.md) · [Changelog](CHANGELOG.md) · [v1.0.0 release notes](docs/release/notes-v1.0.0.md).
+- **Microsoft Store MSIX (recommended once listed):** Store installs are signed and updated by Microsoft. Package locally with `pnpm msix` and follow [`docs/release/microsoft-store.md`](docs/release/microsoft-store.md).
+- **NSIS setup (direct download and auto-update asset):** built by `pnpm dist:win` into `target/release/bundle/nsis/`; releases are attached to [GitHub Releases](https://github.com/malikrajat/kestrel/releases).
+- **MSI fallback:** `pnpm --filter @kestrel/desktop tauri build --bundles msi`.
+- **Standalone executable:** `pnpm build:exe` produces `target/release/kestrel.exe`; run it with `pnpm start`.
 
-## Known limitations (v1.0)
+Kestrel checks GitHub Releases for updates on startup when enabled, verifies the signed update manifest and exact artifact digest, and downloads or installs only when you ask (except Store builds, which update through the Store). No administrator rights are requested at startup.
 
-- Authenticode/GPG signing certificates and Microsoft Store identity are owner/external prerequisites; unsigned builds are produced locally. Clean-VM install/upgrade/uninstall and the physical two-machine Nearby Transfer hardware matrix remain manual release QA. See the [security audit report](docs/security/security-audit-2026-12-20.md) for deployment guidance and residual risks before rolling out in a company.
-- macOS is not available yet; see [Help bring Kestrel to macOS](#help-bring-kestrel-to-macos).
-- Interactive Narrator/NVDA and Orca/AT-SPI screen-reader passes and physical Fedora/GNOME/KDE desktop checks are manual QA (automated axe-core, keyboard, forced-colors, reduced-motion and 200% layout checks pass). WebKitGTK exposes a less complete AT-SPI bridge than Chromium/UIA.
-- RAR reading requires an installed 7-Zip (external adapter); RAR creation is not supported. Extract PDF pages and advanced image/audio/video editing are deferred to Phase 14.04.
-- MTP/portable device browsing is deferred (system file manager fallback works); OneDrive/iCloud/cloud verb enrichment depends on installed clients; live SMB/cloud/USB/ISO-gated native dialogs are manual matrix items.
-- English-only locale ships in v1.0 (RTL layout mirroring is deferred to the first RTL locale); non-UTF-8 Linux filenames are displayed lossily.
-- Idle memory on Windows WebView2 is above the original 150 MB target (measured; budget revision proposal recorded in `docs/qa/performance.md` for owner sign-off).
+### Linux
+
+Ubuntu 24.04+ and Fedora Workstation are Tier 1 (Wayland first, X11 supported); Debian stable, Arch and openSUSE Tumbleweed are Tier 2 with community testing. Build or install:
+
+```bash
+pnpm --filter @kestrel/desktop tauri build --bundles appimage,deb,rpm
+```
+
+AppImage, `.deb` and `.rpm` assets are published on releases. A Flatpak manifest is included and has been built, bundled, installed and launch-checked locally on GNOME 50; Snap is currently a metadata-validated template only. ARM64 Linux is source-build only.
+
+### macOS universal
+
+```bash
+# On a Mac with Xcode Command Line Tools, rustup and pnpm:
+pnpm install --frozen-lockfile
+pnpm dist:mac          # universal .app + .dmg (verifies arm64 + x86_64 with lipo)
+pnpm dist:mac:app      # universal .app only
+pnpm dist:mac:dmg      # universal .dmg only
+```
+
+The macOS port lives in `crates/kestrel-platform-macos` and the macOS desktop wiring, keeping shared crates OS-neutral. It integrates Finder/Quick Look icons and thumbnails, Open With, native clipboard and drag-out, Trash with Put Back, `diskutil`/`hdiutil`, Disk Utility, Keychain-backed network mounts, Bonjour discovery, notifications, editors and terminals, `.webloc`/symlink aliases and `com.kestrel.*` extended attributes. Apple-only services (AirDrop, iCloud authentication, Handoff, Continuity) are intentionally out of scope. The universal build pipeline is implemented, but **real-Mac hardware QA and Apple Developer signing/notarization remain manual release steps**; local macOS builds are unsigned. See [`docs/qa/macos-verification.md`](docs/qa/macos-verification.md).
+
+### Build from source
+
+Requires Node 24.24.0 (CI pin; ≥22.13 works locally), pnpm 11, Rust 1.95.0 (`rust-toolchain.toml`), and on Linux the WebKitGTK 4.1 development packages. On macOS, Xcode Command Line Tools are required.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm tauri:dev        # run Kestrel in development
+pnpm build:web        # type-check + production frontend build
+pnpm test             # Vitest unit/integration tests
+cargo test --workspace
+```
+
+Full prerequisites, bundling and release steps: [`docs/release/build.md`](docs/release/build.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## FAQ
+
+### Is Kestrel really free?
+
+Yes. Kestrel is MIT-licensed with no paid tier, upsell or feature gate. Sponsorship is optional and helps fund maintenance, Apple signing/notarization and hardware testing.
+
+### Does Kestrel need administrator rights?
+
+No. Kestrel runs as your normal account and never elevates itself. When a single copy, move, delete or in-app volume step is refused for lack of permission, Kestrel explains what needs administrator permission and why, then — only after you choose **Continue as administrator** — asks Windows (UAC), Linux (polkit/`pkexec`) or macOS (`osascript`) for that operation. Declining changes nothing. Credentials are never stored by Kestrel.
+
+### Does Kestrel run `git` to show conflicts?
+
+No. The working-copy bar and entry marks come from reading `.git/HEAD`, in-progress operation markers and `.git/index` directly. Hooks, filters, fsmonitor and repository-configured programs are never executed. The first version reports branch, merge/rebase/cherry-pick/revert/bisect state, conflicts and stat-changed files; split indexes and SHA-256 repositories report status as unavailable instead of guessing.
+
+### Why is macOS marked as a universal port rather than a signed download?
+
+The Rust port, platform crate, desktop wiring and `pnpm dist:mac` universal build command are implemented. Real-Mac hardware verification, Apple Developer signing and notarization require hardware and credentials the project does not yet have in its release pipeline, so local builds are unsigned and the macOS QA items stay documented rather than claimed as complete.
+
+### Does Kestrel collect any data?
+
+No telemetry, analytics, accounts or ads. Kestrel contacts GitHub only for update checks and downloads (which you can disable), and reaches network locations you open yourself. Indexing, Nearby Transfer, shell integration and updates' automatic checks are opt-in or configurable. See [`docs/legal/privacy.md`](docs/legal/privacy.md).
+
+### How does Kestrel compare with Arke?
+
+They share a speed-first Rust philosophy, but make different trade-offs. Arke is a GPUI Windows explorer with a Linux preview, a layout editor, Shelf, a fast Recycle Bin path and very fast CopyFile2-based copies. Kestrel is a Tauri 2 + React app on Windows, Linux and macOS with deeper search, tags, tools, plugins, crash-resilient operations, an in-app volume browser and a separate elevation prompt. The full source-backed comparison is in [`docs/arke-comparison.md`](docs/arke-comparison.md).
+
+## What Kestrel won't do
+
+These boundaries are deliberate; details and alternatives live in [`docs/limitations.md`](docs/limitations.md) and [`docs/faq.md`](docs/faq.md).
+
+- **No telemetry, accounts, ads or cloud sync engine.** Kestrel detects cloud sync roots and uses provider verbs; it does not log you into OneDrive, iCloud or Google Drive.
+- **No self-elevation and no stored credentials.** Only the operation that needs administrator permission asks; the app itself stays at normal rights.
+- **No silent overwrites or unrecoverable guesses.** Conflicts ask first; elevation runs only after confirmation; updates download and install only on request.
+- **No executing repository code to inspect a folder.** No `git`, hook, fsmonitor or extension runs in-process just because you opened a folder.
+- **No replacing Windows shell components wholesale.** No Start menu, taskbar, desktop or Open/Save dialog hijack. Kestrel offers opt-in, reversible shell verbs and an optional folder handler with File Explorer kept as the fallback.
+- **No bundled office suite, browser engine or video decoder.** Previews use local handlers, the OS webview and optional external adapters (LibreOffice, 7-Zip, `ffmpeg`).
+- **No Windows 10, iOS or Android.** Windows 11+ x64 is primary; Arm64 is best-effort; Linux ARM64 is source-only; macOS is a universal port awaiting real-Mac signing and QA.
+- **No RAR creation, disc burning or SSD secure-erase promise.** RAR reading uses an optional installed 7-Zip; secure delete states clearly that SSDs, copy-on-write filesystems and backups cannot be guaranteed.
+- **No in-process plugin code.** Plugin runtimes run out-of-process with argv arrays, timeouts and output caps; note that plugin permissions remain advisory and not an OS sandbox (see [`docs/plugins.md`](docs/plugins.md)).
+
+## Feedback
+
+- **Report a bug or request a feature:** open a [GitHub issue](https://github.com/malikrajat/kestrel/issues) with your Kestrel version, OS and steps to reproduce.
+- **Export diagnostics first:** Settings → About & Updates → **Export diagnostics** writes a local zip with versions, settings shape and logs (no file contents). UI and failed-operation errors are also captured in Kestrel's local logs.
+- **Security problems:** follow [`SECURITY.md`](SECURITY.md) instead of opening a public issue.
+- **Troubleshooting:** [`docs/troubleshooting.md`](docs/troubleshooting.md) covers Nearby Transfer/firewalls, indexing privacy, logs, updates, archives and volumes.
+
+## Supporting Kestrel
+
+Kestrel is free and MIT-licensed. If it helps you or your company, please consider sponsoring its maintenance, Apple signing/notarization and hardware-testing fund:
+
+[![Sponsor Kestrel on GitHub Sponsors](https://img.shields.io/badge/Sponsor%20Kestrel-%E2%9D%A4-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/malikrajat)
+
+**Sponsor link:** https://github.com/sponsors/malikrajat
+
+The same Sponsor button appears in the software itself — in the title bar, on the Home page, in the Help menu and command palette, and in Settings → About & Updates — so you can support Kestrel without leaving the app. GitHub also shows a **Sponsor** button on the repository thanks to [`.github/FUNDING.yml`](.github/FUNDING.yml).
+
+## Building from source
+
+```bash
+pnpm install --frozen-lockfile
+pnpm tauri:dev                         # run
+pnpm exec biome check .                # lint + format check
+pnpm --filter @kestrel/desktop typecheck
+pnpm --filter @kestrel/desktop test    # Vitest
+pnpm --filter @kestrel/desktop test:e2e
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+`CARGO_TARGET_DIR=target/rebuild-release pnpm build:exe` builds an isolated release executable without touching a running app's binary. [`CONTRIBUTING.md`](CONTRIBUTING.md) covers conventions, [`docs/release/build.md`](docs/release/build.md) covers packaging, and [`KESTREL-PLAN.md`](KESTREL-PLAN.md) is the single source of truth for scope, decisions and roadmap.
+
+## Code signing policy
+
+Local builds produced from this repository are **unsigned** unless release credentials are configured. Windows Authenticode certificates, Microsoft Store Partner Center identity, Linux package-signing keys and the Ed25519 update-signing key are owner/external release prerequisites; the signed update-manifest verification pipeline, canonical JSON schema and release-workflow hooks are implemented and tested, while real certificates and signed artifacts are still pending. On macOS, unsigned local builds trigger Gatekeeper's standard "unidentified developer" prompt; Apple Developer ID signing/notarization is optional in the release workflow and awaiting real-Mac validation. No signing identity, Store listing or notarized build is claimed before it exists.
+
+## Privacy
+
+Kestrel does not collect or send telemetry about you or your files. It contacts only:
+
+- GitHub (`api.github.com`, `github.com`, release asset hosts) to check for and download updates when you enable or request them;
+- network shares, cloud provider folders, remote mounts or Nearby Transfer peers that **you** open or opt into;
+- plugin runtimes that you install and explicitly run (out-of-process, local).
+
+Settings, tags, comments, favorites, recents, view memory, index databases and logs stay in Kestrel's local app-data folders (`%APPDATA%\Kestrel`, `%LOCALAPPDATA%\Kestrel`; XDG paths on Linux; `~/Library/Application Support/Kestrel`, `~/Library/Caches/Kestrel`, `~/Library/Logs/Kestrel` on macOS). Secrets such as SFTP/WebDAV/network credentials go to the OS credential store. Full policy: [`docs/legal/privacy.md`](docs/legal/privacy.md) · threat model: [`docs/security/threat-model.md`](docs/security/threat-model.md) · security audit: [`docs/security/security-audit-2026-12-20.md`](docs/security/security-audit-2026-12-20.md).
+
+## Acknowledgements
+
+Kestrel is built with [Tauri 2](https://tauri.app/), [Rust](https://www.rust-lang.org/), [React](https://react.dev/), [Vite](https://vite.dev/), [Radix UI](https://www.radix-ui.com/), [TanStack Virtual](https://tanstack.com/virtual), SQLite FTS5 and [PDF.js](https://mozilla.github.io/pdf.js/). Third-party license texts and notices are in [`docs/legal/third-party.md`](docs/legal/third-party.md).
+
+Thanks to [Koimsurai/Arke](https://github.com/Koimsurai/Arke) for openly documenting its design rules, operation semantics and benchmarks. Arke is AGPL-3.0 and none of its source code is used or copied here; the comparison in [`docs/arke-comparison.md`](docs/arke-comparison.md) is clean-room research, and the Git working-copy context and administrator confirmation were implemented independently from public behaviour and ideas. The README layout also follows Arke's structure with Kestrel's own words, facts and screenshots.
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE) and [`docs/legal/third-party.md`](docs/legal/third-party.md).
-
-
-
-
-
-## Sponsor
-
-AtlasGit is free and MIT-licensed. If it helps you or your company, please consider sponsoring development (and the Mac build machine fund): **https://github.com/sponsors/malikrajat**.
-
-## License
-
-MIT — see [LICENSE](LICENSE). The MIT License covers original AtlasGit source code, documentation, interface copy and assets only. Third-party product names and trademarks (including Git, GitHub, GitLab, Bitbucket, Azure DevOps, Jira and Trello) remain the property of their owners and are used only for identification and interoperability; no third-party copyrighted material is licensed under MIT. Open-source dependencies remain under their own licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Run `npm run check:provenance` to run the repository originality and copy-accuracy guard.
+[MIT](LICENSE) © Rajat Malik. Kestrel is free and open source; third-party components remain under their own licenses (see [`docs/legal/third-party.md`](docs/legal/third-party.md)). No AGPL-3.0 code from Arke is included.
 
 ## Other Libraries
 
@@ -177,7 +354,7 @@ MIT — see [LICENSE](LICENSE). The MIT License covers original AtlasGit source 
 | **JsSandbox** | Free, open-source desktop JavaScript playground that runs your code as you type. Node.js, sandboxed browser and hybrid runtimes, TypeScript/JSX, in-app npm and optional bring-your-own-key AI. No account, no telemetry. | [![Website](https://img.shields.io/badge/Website-jsandbox.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://jsandbox.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows-success?logo=windows&logoColor=white)](https://jsandbox.rajatmalik.dev/download.html) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/JsSandbox) |
 | **Snapleaf** | Local-first screenshot studio for Windows 10/11. Press PrtSc, capture a rectangle, circle or freehand lasso, annotate inline or in a full studio editor, then copy, save or share via a local QR link. No account, no telemetry, MIT licensed. | [![Website](https://img.shields.io/badge/Website-snapleaf.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://snapleaf.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows_x64-success?logo=windows&logoColor=white)](https://github.com/malikrajat/snapleaf/releases/latest) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/snapleaf) |
 | **AtlasGit** | Free, open-source, local-first visual Git workbench built with Rust, Tauri 2 and React 19. Multi-lane history map, three-pane Conflict Studio, interactive rebase, Gitflow and optional bring-your-own-key AI. No account needed. Windows and Linux, MIT licensed. | [![Website](https://img.shields.io/badge/Website-atlesgit.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://atlesgit.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows_%7C_Linux-success?logo=github&logoColor=white)](https://github.com/malikrajat/atlasgit/releases/latest) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/atlasgit) |
-| **Kestrel** | Swift, lightweight file manager for Windows 11 and Linux, pairing File Explorer’s file-management power with Finder-style browsing. Seven views, tabs, Quick Look, tags, Smart Folders and fast indexed search. | [![Website](https://img.shields.io/badge/Website-kestrel.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://kestrel.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows_%7C_Linux-success?logo=github&logoColor=white)](https://github.com/malikrajat/kestrel/releases/latest) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/kestrel) |
+| **Kestrel** | Swift, lightweight file manager for Windows 11 and Linux, pairing File Explorer’s file-management power with Finder-style browsing. Eight views, tabs, Quick Look, tags, Smart Folders and fast indexed search. | [![Website](https://img.shields.io/badge/Website-kestrel.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://kestrel.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows_%7C_Linux-success?logo=github&logoColor=white)](https://github.com/malikrajat/kestrel/releases/latest) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/kestrel) |
 | **HabitPilot** | Local-first health and habit tracking with consent-gated AI — Tauri v2 desktop app + React/PWA, on-device webcam chew counting, deterministic analytics, and a Fastify AI gateway | [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/HabitPilot-main/releases) |
 ---
 
@@ -238,7 +415,7 @@ MIT — see [LICENSE](LICENSE). The MIT License covers original AtlasGit source 
 | **jsandbox.rajatmalik.dev** | **JsSandbox** — free, open-source desktop JavaScript playground that runs your code as you type, with a download page for the Windows installer. | [![Website](https://img.shields.io/badge/Website-jsandbox.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://jsandbox.rajatmalik.dev/) |
 | **snapleaf.rajatmalik.dev** | **Snapleaf** — free, local-first screenshot studio for Windows 10/11 with inline and studio annotation, auto-numbered steps, pixelate redaction and QR sharing. No account, no telemetry, MIT licensed. | [![Website](https://img.shields.io/badge/Website-snapleaf.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://snapleaf.rajatmalik.dev/) |
 | **atlesgit.rajatmalik.dev** | **AtlasGit** — official site with downloads and documentation for the local-first visual Git workbench, with an interactive Conflict Studio demo and real app screenshots. Static HTML, CSS and vanilla JavaScript. | [![Website](https://img.shields.io/badge/Website-atlesgit.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://atlesgit.rajatmalik.dev/) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/atlesgit-web) |
-| **kestrel.rajatmalik.dev** | **Kestrel** — product site for the private, offline file manager for Windows 11 and Linux, showing its seven views, Finder-style flow, power tools and performance figures. | [![Website](https://img.shields.io/badge/Website-kestrel.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://kestrel.rajatmalik.dev/) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/kestrel-web) |
+| **kestrel.rajatmalik.dev** | **Kestrel** — product site for the private, offline file manager for Windows 11 and Linux, showing its eight views, Finder-style flow, power tools and performance figures. | [![Website](https://img.shields.io/badge/Website-kestrel.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://kestrel.rajatmalik.dev/) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/kestrel-web) |
 
 ---
 

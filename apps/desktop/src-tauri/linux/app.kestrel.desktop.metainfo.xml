@@ -4,7 +4,7 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>Kestrel</name>
-  <summary>A swift, lightweight file manager for Windows 11+ and Linux</summary>
+  <summary>A swift, lightweight file manager for Windows 11+, Linux and macOS</summary>
   <developer id="dev.rajatmalik">
     <name>Rajat Malik</name>
   </developer>
@@ -12,7 +12,7 @@
     <p>
       Windows power. Finder flow. Kestrel speed. Kestrel delivers Windows File Explorer's
       file-management power with macOS Finder's navigation and browsing flow in one swift,
-      lightweight native desktop application.
+      lightweight native desktop application for Windows 11+, Linux and macOS.
     </p>
     <ul>
       <li>Seven virtualized views: Icons, Tiles, Content, List, Details, Columns and Gallery</li>
@@ -25,7 +25,7 @@
   </description>
   <launchable type="desktop-id">Kestrel.desktop</launchable>
   <url type="homepage">https://kestrel.rajatmalik.dev</url>
-  <url type="bugtracker">https://github.com/rajatmalik/kestrel/issues</url>
+  <url type="bugtracker">https://github.com/malikrajat/kestrel/issues</url>
   <project_group>Kestrel</project_group>
   <categories>
     <category>Utility</category>
@@ -34,6 +34,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="2.0.0" date="2026-12-26">
+      <description>
+        <p>Kestrel 2.0.0: major release with macOS universal support, dramatically faster indexed search and 100k-folder indexing (schema v2), Flatpak packaging, plugin providers and actions, folder sync apply with undo, WSL management, pinned and recent copy/move destinations, and the 2026-12-26 reliability and security follow-ups.</p>
+      </description>
+    </release>
     <release version="1.7.0" date="2026-12-22">
       <description>
         <p>Kestrel 1.7.0: single-click folder details in Columns view, richer Item Info/Preview/Details metadata, sort and group menus with per-column actions, built-in New menu templates (Bitmap, Word, PowerPoint, Excel, zipped folder), expanded keyboard shortcuts, item counts and quieter tag edits.</p>

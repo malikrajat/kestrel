@@ -195,6 +195,39 @@ for (const needle of ["sha256", "MAX_", "github.com", "api.github.com", "release
 if (!/sha256/i.test(updates)) fail("updater digest", "SHA-256 verification not found");
 else pass("updater digest + host checks", "SHA-256, size cap, allowlisted GitHub hosts");
 
+// 5b. Signed update manifest verification primitives (Phase 13.09).
+const updateSigningPath = path.join(root, "apps/desktop/src-tauri/src/update_signing.rs");
+if (!fs.existsSync(updateSigningPath)) {
+  fail("signed update manifest module", "missing update_signing.rs");
+} else {
+  const signing = fs.readFileSync(updateSigningPath, "utf8");
+  const required = [
+    "ED25519",
+    "UnparsedPublicKey",
+    "manifestSignature",
+    "KESTREL_UPDATE_PUBLIC_KEY",
+  ];
+  const missing = required.filter((needle) => !signing.includes(needle));
+  if (missing.length > 0) {
+    fail("signed update manifest module", `missing ${missing.join(", ")}`);
+  } else if (
+    !signing.includes("verify_artifact_signature") ||
+    !updates.includes("verify_downloaded_signature")
+  ) {
+    fail(
+      "signed update artifact verification",
+      "artifact signature verification not wired into download path",
+    );
+  } else if (!fs.existsSync(path.join(root, "scripts/update-manifest.mjs"))) {
+    fail("signed update manifest script", "missing scripts/update-manifest.mjs");
+  } else {
+    pass(
+      "signed update manifest verification",
+      "Ed25519 manifest + artifact signatures, fail-closed when key configured",
+    );
+  }
+}
+
 // 6. Rust side: no embedded private keys / tokens; no unapproved plugins in lockfile.
 const rustFiles = walk(path.join(root, "apps/desktop/src-tauri/src"), (file) =>
   file.endsWith(".rs"),

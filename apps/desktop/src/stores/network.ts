@@ -20,6 +20,21 @@ import { isPathInside } from "@/lib/pathDisplay";
 import { useToastStore } from "@/stores/toast";
 
 let discoveryCounter = 0;
+const MAX_CLOUD_STATUS_ENTRIES = 256;
+
+function mergeCloudStatus(
+  current: Record<string, CloudFileStatus>,
+  incoming: Record<string, CloudFileStatus>,
+): Record<string, CloudFileStatus> {
+  const next = { ...current, ...incoming };
+  const keys = Object.keys(next);
+  if (keys.length > MAX_CLOUD_STATUS_ENTRIES) {
+    for (const expired of keys.slice(0, keys.length - MAX_CLOUD_STATUS_ENTRIES)) {
+      delete next[expired];
+    }
+  }
+  return next;
+}
 
 interface NetworkState {
   initialized: boolean;
@@ -319,7 +334,7 @@ export const useNetworkStore = create<NetworkState>((set, get) => ({
     if (unique.length === 0) return;
     try {
       const result = await api.getCloudFileStatus(unique);
-      set((state) => ({ cloudStatus: { ...state.cloudStatus, ...result } }));
+      set((state) => ({ cloudStatus: mergeCloudStatus(state.cloudStatus, result) }));
     } catch {
       // Cloud status is an enhancement; listing stays usable.
     }

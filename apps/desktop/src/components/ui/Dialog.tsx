@@ -11,6 +11,7 @@ import {
   useRef,
 } from "react";
 import { XIcon } from "@/components/icons";
+import { t } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { IconButton } from "./IconButton";
 
@@ -189,7 +190,7 @@ export const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(func
           {showClose ? (
             <DialogPrimitive.Close asChild>
               <IconButton
-                label="Close dialog"
+                label={t("common.closeDialog")}
                 size="sm"
                 className="h-8 w-8 rounded-full text-[var(--text-secondary)]"
               >

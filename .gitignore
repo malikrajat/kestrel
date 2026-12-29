@@ -29,6 +29,17 @@ desktop.ini
 .env.*
 !.env.example
 
+# Signing certificates / private keys (never commit)
+*.pfx
+*.p12
+*.pem
+*.key
+*.cer
+*.crt
+*.jks
+*.keystore
+*.mobileprovision
+
 # Benchmark / QA artifacts
 artifacts/
 bench-results/

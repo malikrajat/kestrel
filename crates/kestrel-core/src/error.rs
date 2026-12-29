@@ -169,23 +169,7 @@ impl KestrelError {
             | ErrorKind::HostUnreachable
             | ErrorKind::NetworkUnreachable
             | ErrorKind::NetworkDown => ErrorCode::NetworkUnavailable,
-            _ => {
-                // Windows raw error codes (e.g. sharing violation 32, disk full 112,
-                // network path/logon failures 53/67/86/1326, unreachable 1231/1232).
-                match error.raw_os_error() {
-                    Some(32) | Some(33) => ErrorCode::FileInUse,
-                    Some(39) | Some(112) => ErrorCode::DiskFull,
-                    Some(3) | Some(2) | Some(67) => ErrorCode::NotFound,
-                    Some(5) | Some(86) | Some(1208) | Some(1219) | Some(1326) => {
-                        ErrorCode::AccessDenied
-                    }
-                    Some(51) | Some(53) | Some(59) | Some(64) | Some(1203) | Some(1231)
-                    | Some(1232) => ErrorCode::NetworkUnavailable,
-                    Some(80) | Some(183) => ErrorCode::AlreadyExists,
-                    Some(123) | Some(206) => ErrorCode::NameInvalid,
-                    _ => ErrorCode::Internal,
-                }
-            }
+            _ => map_raw_os_error(error.raw_os_error()),
         };
         let mut out = Self::new(code, friendly_io_message(code));
         out.detail = Some(error.to_string());
@@ -205,6 +189,52 @@ impl KestrelError {
             location: self.location.clone(),
         }
     }
+}
+
+#[cfg(windows)]
+fn map_raw_os_error(raw: Option<i32>) -> ErrorCode {
+    // Windows raw error codes (e.g. sharing violation 32, disk full 112,
+    // network path/logon failures 53/67/86/1326, unreachable 1231/1232).
+    match raw {
+        Some(32) | Some(33) => ErrorCode::FileInUse,
+        Some(39) | Some(112) => ErrorCode::DiskFull,
+        Some(3) | Some(2) | Some(67) => ErrorCode::NotFound,
+        Some(5) | Some(86) | Some(1208) | Some(1219) | Some(1326) => ErrorCode::AccessDenied,
+        Some(51) | Some(53) | Some(59) | Some(64) | Some(1203) | Some(1231) | Some(1232) => {
+            ErrorCode::NetworkUnavailable
+        }
+        Some(80) | Some(183) => ErrorCode::AlreadyExists,
+        Some(123) | Some(206) => ErrorCode::NameInvalid,
+        Some(267) => ErrorCode::NotADirectory,
+        Some(145) => ErrorCode::NameTooLong,
+        _ => ErrorCode::Internal,
+    }
+}
+
+#[cfg(unix)]
+fn map_raw_os_error(raw: Option<i32>) -> ErrorCode {
+    // POSIX errno values (Linux/macOS): busy/text-busy, disk quota/full,
+    // permission/read-only, missing, exists, not-a-dir, too-long name, loops
+    // and unreachable network.
+    match raw {
+        Some(16) | Some(26) => ErrorCode::FileInUse, // EBUSY, ETXTBSY
+        Some(28) | Some(122) => ErrorCode::DiskFull, // ENOSPC, EDQUOT
+        Some(1) | Some(13) | Some(30) => ErrorCode::AccessDenied, // EPERM, EACCES, EROFS
+        Some(2) | Some(6) => ErrorCode::NotFound,    // ENOENT, ENXIO
+        Some(17) => ErrorCode::AlreadyExists,        // EEXIST
+        Some(20) => ErrorCode::NotADirectory,        // ENOTDIR
+        Some(21) => ErrorCode::InvalidInput,         // EISDIR
+        Some(18) => ErrorCode::InvalidInput,         // EXDEV (cross-device)
+        Some(36) => ErrorCode::NameTooLong,          // ENAMETOOLONG
+        Some(40) => ErrorCode::LinkLoop,             // ELOOP
+        Some(101) | Some(113) => ErrorCode::NetworkUnavailable, // ENETUNREACH, EHOSTUNREACH
+        _ => ErrorCode::Internal,
+    }
+}
+
+#[cfg(not(any(windows, unix)))]
+fn map_raw_os_error(_raw: Option<i32>) -> ErrorCode {
+    ErrorCode::Internal
 }
 
 fn friendly_io_message(code: ErrorCode) -> &'static str {
@@ -344,15 +374,37 @@ mod tests {
         assert_eq!(cancelled.code, ErrorCode::Cancelled);
         assert!(!cancelled.retryable);
 
-        // Windows raw OS code mapping (disk full, sharing violation, logon failure).
-        let raw_disk = KestrelError::from_io(&Error::from_raw_os_error(112), None);
-        assert_eq!(raw_disk.code, ErrorCode::DiskFull);
-        let raw_busy = KestrelError::from_io(&Error::from_raw_os_error(32), None);
-        assert_eq!(raw_busy.code, ErrorCode::FileInUse);
-        assert!(raw_busy.retryable);
-        let raw_denied = KestrelError::from_io(&Error::from_raw_os_error(1326), None);
-        assert_eq!(raw_denied.code, ErrorCode::AccessDenied);
-        let raw_net = KestrelError::from_io(&Error::from_raw_os_error(64), None);
-        assert_eq!(raw_net.code, ErrorCode::NetworkUnavailable);
+        #[cfg(windows)]
+        {
+            // Windows raw OS code mapping (disk full, sharing violation, logon failure).
+            let raw_disk = KestrelError::from_io(&Error::from_raw_os_error(112), None);
+            assert_eq!(raw_disk.code, ErrorCode::DiskFull);
+            let raw_busy = KestrelError::from_io(&Error::from_raw_os_error(32), None);
+            assert_eq!(raw_busy.code, ErrorCode::FileInUse);
+            assert!(raw_busy.retryable);
+            let raw_denied = KestrelError::from_io(&Error::from_raw_os_error(1326), None);
+            assert_eq!(raw_denied.code, ErrorCode::AccessDenied);
+            let raw_net = KestrelError::from_io(&Error::from_raw_os_error(64), None);
+            assert_eq!(raw_net.code, ErrorCode::NetworkUnavailable);
+            let raw_not_dir = KestrelError::from_io(&Error::from_raw_os_error(267), None);
+            assert_eq!(raw_not_dir.code, ErrorCode::NotADirectory);
+        }
+        #[cfg(unix)]
+        {
+            // Linux/macOS errno mapping (disk full, quota, busy, read-only, name too long).
+            let raw_disk = KestrelError::from_io(&Error::from_raw_os_error(28), None);
+            assert_eq!(raw_disk.code, ErrorCode::DiskFull);
+            let raw_quota = KestrelError::from_io(&Error::from_raw_os_error(122), None);
+            assert_eq!(raw_quota.code, ErrorCode::DiskFull);
+            let raw_busy = KestrelError::from_io(&Error::from_raw_os_error(16), None);
+            assert_eq!(raw_busy.code, ErrorCode::FileInUse);
+            assert!(raw_busy.retryable);
+            let raw_txt_busy = KestrelError::from_io(&Error::from_raw_os_error(26), None);
+            assert_eq!(raw_txt_busy.code, ErrorCode::FileInUse);
+            let raw_ro = KestrelError::from_io(&Error::from_raw_os_error(30), None);
+            assert_eq!(raw_ro.code, ErrorCode::AccessDenied);
+            let raw_long = KestrelError::from_io(&Error::from_raw_os_error(36), None);
+            assert_eq!(raw_long.code, ErrorCode::NameTooLong);
+        }
     }
 }

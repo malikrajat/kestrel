@@ -2,6 +2,7 @@
 // code entry, incoming accept/decline prompts and transfer job updates.
 
 import { create } from "zustand";
+import { t } from "@/i18n";
 import { api, toErrorEnvelope } from "@/lib/ipc/client";
 import { subscribeIpcEvent } from "@/lib/ipc/events";
 import type {
@@ -120,7 +121,7 @@ export const useNearbyStore = create<NearbyState>((set, get) => ({
       set({
         senderError: {
           code: "INVALID_INPUT",
-          message: "You cannot send files to this device.",
+          message: t("nearby.errors.selfSend"),
           retryable: false,
         },
       });
@@ -130,7 +131,7 @@ export const useNearbyStore = create<NearbyState>((set, get) => ({
       set({
         senderError: {
           code: "PROTOCOL_MISMATCH",
-          message: "The other device uses an incompatible Nearby Transfer version.",
+          message: t("nearby.errors.incompatibleVersion"),
           retryable: false,
         },
       });
@@ -140,7 +141,7 @@ export const useNearbyStore = create<NearbyState>((set, get) => ({
       set({
         senderError: {
           code: "INVALID_INPUT",
-          message: "Select at least one file or folder to send.",
+          message: t("nearby.errors.selectPaths"),
           retryable: false,
         },
       });
@@ -191,12 +192,15 @@ export const useNearbyStore = create<NearbyState>((set, get) => ({
 
   respondOffer: async (offer, accept, destination, alwaysAllow) => {
     try {
+      // "Always allow" is pinned to the sender's TLS certificate fingerprint
+      // recorded by the backend, never to the self-declared device id.
+      const pinnedFingerprint = offer.senderFingerprint;
       await api.respondNearbyOffer(
         offer.pairingId,
         { accept, destination },
         {
           alwaysAllow: Boolean(alwaysAllow),
-          senderDeviceId: offer.senderDeviceId,
+          senderDeviceId: pinnedFingerprint,
         },
       );
       set((state) => ({
@@ -207,9 +211,9 @@ export const useNearbyStore = create<NearbyState>((set, get) => ({
           ...current,
           nearbyTransfer: {
             ...current.nearbyTransfer,
-            allowedDevices: current.nearbyTransfer.allowedDevices.includes(offer.senderDeviceId)
+            allowedDevices: current.nearbyTransfer.allowedDevices.includes(pinnedFingerprint)
               ? current.nearbyTransfer.allowedDevices
-              : [...current.nearbyTransfer.allowedDevices, offer.senderDeviceId],
+              : [...current.nearbyTransfer.allowedDevices, pinnedFingerprint],
           },
         }));
         await get().refreshStatus();

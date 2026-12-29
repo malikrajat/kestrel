@@ -1,9 +1,12 @@
 # Frequently asked questions
 
 **Is Kestrel a fork of Windows File Explorer or Finder?**
-No. It is a native Tauri 2 app (Rust backend + React webview UI) built from scratch. Finder navigation
-ideas (Columns, Quick Look, tags, aliases, Stacks, Smart Folders) are re-implemented natively; no Apple
-frameworks or macOS builds are involved.
+No. It is a native Tauri 2 app (Rust backend + React webview UI) built from scratch for Windows 11+,
+Linux and macOS. Finder navigation ideas (Columns, Quick Look, tags, aliases, Stacks, Smart Folders)
+are re-implemented natively; on macOS Kestrel uses native macOS integrations (Quick Look, AppKit
+clipboard/drag-out, Keychain, `diskutil`, Trash) while Apple-only protocols/services remain out of
+scope. See [`docs/limitations.md`](limitations.md) and
+[`docs/qa/macos-verification.md`](qa/macos-verification.md).
 
 **Does it send telemetry or upload my files?**
 No. There is no analytics/crash-upload SDK and all tags, settings, index data and logs stay local. The
@@ -40,9 +43,10 @@ never shell-interpolated); an explicit shell mode is available with a warning. A
 confirmation by default and never run automatically on selection/preview.
 
 **Why can't I open RAR archives or extract PDF pages?**
-RAR reading is delegated to an optional installed 7-Zip (list/extract only; no RAR creation). Extract
-PDF pages and advanced image/audio/video editing are deferred to Phase 14.04; Quick Actions v2 ships
-Create PDF from images and Convert image.
+RAR reading is delegated to an optional installed 7-Zip (list/extract only; no RAR creation). PDF page
+extraction/merge/split/watermark and image crop/resize/rotate/convert/markup are built in (Phase 14.04);
+audio/video trim/convert beyond native PCM WAV requires an optional `ffmpeg` on PATH or
+`KESTREL_FFMPEG`.
 
 **What about MTP phones/portable devices?**
 In-app MTP browsing is deferred (Phase 14.07). Use the "Open in system file manager" fallback from This
@@ -63,11 +67,12 @@ Linux uses WebKitGTK (vs WebView2/Chromium on Windows). Media codecs and AT-SPI 
 depend on the distro; previews and accessibility expose fallbacks and known limitations are documented
 in [`docs/qa/parity-audit.md`](qa/parity-audit.md).
 
-**Why isn't there a macOS release? Can I help?**
-Kestrel is built and maintained by an independent developer. I would love to support the macOS community too,
-but I do not currently have a MacBook or Apple hardware to build, sign and test a macOS release properly — and
-I would rather not publish an untested build. If you would like to help make macOS (and ongoing Windows/Linux
-maintenance) possible, you can support the project via GitHub Sponsors:
+**Is there a macOS release? Can I help test or sponsor it?**
+Kestrel now includes a universal macOS port for Apple Silicon and Intel Macs (`pnpm dist:mac` builds a
+universal `.app` + `.dmg`); see the README and [`docs/qa/macos-verification.md`](qa/macos-verification.md).
+The macOS code is compile-checked and helper-tested, but a signed/notarized public release still needs
+real-Mac hardware QA, Apple Developer signing/notarization and Gatekeeper acceptance. If you would like
+to help test on a Mac or support signing/hardware costs, you can sponsor the project via GitHub Sponsors:
 [https://github.com/sponsors/malikrajat](https://github.com/sponsors/malikrajat). Thank you!
 
 **Does Kestrel clean up its own caches and temporary data automatically?**
@@ -84,6 +89,43 @@ troubleshooting.
 Yes — see [`docs/security/security-audit-2026-12-20.md`](security/security-audit-2026-12-20.md) for the
 strict review, fixed findings, dependency scan results, deployment guidance and residual risks (notably that
 code-signed release artifacts still depend on external certificates/Store identity).
+
+**Can Kestrel open drives formatted for another OS (APFS, HFS+, ext4, NTFS, ISO)?**
+Yes, under **This PC → Volumes on this PC**. Kestrel lists partitions from every physical
+disk (GPT/MBR/APM, including hidden/unmounted ones). Readable foreign filesystems open in
+Kestrel read-only through a versioned userspace provider; Quick Look, Open With and drag-out
+stage a bounded temporary copy, and copy-out uses the normal operation engine (progress,
+pause/cancel, conflicts, verify-copy, journal). FAT32/exFAT can be edited in-app only after
+the explicit "Open this drive for editing in Kestrel" confirmation. APFS is **never**
+advertised writable on Windows/Linux. btrfs, XFS, ReFS, classic HFS, swap and LVM2 are
+detected-only with an explanation.
+
+**Which filesystems can Kestrel write to without extra helpers?**
+FAT12/FAT16/FAT32 and exFAT. Volumes that are dirty/unclean, hibernated, or mounted by the OS
+stay read-only. On Windows/Linux the normal OS drive letter/mount point remains the primary
+path for natively mounted volumes; the in-app volume provider is for drives the OS will not
+mount (or mounts read-only) and hidden partitions. ext4/HFS+ write helpers are optional,
+gated and **not shipped** in this build; enabling writes on those filesystems returns a typed
+error. Optional BitLocker/LUKS unlock helpers report "not installed" until a helper build is
+installed and manually verified; APFS FileVault unlock code exists but real macOS-created
+FileVault images are still pending manual QA. See
+[`docs/qa/phase15-verification.md`](qa/phase15-verification.md) and the consolidated
+[`docs/limitations.md`](limitations.md) for the full cross-platform format matrix (including
+optional NTFS read-write on macOS and Mac-formatted drives on Windows).
+
+**Can I use a Windows NTFS pen drive on a MacBook with full read/write?**
+macOS reads NTFS out of the box but mounts it read-only. If you install the optional external
+**macFUSE + `ntfs-3g`** helper, Kestrel detects it and Drive Properties offers **“Mount
+read-write with ntfs-3g…”** / **“Remount read-write with ntfs-3g…”** (administrator
+authorization required; no driver is bundled). Without it, use a third-party NTFS driver or
+format the drive as **exFAT**, which is read-write on Windows, macOS and Linux. Kestrel’s
+in-app volume browser remains NTFS read-only on every platform.
+
+**Can I use an APFS or HFS+ (Mac-formatted) drive on Windows with full read/write?**
+No — not natively and not in Kestrel. Windows does not mount APFS/HFS+; Kestrel’s in-app
+volume browser can browse/preview and copy files out **read-only** via its helper with admin
+permission, but cannot write/rename/delete. Use **exFAT** for cross-platform read-write, or a
+third-party Windows APFS/HFS+ driver. Details: [`docs/limitations.md`](limitations.md).
 
 **How do I report a bug or security issue?**
 Use the GitHub issue templates for bugs/features (include diagnostics export if appropriate). Report

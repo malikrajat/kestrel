@@ -9,6 +9,7 @@ pub mod engine;
 pub mod fs_ops;
 pub mod model;
 pub mod path_safety;
+mod worker_pool;
 
 pub use elevation::{
     build_helper_spec, parse_helper_log, run_helper_cli, run_helper_spec, ElevatedHelperSpec,

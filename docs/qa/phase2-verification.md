@@ -109,5 +109,5 @@ Defects found and fixed during real-runtime verification:
 - Linux interactive WebView2-equivalent driver is not available for WebKitGTK over CDP; real Linux coverage is Rust backend tests + full Playwright UI suite in Chromium (mock IPC) + release binary WSLg launch. The real full-stack UI flow is driven on Windows WebView2.
 - Opening external files with their default app is covered by platform unit tests and error mapping; the smoke scripts navigate folders and avoid launching external applications.
 - "Open with…" chooser UI is Phase 9; Phase 2 surfaces a clear no-association hint.
-- Remote GitHub Actions run remains pending push (no remote configured); every CI job was reproduced locally on both platforms.
+- Local CI reproduction passed; remote GitHub Actions has not yet validated the current uncommitted working tree (history through 1.7.0 is on origin/main).
 - Phase 2 lazy metadata policy: listings do only cheap stats; asynchronous hydration for thumbnails/folder-size/tags arrives with Phases 3/4/13.

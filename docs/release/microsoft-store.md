@@ -1,9 +1,10 @@
 # Microsoft Store & MSIX submission guide (Kestrel)
 
-Kestrel ships on Windows as an **MSIX** package for the Microsoft Store. NSIS is no longer built;
-the Tauri MSI remains only as a local/offline fallback (`tauri.windows.conf.json`). MSIX packaging is
+Kestrel ships on Windows as an **MSIX** package for the Microsoft Store, alongside an **NSIS setup
+`.exe`** for direct desktop downloads/auto-updates and a **MSI** local/offline fallback. MSIX packaging is
 implemented by `scripts/build-msix.mjs` (using the Windows SDK `makeappx.exe`) and validated by
-`scripts/verify-msix.mjs`.
+`scripts/verify-msix.mjs`. The Tauri default config targets MSI; release scripts explicitly build NSIS
+(`pnpm dist:win`) and pack the Store MSIX (`pnpm msix`).
 
 ## What is already prepared
 
@@ -18,7 +19,7 @@ implemented by `scripts/build-msix.mjs` (using the Windows SDK `makeappx.exe`) a
 | Store listing copy and declarations | `apps/desktop/msix/store-listing.json` |
 | Privacy policy (host this publicly) | `docs/legal/privacy.md` |
 | Declared capabilities | `internetClient`, `rescap:runFullTrust` |
-| Tauri bundle targets | Windows: `msi` (fallback); Linux: `appimage`, `deb`, `rpm` |
+| Tauri bundle targets | Windows default: `msi` fallback (`pnpm dist:win` explicitly builds NSIS setup + MSI); Linux: `appimage`, `deb`, `rpm`; macOS: `app`, `dmg` |
 
 ## One-time setup for the Store
 
@@ -139,12 +140,16 @@ to a GitHub Release automatically (also runnable manually via workflow_dispatch 
 - [ ] `runFullTrust` justification pasted; `internetClient` note included.
 - [ ] SHA-256 recorded from `build-info.json`.
 
-## Why NSIS was removed
+## Packaging policy (Store MSIX vs direct NSIS setup + MSI)
 
-NSIS installers are unsigned-per-user EXEs that trigger SmartScreen and cannot be submitted as MSIX
-to the Store. Windows release packaging now produces:
+Microsoft Store submission requires MSIX. Store/distribution policy:
 
-- **MSIX** via `scripts/build-msix.mjs` for the Microsoft Store and direct downloads (replaces NSIS).
-- **MSI** via Tauri (`tauri build --bundles msi`) as a local/enterprise fallback; CI builds it alongside
-  the MSIX so the unsigned smoke-installer job still covers the Tauri bundler.
-- **Linux** AppImage/deb/rpm via `tauri.linux.conf.json`.
+- **MSIX** via `scripts/build-msix.mjs` is the Microsoft Store and Store-style package (Store re-signs
+  submissions; sideloading needs a trusted signing certificate).
+- **NSIS setup `.exe`** via `pnpm dist:win` (`tauri build --bundles nsis,msi`) remains the primary direct
+  desktop/auto-update installer for users who do not install from the Store; it supports silent
+  `/S /UPDATE /R` updates that preserve user data.
+- **MSI** via Tauri (`tauri build --bundles msi`) is the local/offline/enterprise fallback. CI and the
+  release workflow build NSIS + MSI + MSIX together so all channels stay covered.
+- **Linux**: AppImage/deb/rpm via `tauri.linux.conf.json`.
+- **macOS**: universal `.app` + `.dmg` via `pnpm dist:mac` and `tauri.macos.conf.json`.

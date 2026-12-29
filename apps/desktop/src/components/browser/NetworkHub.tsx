@@ -1,4 +1,3 @@
-// biome-ignore-all lint/a11y/useSemanticElements: resource lists/groups mirror the existing sidebar/list pattern
 // Phase 10 Network hub: discovery (expandable servers/shares), recent servers,
 // mapped drives and Connect to Server / Map Network Drive entry points.
 
@@ -256,6 +255,7 @@ export function NetworkHub() {
                 />
               </div>
             ) : (
+              // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
               <div
                 role="list"
                 aria-label={t("network.locationsHeading")}
@@ -268,6 +268,7 @@ export function NetworkHub() {
                   const childLoading = Boolean(serverLoading[resource.path]);
                   const busy = connectingPath === resource.path;
                   return (
+                    // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
                     <div key={resource.id} role="listitem" data-testid={`network-resource-${key}`}>
                       <div className="flex items-center gap-1 rounded-[var(--radius-md)] border border-transparent px-1.5 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-hover)]">
                         {resource.isContainer ? (
@@ -342,6 +343,7 @@ export function NetworkHub() {
                         )}
                       </div>
                       {resource.isContainer && isOpen ? (
+                        // biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics
                         <div
                           role="group"
                           aria-label={t("network.sharesOf", { name: resource.name })}

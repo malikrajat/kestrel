@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { MinusIcon, PlusIcon } from "@/components/icons";
 import { JobStatusButton } from "@/components/operations/JobCenter";
-import { formatBytes, formatNumber, t } from "@/i18n";
+import { formatBytes, formatNumber, type MessageKey, t } from "@/i18n";
 import { browserEntryVisible, groupKeyLabel, sortKeyLabel } from "@/lib/viewFormat";
 import {
   GROUP_KEYS_SET,
@@ -19,7 +19,7 @@ import { useNetworkStore } from "@/stores/network";
 import { useSettingsStore } from "@/stores/settings";
 import { type DevView, useUiStore } from "@/stores/ui";
 
-const DEV_VIEWS: { id: DevView; labelKey: string }[] = [
+const DEV_VIEWS: { id: DevView; labelKey: MessageKey }[] = [
   { id: "shell", labelKey: "shell.viewShell" },
   { id: "harness", labelKey: "shell.viewHarness" },
   { id: "spike", labelKey: "shell.viewSpike" },
@@ -72,10 +72,14 @@ export function StatusBar() {
       activeTab.location.provider === "archive" ||
       activeTab.location.provider === "search" ||
       activeTab.location.provider === "smart-folder" ||
-      activeTab.location.provider === "gallery"
+      activeTab.location.provider === "gallery" ||
+      activeTab.location.provider === "volume"
     ) {
       const visible = visibleEntriesForTab(activeTab, showHidden, showProtected, platform);
-      const selectedEntries = visible.filter((entry) => activeTab.selection.includes(entry.id));
+      const selectionSet = activeTab.selection.length > 0 ? new Set(activeTab.selection) : null;
+      const selectedEntries = selectionSet
+        ? visible.filter((entry) => selectionSet.has(entry.id))
+        : [];
       const base = t("browser.status.items", { count: formatNumber(visible.length) });
       if (selectedEntries.length > 0) {
         let bytes = 0;
@@ -268,24 +272,26 @@ export function StatusBar() {
         </span>
       </div>
 
-      <fieldset className="m-0 flex min-w-0 items-center gap-0.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
-        <legend className="sr-only">{t("shell.devViews")}</legend>
-        {DEV_VIEWS.map((view) => (
-          <button
-            key={view.id}
-            type="button"
-            aria-pressed={devView === view.id}
-            onClick={() => setDevView(view.id)}
-            className={`cursor-pointer rounded-[var(--radius-xs)] px-1.5 py-0.5 text-[length:var(--text-xs)] transition-colors ${
-              devView === view.id
-                ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            {t(view.labelKey)}
-          </button>
-        ))}
-      </fieldset>
+      {import.meta.env.DEV ? (
+        <fieldset className="m-0 flex min-w-0 items-center gap-0.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
+          <legend className="sr-only">{t("shell.devViews")}</legend>
+          {DEV_VIEWS.map((view) => (
+            <button
+              key={view.id}
+              type="button"
+              aria-pressed={devView === view.id}
+              onClick={() => setDevView(view.id)}
+              className={`cursor-pointer rounded-[var(--radius-xs)] px-1.5 py-0.5 text-[length:var(--text-xs)] transition-colors ${
+                devView === view.id
+                  ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {t(view.labelKey)}
+            </button>
+          ))}
+        </fieldset>
+      ) : null}
     </footer>
   );
 }

@@ -57,6 +57,8 @@ fn editor_specs() -> Vec<EditorSpec> {
                 "/usr/local/bin/code",
                 "/snap/bin/code",
                 "~/.local/bin/code",
+                "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+                "~/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
             ],
         },
         EditorSpec {
@@ -74,6 +76,7 @@ fn editor_specs() -> Vec<EditorSpec> {
                 "/usr/local/bin/code-insiders",
                 "/snap/bin/code-insiders",
                 "~/.local/bin/code-insiders",
+                "/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code",
             ],
         },
         EditorSpec {
@@ -91,6 +94,7 @@ fn editor_specs() -> Vec<EditorSpec> {
                 "/usr/bin/cursor",
                 "/opt/Cursor/cursor",
                 "~/.local/bin/cursor",
+                "/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
             ],
         },
         EditorSpec {
@@ -107,6 +111,7 @@ fn editor_specs() -> Vec<EditorSpec> {
                 "/usr/bin/windsurf",
                 "/opt/Windsurf/windsurf",
                 "~/.local/bin/windsurf",
+                "/Applications/Windsurf.app/Contents/Resources/app/bin/windsurf",
             ],
         },
         EditorSpec {
@@ -119,7 +124,12 @@ fn editor_specs() -> Vec<EditorSpec> {
                 "{LOCALAPPDATA}\\Programs\\VSCodium\\VSCodium.exe",
             ],
             unix_bins: &["codium"],
-            unix_paths: &["/usr/bin/codium", "/snap/bin/codium", "~/.local/bin/codium"],
+            unix_paths: &[
+                "/usr/bin/codium",
+                "/snap/bin/codium",
+                "~/.local/bin/codium",
+                "/Applications/VSCodium.app/Contents/Resources/app/bin/codium",
+            ],
         },
         EditorSpec {
             id: "sublime",
@@ -138,6 +148,7 @@ fn editor_specs() -> Vec<EditorSpec> {
                 "/snap/bin/subl",
                 "/opt/sublime_text/sublime_text",
                 "~/.local/bin/subl",
+                "/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl",
             ],
         },
         EditorSpec {
@@ -150,7 +161,11 @@ fn editor_specs() -> Vec<EditorSpec> {
                 "{LOCALAPPDATA}\\Programs\\Zed\\bin\\zed.exe",
             ],
             unix_bins: &["zed"],
-            unix_paths: &["/usr/bin/zed", "~/.local/bin/zed"],
+            unix_paths: &[
+                "/usr/bin/zed",
+                "~/.local/bin/zed",
+                "/Applications/Zed.app/Contents/MacOS/cli",
+            ],
         },
         EditorSpec {
             id: "idea",
@@ -161,6 +176,7 @@ fn editor_specs() -> Vec<EditorSpec> {
             unix_bins: &["idea", "idea.sh"],
             unix_paths: &[
                 "~/.local/share/JetBrains/Toolbox/scripts/idea",
+                "~/Library/Application Support/JetBrains/Toolbox/scripts/idea",
                 "/usr/local/bin/idea",
                 "/opt/idea/bin/idea.sh",
             ],
@@ -174,6 +190,7 @@ fn editor_specs() -> Vec<EditorSpec> {
             unix_bins: &["pycharm", "pycharm.sh"],
             unix_paths: &[
                 "~/.local/share/JetBrains/Toolbox/scripts/pycharm",
+                "~/Library/Application Support/JetBrains/Toolbox/scripts/pycharm",
                 "/usr/local/bin/pycharm",
                 "/opt/pycharm/bin/pycharm.sh",
             ],
@@ -187,6 +204,7 @@ fn editor_specs() -> Vec<EditorSpec> {
             unix_bins: &["webstorm", "webstorm.sh"],
             unix_paths: &[
                 "~/.local/share/JetBrains/Toolbox/scripts/webstorm",
+                "~/Library/Application Support/JetBrains/Toolbox/scripts/webstorm",
                 "/usr/local/bin/webstorm",
                 "/opt/webstorm/bin/webstorm.sh",
             ],
@@ -200,6 +218,7 @@ fn editor_specs() -> Vec<EditorSpec> {
             unix_bins: &["goland", "goland.sh"],
             unix_paths: &[
                 "~/.local/share/JetBrains/Toolbox/scripts/goland",
+                "~/Library/Application Support/JetBrains/Toolbox/scripts/goland",
                 "/usr/local/bin/goland",
                 "/opt/goland/bin/goland.sh",
             ],
@@ -213,6 +232,7 @@ fn editor_specs() -> Vec<EditorSpec> {
             unix_bins: &["clion", "clion.sh"],
             unix_paths: &[
                 "~/.local/share/JetBrains/Toolbox/scripts/clion",
+                "~/Library/Application Support/JetBrains/Toolbox/scripts/clion",
                 "/usr/local/bin/clion",
                 "/opt/clion/bin/clion.sh",
             ],
@@ -301,7 +321,13 @@ fn detect_editor(spec: &EditorSpec) -> Option<PathBuf> {
 }
 
 #[tauri::command]
-pub fn list_editors() -> Vec<EditorInfo> {
+pub async fn list_editors() -> Vec<EditorInfo> {
+    tokio::task::spawn_blocking(list_editors_blocking)
+        .await
+        .unwrap_or_default()
+}
+
+fn list_editors_blocking() -> Vec<EditorInfo> {
     editor_specs()
         .into_iter()
         .map(|spec| {
@@ -472,14 +498,20 @@ mod tests {
         std::fs::write(&target, b"payload").unwrap();
         spawn_editor(&script, &[target.to_string_lossy().to_string()]).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut last_text = String::new();
         loop {
+            // cmd.exe creates the redirection target before `echo` writes it,
+            // so a readable file can still be empty; only assert on the final
+            // content once it matches or the deadline expires.
             if let Ok(text) = std::fs::read_to_string(&marker) {
-                assert!(text.contains("a&b %PATH% (x).txt"), "got: {text}");
-                break;
+                if text.contains("a&b %PATH% (x).txt") {
+                    return;
+                }
+                last_text = text;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "capture script did not run"
+                "capture script did not produce the expected literal argument; got: {last_text:?}"
             );
             std::thread::sleep(std::time::Duration::from_millis(25));
         }

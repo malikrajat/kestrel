@@ -1713,21 +1713,14 @@ pub fn resolve_shortcut(path: &Path) -> Option<PathBuf> {
     resolve_shortcut_target(path)
 }
 
-// Expose a couple of helpers for tests.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn decode_wsl_for_tests(bytes: &[u8]) -> String {
     decode_command_output(bytes)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn windows_wsl_path_for_tests(path: &Path) -> Option<WslPath> {
     windows_wsl_path(path)
-}
-
-/// Smoke helpers for real Windows verification of per-user registry verbs.
-#[allow(dead_code)]
-pub(crate) fn _debug_reg_key_exists(subkey: &str) -> bool {
-    reg_key_exists(HKEY_CURRENT_USER, subkey)
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Archive listing preview for ZIP/7z/TAR (item 7.03). Listing only — nothing
 //! is extracted, and archive reading is bounded by entry count and file size.
 
-use crate::handlers::{extension_of, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES};
+use crate::handlers::{exceeds_size_limit, extension_of, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES};
 use crate::types::{ArchiveEntry, PreviewContent, PreviewDocument, PreviewStatus};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -235,7 +235,7 @@ pub fn archive_preview(
     doc: &mut PreviewDocument,
     cancel: &dyn Fn() -> bool,
 ) -> PreviewDocument {
-    if doc.size.unwrap_or(0) > MAX_ARCHIVE_BYTES {
+    if exceeds_size_limit(path, doc, MAX_ARCHIVE_BYTES) {
         return PreviewDocument {
             status: PreviewStatus::TooLarge,
             message: Some("This archive is too large to list in the preview.".into()),

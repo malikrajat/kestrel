@@ -6,19 +6,20 @@
 //! index removes all derived file/content rows while keeping saved searches.
 
 use crate::query::{
-    classify_kind, collect_highlight_terms, fold, matches_row, parse_query, DefaultOp, EvalContext,
-    Expr, MatchRow,
+    classify_kind, collect_highlight_terms, fold, matches_row, parse_query, resolve_date_range,
+    DateRange, DefaultOp, EvalContext, Expr, Filter, MatchRow, SizeComparison, SizeOp,
 };
 use kestrel_core::KestrelError;
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 pub const SEARCH_LIMIT_DEFAULT: usize = 2000;
 pub const SEARCH_LIMIT_MAX: usize = 20_000;
 
@@ -29,16 +30,36 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Normalized comparison key: forward slashes, no trailing slash, lowercased
-/// on Windows (matching path identity semantics across platforms).
+/// Normalizes path separators for the host platform: on Unix a backslash is a
+/// valid filename character and must never be treated as a separator.
+fn normalize_separators(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    }
+}
+
+fn is_path_separator(ch: char) -> bool {
+    ch == '/' || (cfg!(windows) && ch == '\\')
+}
+
+/// Case folding is applied only on platforms whose default filesystems are
+/// case-insensitive (Windows and macOS).
+fn folds_case() -> bool {
+    cfg!(any(windows, target_os = "macos"))
+}
+
+/// Normalized comparison key: forward slashes, no trailing slash, case-folded
+/// on case-insensitive platforms.
 pub fn path_key(path: &str) -> String {
-    let normalized = path.replace('\\', "/");
+    let normalized = normalize_separators(path);
     let trimmed = if normalized.len() > 1 {
         normalized.trim_end_matches('/').to_string()
     } else {
         normalized
     };
-    if cfg!(windows) {
+    if folds_case() {
         trimmed.to_lowercase()
     } else {
         trimmed
@@ -54,7 +75,7 @@ pub fn path_separator() -> char {
 }
 
 pub fn parent_folder(path: &str) -> String {
-    let normalized = path.replace('\\', "/");
+    let normalized = normalize_separators(path);
     let trimmed = normalized.trim_end_matches('/');
     if trimmed.is_empty() {
         return normalized;
@@ -77,7 +98,7 @@ pub fn parent_folder(path: &str) -> String {
 }
 
 pub fn file_name(path: &str) -> String {
-    let normalized = path.replace('\\', "/");
+    let normalized = normalize_separators(path);
     let trimmed = normalized.trim_end_matches('/');
     if trimmed.is_empty() {
         return normalized;
@@ -97,7 +118,68 @@ pub fn extension_of(name: &str) -> String {
     }
 }
 
+/// Byte offset in `path` of the separator just before the child portion of a
+/// subtree rooted at `old_key` (the normalized form of the renamed path).
+/// Walks real character boundaries instead of trusting `old_path.len()`, so
+/// trailing separators, casing and Unicode folding cannot slice mid-codepoint.
+fn subtree_suffix_offset(path: &str, old_key: &str) -> Option<usize> {
+    if old_key == "/" {
+        return (!path.is_empty()).then_some(0);
+    }
+    for (index, ch) in path.char_indices() {
+        if index == 0 {
+            continue;
+        }
+        if is_path_separator(ch) && path_key(&path[..index]) == old_key {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// Escapes SQLite GLOB metacharacters so a path is matched literally.
+fn glob_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '*' | '?' | '[' | ']' => {
+                out.push('[');
+                out.push(ch);
+                out.push(']');
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Case-sensitive GLOB pattern matching every row strictly below `key`.
+/// Unlike `LIKE`, GLOB treats `/`, `_` and `%` literally (when escaped) and
+/// does not fold ASCII case, so Linux paths and wildcard characters stay exact.
+fn subtree_glob(key: &str) -> String {
+    format!("{}/*", glob_escape(key))
+}
+
 fn db_error(error: rusqlite::Error) -> KestrelError {
+    if let rusqlite::Error::SqliteFailure(code, _) = &error {
+        match code.code {
+            rusqlite::ErrorCode::DiskFull => {
+                return KestrelError::new(
+                    kestrel_core::ErrorCode::DiskFull,
+                    "The search index could not be written because the disk is full.",
+                )
+                .with_detail(error.to_string());
+            }
+            rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked => {
+                return KestrelError::new(
+                    kestrel_core::ErrorCode::FileInUse,
+                    "The search index is busy. Try again in a moment.",
+                )
+                .with_detail(error.to_string());
+            }
+            _ => {}
+        }
+    }
     KestrelError::internal("The search index operation failed.").with_detail(error.to_string())
 }
 
@@ -277,6 +359,304 @@ pub struct SearchIndex {
     fts_available: bool,
 }
 
+/// Query fields actually consulted by `matches_row`, used to avoid reading
+/// large `content_text`/`metadata_json` columns for rows that never need them.
+#[derive(Debug, Default)]
+struct NeededFields {
+    name: bool,
+    path: bool,
+    folder: bool,
+    kind: bool,
+    extension: bool,
+    size: bool,
+    created: bool,
+    modified: bool,
+    tags: bool,
+    comment: bool,
+    content: bool,
+    hidden: bool,
+    system: bool,
+}
+
+fn collect_needed_fields(expr: &Expr, needs: &mut NeededFields) {
+    match expr {
+        Expr::And(parts) | Expr::Or(parts) => {
+            for part in parts {
+                collect_needed_fields(part, needs);
+            }
+        }
+        Expr::Not(inner) => collect_needed_fields(inner, needs),
+        Expr::Filter(filter) => match filter {
+            crate::query::Filter::Text(_) => {
+                needs.name = true;
+                needs.path = true;
+                needs.comment = true;
+                needs.tags = true;
+                needs.content = true;
+            }
+            crate::query::Filter::Phrase(_) => {
+                needs.name = true;
+                needs.path = true;
+                needs.comment = true;
+                needs.tags = true;
+                needs.content = true;
+            }
+            crate::query::Filter::Name(_) => needs.name = true,
+            crate::query::Filter::Tag(_) => needs.tags = true,
+            crate::query::Filter::Kind(_) => needs.kind = true,
+            crate::query::Filter::Ext(_) => needs.extension = true,
+            crate::query::Filter::Size(_) => needs.size = true,
+            crate::query::Filter::Modified(_) => needs.modified = true,
+            crate::query::Filter::Created(_) => needs.created = true,
+            crate::query::Filter::Folder(_) => needs.folder = true,
+            crate::query::Filter::Path(_) => needs.path = true,
+            crate::query::Filter::Content(_) => needs.content = true,
+            crate::query::Filter::Comment(_) => needs.comment = true,
+            crate::query::Filter::Hidden(_) => needs.hidden = true,
+            crate::query::Filter::System(_) => needs.system = true,
+        },
+    }
+}
+
+/// Translates indexable filters into necessary SQL predicates so SQLite can
+/// use its indexes and skip rows before Rust evaluation. The Rust matcher
+/// still runs afterwards, so approximations must never exclude a match.
+fn collect_guaranteed_sql_predicates(
+    expr: &Expr,
+    ctx: &EvalContext,
+    params: &mut Vec<rusqlite::types::Value>,
+    clauses: &mut Vec<String>,
+) {
+    match expr {
+        Expr::And(parts) => {
+            for part in parts {
+                collect_guaranteed_sql_predicates(part, ctx, params, clauses);
+            }
+        }
+        Expr::Filter(_) | Expr::Or(_) => {
+            let checkpoint = params.len();
+            if let Some(sql) = compile_sql_exact(expr, ctx, params) {
+                clauses.push(sql);
+            } else {
+                params.truncate(checkpoint);
+            }
+        }
+        Expr::Not(_) => {}
+    }
+}
+
+fn compile_sql_exact(
+    expr: &Expr,
+    ctx: &EvalContext,
+    params: &mut Vec<rusqlite::types::Value>,
+) -> Option<String> {
+    match expr {
+        Expr::And(parts) => {
+            let checkpoint = params.len();
+            let mut compiled = Vec::with_capacity(parts.len());
+            for part in parts {
+                match compile_sql_exact(part, ctx, params) {
+                    Some(sql) => compiled.push(format!("({sql})")),
+                    None => {
+                        params.truncate(checkpoint);
+                        return None;
+                    }
+                }
+            }
+            Some(if compiled.is_empty() {
+                "1=1".into()
+            } else {
+                compiled.join(" AND ")
+            })
+        }
+        Expr::Or(parts) => {
+            let checkpoint = params.len();
+            let mut compiled = Vec::with_capacity(parts.len());
+            for part in parts {
+                match compile_sql_exact(part, ctx, params) {
+                    Some(sql) => compiled.push(format!("({sql})")),
+                    None => {
+                        params.truncate(checkpoint);
+                        return None;
+                    }
+                }
+            }
+            Some(if compiled.is_empty() {
+                "1=1".into()
+            } else {
+                compiled.join(" OR ")
+            })
+        }
+        Expr::Not(_) => None,
+        Expr::Filter(filter) => compile_filter_sql(filter, ctx, params),
+    }
+}
+
+fn bind_sql_param(
+    params: &mut Vec<rusqlite::types::Value>,
+    value: rusqlite::types::Value,
+) -> String {
+    params.push(value);
+    format!("?{}", params.len())
+}
+
+fn compile_filter_sql(
+    filter: &Filter,
+    ctx: &EvalContext,
+    params: &mut Vec<rusqlite::types::Value>,
+) -> Option<String> {
+    match filter {
+        Filter::Kind(kinds) => {
+            if kinds.is_empty() {
+                return None;
+            }
+            let mut parts = Vec::with_capacity(kinds.len());
+            for kind in kinds {
+                match kind.as_str() {
+                    "file" => parts.push("f.kind <> 'folder'".to_string()),
+                    "media" => parts.push("f.kind IN ('image', 'audio', 'video')".to_string()),
+                    other => {
+                        let placeholder =
+                            bind_sql_param(params, rusqlite::types::Value::Text(other.to_string()));
+                        parts.push(format!("f.kind = {placeholder}"));
+                    }
+                }
+            }
+            Some(if parts.len() == 1 {
+                parts.remove(0)
+            } else {
+                format!("({})", parts.join(" OR "))
+            })
+        }
+        Filter::Ext(exts) => {
+            if exts.is_empty() {
+                return None;
+            }
+            let placeholders: Vec<String> = exts
+                .iter()
+                .map(|ext| {
+                    bind_sql_param(
+                        params,
+                        rusqlite::types::Value::Text(ext.to_ascii_lowercase()),
+                    )
+                })
+                .collect();
+            Some(if placeholders.len() == 1 {
+                format!("f.extension = {}", placeholders[0])
+            } else {
+                format!("f.extension IN ({})", placeholders.join(", "))
+            })
+        }
+        Filter::Size(comparison) => match comparison {
+            SizeComparison::Simple { op, bytes } => {
+                if *bytes > i64::MAX as u64 {
+                    return Some(
+                        match op {
+                            SizeOp::Lt | SizeOp::Le => "1=1",
+                            SizeOp::Eq | SizeOp::Ge | SizeOp::Gt => "0",
+                        }
+                        .to_string(),
+                    );
+                }
+                let placeholder =
+                    bind_sql_param(params, rusqlite::types::Value::Integer(*bytes as i64));
+                let op_sql = match op {
+                    SizeOp::Lt => "<",
+                    SizeOp::Le => "<=",
+                    SizeOp::Eq => "=",
+                    SizeOp::Ge => ">=",
+                    SizeOp::Gt => ">",
+                };
+                Some(format!("f.size {op_sql} {placeholder}"))
+            }
+            SizeComparison::Range { min, max } => {
+                if *min > i64::MAX as u64 {
+                    return Some("0".into());
+                }
+                let mut parts = Vec::new();
+                if *min > 0 {
+                    parts.push(format!(
+                        "f.size >= {}",
+                        bind_sql_param(params, rusqlite::types::Value::Integer(*min as i64))
+                    ));
+                }
+                if *max < i64::MAX as u64 {
+                    parts.push(format!(
+                        "f.size <= {}",
+                        bind_sql_param(params, rusqlite::types::Value::Integer(*max as i64))
+                    ));
+                }
+                Some(if parts.is_empty() {
+                    "1=1".into()
+                } else {
+                    parts.join(" AND ")
+                })
+            }
+        },
+        Filter::Modified(range) => compile_date_sql("f.modified_ms", range, ctx, params),
+        Filter::Created(range) => compile_date_sql("f.created_ms", range, ctx, params),
+        Filter::Hidden(flag) => Some(format!("f.hidden = {}", if *flag { 1 } else { 0 })),
+        Filter::System(flag) => Some(format!("f.system = {}", if *flag { 1 } else { 0 })),
+        Filter::Text(_)
+        | Filter::Phrase(_)
+        | Filter::Name(_)
+        | Filter::Tag(_)
+        | Filter::Folder(_)
+        | Filter::Path(_)
+        | Filter::Content(_)
+        | Filter::Comment(_) => None,
+    }
+}
+
+fn compile_date_sql(
+    column: &str,
+    range: &DateRange,
+    ctx: &EvalContext,
+    params: &mut Vec<rusqlite::types::Value>,
+) -> Option<String> {
+    let (start, end) = resolve_date_range(range, ctx);
+    let mut parts = Vec::new();
+    if let Some(start) = start {
+        parts.push(format!(
+            "{column} >= {}",
+            bind_sql_param(params, rusqlite::types::Value::Integer(start))
+        ));
+    }
+    if let Some(end) = end {
+        parts.push(format!(
+            "{column} < {}",
+            bind_sql_param(params, rusqlite::types::Value::Integer(end))
+        ));
+    }
+    Some(if parts.is_empty() {
+        "1=1".into()
+    } else {
+        parts.join(" AND ")
+    })
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum SortValue {
+    Text(String),
+    I64(i64),
+    U64(u64),
+}
+
+#[derive(Debug)]
+struct Candidate {
+    id: i64,
+    primary: SortValue,
+    path: String,
+    /// Folded path, computed lazily only when the primary sort key ties.
+    secondary: OnceCell<String>,
+}
+
+impl Candidate {
+    fn secondary(&self) -> &str {
+        self.secondary.get_or_init(|| fold(&self.path))
+    }
+}
+
 impl SearchIndex {
     /// Opens (or creates) the index database. Detects corruption and preserves
     /// the damaged file before starting with a fresh database.
@@ -317,7 +697,9 @@ impl SearchIndex {
             corruption_recovered,
             fts_available,
         };
-        index.initialize();
+        if let Err(error) = index.initialize() {
+            eprintln!("Kestrel search index schema initialization failed: {error}");
+        }
         index
     }
 
@@ -330,7 +712,9 @@ impl SearchIndex {
             corruption_recovered: false,
             fts_available,
         };
-        index.initialize();
+        if let Err(error) = index.initialize() {
+            eprintln!("Kestrel search index schema initialization failed: {error}");
+        }
         index
     }
 
@@ -346,9 +730,9 @@ impl SearchIndex {
         &self.db_path
     }
 
-    fn initialize(&self) {
-        let conn = self.conn.lock();
-        let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+    fn initialize(&self) -> rusqlite::Result<()> {
+        let mut conn = self.conn.lock();
+        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
         let existing_version: u32 = conn
             .query_row(
                 "SELECT value FROM meta WHERE key = 'schema_version'",
@@ -361,7 +745,7 @@ impl SearchIndex {
             .and_then(|value| value.parse().ok())
             .unwrap_or(0);
         let version = if existing_version == 0 {
-            // A brand-new database (no tables) starts at schema version 1.
+            // A brand-new database (no tables) starts at the current version.
             let has_files: bool = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='files'",
@@ -378,24 +762,7 @@ impl SearchIndex {
         } else {
             existing_version.min(SCHEMA_VERSION)
         };
-        let mut current = version;
-        while current < SCHEMA_VERSION {
-            match current {
-                0 => {
-                    // Migration 0 -> 1: create the initial schema (tables are
-                    // created with IF NOT EXISTS below).
-                    let _ = conn.execute_batch(&format!(
-                        "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '{}');",
-                        SCHEMA_VERSION
-                    ));
-                }
-                other => {
-                    let _ = other;
-                }
-            }
-            current += 1;
-        }
-        let _ = conn.execute_batch(
+        conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS meta (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -416,8 +783,10 @@ impl SearchIndex {
                 path TEXT NOT NULL,
                 path_key TEXT NOT NULL UNIQUE,
                 name TEXT NOT NULL,
+                name_fold TEXT NOT NULL DEFAULT '',
                 folder TEXT NOT NULL,
                 folder_key TEXT NOT NULL,
+                path_fold TEXT NOT NULL DEFAULT '',
                 kind TEXT NOT NULL,
                 extension TEXT NOT NULL DEFAULT '',
                 size INTEGER NOT NULL DEFAULT 0,
@@ -433,10 +802,6 @@ impl SearchIndex {
                 content_truncated INTEGER NOT NULL DEFAULT 0,
                 content_text TEXT
             );
-            CREATE INDEX IF NOT EXISTS idx_files_location ON files(location_key);
-            CREATE INDEX IF NOT EXISTS idx_files_folder_key ON files(folder_key);
-            CREATE INDEX IF NOT EXISTS idx_files_identity ON files(identity_key);
-            CREATE INDEX IF NOT EXISTS idx_files_kind ON files(kind);
             CREATE TABLE IF NOT EXISTS smart_folders (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -466,18 +831,48 @@ impl SearchIndex {
                 is_default INTEGER NOT NULL DEFAULT 0,
                 added_at INTEGER NOT NULL
             );",
-        );
+        )?;
         if !self.fts_available {
-            let _ = conn.execute_batch(
+            conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS files_fts_fallback (
                     file_id INTEGER PRIMARY KEY
                 );",
-            );
+            )?;
         }
-        let _ = conn.execute(
+        // Each migration and the schema-version bump commit atomically; a
+        // failed migration rolls back and leaves the previous version intact.
+        let tx = conn.transaction()?;
+        let mut current = version;
+        while current < SCHEMA_VERSION {
+            match current {
+                0 => {
+                    // Migration 0 -> 1: initial schema (created above with IF NOT EXISTS).
+                }
+                1 => {
+                    // Migration 1 -> 2: add folded sort columns and backfill.
+                    migrate_v1_to_v2(&tx)?;
+                }
+                other => {
+                    let _ = other;
+                }
+            }
+            current += 1;
+        }
+        // Indexes are created after migrations so columns added by a migration
+        // (name_fold/path_fold) exist before idx_files_name_fold is built.
+        tx.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_files_location ON files(location_key);
+             CREATE INDEX IF NOT EXISTS idx_files_folder_key ON files(folder_key);
+             CREATE INDEX IF NOT EXISTS idx_files_identity ON files(identity_key);
+             CREATE INDEX IF NOT EXISTS idx_files_kind ON files(kind);
+             CREATE INDEX IF NOT EXISTS idx_files_name_fold ON files(name_fold, path_fold, id);",
+        )?;
+        tx.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?1)",
             params![SCHEMA_VERSION.to_string()],
-        );
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn get_meta(&self, key: &str) -> Option<String> {
@@ -527,8 +922,8 @@ impl SearchIndex {
             .map_err(db_error)?;
         }
         drop(conn);
-        self.location_info(trimmed)
-            .map(|info| info.expect("just inserted location"))
+        self.location_info(trimmed)?
+            .ok_or_else(|| KestrelError::not_found("The indexed location was not found."))
     }
 
     pub fn add_location(&self, path: &str) -> SearchResult<LocationInfo> {
@@ -668,6 +1063,54 @@ impl SearchIndex {
             .collect()
     }
 
+    /// Location metadata without per-location file counts (the count subquery
+    /// scans the files index and is unnecessary on the search hot path).
+    pub fn locations_lite(&self) -> Vec<LocationInfo> {
+        let conn = self.conn.lock();
+        let Ok(mut statement) = conn.prepare(
+            "SELECT path, label, enabled, last_indexed_at, last_error, added_at
+             FROM locations ORDER BY added_at ASC",
+        ) else {
+            return Vec::new();
+        };
+        let rows = statement.query_map([], |row| {
+            let path: String = row.get(0)?;
+            let label: String = row.get(1)?;
+            let enabled: i64 = row.get(2)?;
+            let last_indexed_ms: Option<i64> = row.get(3)?;
+            let last_error: Option<String> = row.get(4)?;
+            Ok((path, label, enabled, last_indexed_ms, last_error))
+        });
+        match rows {
+            Ok(rows) => rows
+                .filter_map(Result::ok)
+                .map(|(path, label, enabled, last_indexed_ms, last_error)| {
+                    let exists = Path::new(&path).is_dir();
+                    let status = if !exists {
+                        "offline"
+                    } else if enabled == 0 {
+                        "disabled"
+                    } else if last_indexed_ms.is_some() {
+                        "indexed"
+                    } else {
+                        "never"
+                    };
+                    LocationInfo {
+                        path,
+                        label,
+                        enabled: enabled != 0,
+                        status: status.to_string(),
+                        file_count: 0,
+                        last_indexed_ms,
+                        last_error,
+                        exists,
+                    }
+                })
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
     // ---- File rows --------------------------------------------------------
 
     pub fn upsert_file(&self, file: &IndexedFile) -> SearchResult<i64> {
@@ -716,12 +1159,12 @@ impl SearchIndex {
     /// Removes every row at or below a directory path (used for folder deletes).
     pub fn remove_tree(&self, path: &str) -> SearchResult<usize> {
         let key = path_key(path);
-        let prefix = format!("{key}/%");
+        let prefix = subtree_glob(&key);
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(db_error)?;
         let ids: Vec<i64> = {
             let mut statement = tx
-                .prepare("SELECT id FROM files WHERE path_key = ?1 OR path_key LIKE ?2 OR folder_key = ?1 OR folder_key LIKE ?2")
+                .prepare("SELECT id FROM files WHERE path_key = ?1 OR path_key GLOB ?2 OR folder_key = ?1 OR folder_key GLOB ?2")
                 .map_err(db_error)?;
             let rows = statement
                 .query_map(params![key, prefix], |row| row.get::<_, i64>(0))
@@ -732,7 +1175,7 @@ impl SearchIndex {
             delete_fts(&tx, *id, self.fts_available);
         }
         tx.execute(
-            "DELETE FROM files WHERE path_key = ?1 OR path_key LIKE ?2 OR folder_key = ?1 OR folder_key LIKE ?2",
+            "DELETE FROM files WHERE path_key = ?1 OR path_key GLOB ?2 OR folder_key = ?1 OR folder_key GLOB ?2",
             params![key, prefix],
         )
         .map_err(db_error)?;
@@ -781,11 +1224,11 @@ impl SearchIndex {
         let old_key = path_key(old_path);
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(db_error)?;
-        // Direct match or subtree move.
-        let prefix = format!("{old_key}/");
+        // Direct match or subtree move (case-sensitive GLOB with literal metacharacters).
+        let prefix = subtree_glob(&old_key);
         let rows: Vec<(i64, String, String, String)> = {
             let mut statement = tx
-                .prepare("SELECT id, path, path_key, name FROM files WHERE path_key = ?1 OR path_key LIKE ?2 OR folder_key = ?1 OR folder_key LIKE ?2")
+                .prepare("SELECT id, path, path_key, name FROM files WHERE path_key = ?1 OR path_key GLOB ?2 OR folder_key = ?1 OR folder_key GLOB ?2")
                 .map_err(db_error)?;
             let mapped = statement
                 .query_map(params![old_key, prefix], |row| {
@@ -804,7 +1247,12 @@ impl SearchIndex {
             let suffix = if key == old_key {
                 String::new()
             } else {
-                path[old_path.len()..].to_string()
+                match subtree_suffix_offset(&path, &old_key) {
+                    Some(offset) => path[offset..].to_string(),
+                    // The stored path does not literally sit under old_key;
+                    // leave it for re-indexing instead of corrupting its path.
+                    None => continue,
+                }
             };
             let updated_path = format!("{new_path}{suffix}");
             let updated_key = path_key(&updated_path);
@@ -817,9 +1265,22 @@ impl SearchIndex {
             let kind = kind_for_row(&tx, id, &updated_path, &updated_name)?;
             let extension = extension_of(&updated_name);
             let folder_key = path_key(&folder);
+            let name_fold = fold(&updated_name);
+            let path_fold = fold(&updated_path);
             tx.execute(
-                "UPDATE files SET path = ?1, path_key = ?2, name = ?3, folder = ?4, folder_key = ?5, kind = ?6, extension = ?7 WHERE id = ?8",
-                params![updated_path, updated_key, updated_name, folder, folder_key, kind, extension, id],
+                "UPDATE files SET path = ?1, path_key = ?2, name = ?3, name_fold = ?4, folder = ?5, folder_key = ?6, path_fold = ?7, kind = ?8, extension = ?9 WHERE id = ?10",
+                params![
+                    updated_path,
+                    updated_key,
+                    updated_name,
+                    name_fold,
+                    folder,
+                    folder_key,
+                    path_fold,
+                    kind,
+                    extension,
+                    id
+                ],
             )
             .map_err(db_error)?;
             refresh_fts(&tx, id, self.fts_available);
@@ -948,6 +1409,15 @@ impl SearchIndex {
         }
     }
 
+    /// Lightweight row count for search response metadata (avoids the extra
+    /// content/folder aggregates computed by `stats`).
+    pub fn file_count(&self) -> u64 {
+        let conn = self.conn.lock();
+        conn.query_row("SELECT COUNT(*) FROM files", [], |row| row.get::<_, i64>(0))
+            .map(|value| value.max(0) as u64)
+            .unwrap_or(0)
+    }
+
     pub fn stats(&self) -> (u64, u64, u64) {
         let conn = self.conn.lock();
         let count = |sql: &str| -> u64 {
@@ -1018,12 +1488,17 @@ impl SearchIndex {
     ) -> SearchResult<(Vec<SearchResultItem>, usize)> {
         let limit = limit.clamp(1, SEARCH_LIMIT_MAX);
         let conn = self.conn.lock();
-        let mut sql = String::from(
-            "SELECT f.id, f.path, f.name, f.folder, f.kind, f.extension, f.size, f.created_ms, f.modified_ms,
-                    f.metadata_json, f.tags_json, f.comment, f.hidden, f.system,
-                    f.content_indexed, f.content_text
-             FROM files f",
-        );
+        let sort_key = match sort_key {
+            "modified" | "created" | "size" | "kind" | "path" | "tags" => sort_key,
+            _ => "name",
+        };
+        let needs = expr
+            .map(|expression| {
+                let mut needs = NeededFields::default();
+                collect_needed_fields(expression, &mut needs);
+                needs
+            })
+            .unwrap_or_default();
         let mut joins: Vec<String> = Vec::new();
         let mut clauses: Vec<String> = Vec::new();
         let mut params_vec: Vec<rusqlite::types::Value> = Vec::new();
@@ -1033,10 +1508,13 @@ impl SearchIndex {
         if let Some(expr) = expr {
             let mut terms = Vec::new();
             collect_guaranteed_fts_terms(expr, &mut terms);
-            let long_terms: Vec<String> = terms
+            let long_terms: Vec<FtsTerm> = terms
                 .into_iter()
-                .map(|term| fold(&term))
-                .filter(|term| term.chars().count() >= 3)
+                .map(|term| FtsTerm {
+                    term: fold(&term.term),
+                    column: term.column,
+                })
+                .filter(|term| term.term.chars().count() >= 3)
                 .collect();
             if !long_terms.is_empty() {
                 let Some(fts_query) = build_fts_query(&long_terms) else {
@@ -1044,6 +1522,7 @@ impl SearchIndex {
                     return self.search_full_scan_locked(
                         &conn,
                         expr,
+                        &needs,
                         roots,
                         all_indexed,
                         include_hidden,
@@ -1075,12 +1554,12 @@ impl SearchIndex {
                 let key = path_key(&root.path);
                 if root.recursive {
                     root_clauses.push(format!(
-                        "(f.folder_key = ?{bind_index} OR f.folder_key LIKE ?{} OR f.path_key LIKE ?{})",
+                        "(f.folder_key = ?{bind_index} OR f.folder_key GLOB ?{} OR f.path_key GLOB ?{})",
                         bind_index + 1,
                         bind_index + 1
                     ));
                     params_vec.push(rusqlite::types::Value::Text(key.clone()));
-                    params_vec.push(rusqlite::types::Value::Text(format!("{key}/%")));
+                    params_vec.push(rusqlite::types::Value::Text(subtree_glob(&key)));
                     bind_index += 2;
                 } else {
                     root_clauses.push(format!("f.folder_key = ?{bind_index}"));
@@ -1090,120 +1569,257 @@ impl SearchIndex {
             }
             clauses.push(format!("({})", root_clauses.join(" OR ")));
         }
-        if !joins.is_empty() {
-            sql.push(' ');
-            sql.push_str(&joins.join(" "));
+        let mut exact_filter = expr.is_none();
+        if let Some(expr) = expr {
+            let checkpoint = params_vec.len();
+            if let Some(sql) = compile_sql_exact(expr, ctx, &mut params_vec) {
+                clauses.push(sql);
+                exact_filter = true;
+            } else {
+                params_vec.truncate(checkpoint);
+                collect_guaranteed_sql_predicates(expr, ctx, &mut params_vec, &mut clauses);
+            }
         }
-        if !clauses.is_empty() {
-            sql.push_str(" WHERE ");
-            sql.push_str(&clauses.join(" AND "));
-        }
-        sql.push_str(" ORDER BY f.id ASC");
+        let nullable = |needed: bool, expr: &'static str| if needed { expr } else { "NULL" };
+        let select_sql = format!(
+            "SELECT f.id, f.path, {} AS name, {} AS folder, {} AS kind, {} AS extension,
+                    {} AS size, {} AS created_ms, {} AS modified_ms, {} AS tags_json,
+                    {} AS comment, {} AS content_text, {} AS hidden, {} AS system",
+            nullable(needs.name || sort_key == "name", "f.name"),
+            nullable(needs.folder || sort_key == "path", "f.folder"),
+            nullable(needs.kind || sort_key == "kind", "f.kind"),
+            nullable(needs.extension, "f.extension"),
+            if needs.size || sort_key == "size" {
+                "f.size"
+            } else {
+                "0"
+            },
+            if needs.created || sort_key == "created" {
+                "f.created_ms"
+            } else {
+                "NULL"
+            },
+            if needs.modified || sort_key == "modified" {
+                "f.modified_ms"
+            } else {
+                "NULL"
+            },
+            nullable(needs.tags || sort_key == "tags", "f.tags_json"),
+            nullable(needs.comment, "f.comment"),
+            if needs.content {
+                "f.content_text"
+            } else {
+                "NULL"
+            },
+            if include_hidden || needs.hidden {
+                "f.hidden"
+            } else {
+                "0"
+            },
+            if include_system || needs.system {
+                "f.system"
+            } else {
+                "0"
+            },
+        );
+        let join_sql = if joins.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", joins.join(" "))
+        };
+        let where_sql = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", clauses.join(" AND "))
+        };
 
-        let mut rows_out: Vec<SearchResultItem> = Vec::new();
-        let mut total = 0usize;
-        let mut matched_rows: Vec<(SearchResultItem, MatchRow, Option<String>)> = Vec::new();
+        // Exact SQL filters + SQL-supported sort keys skip materializing and
+        // folding every matched row in Rust (e.g. modified:today over 100k).
+        if exact_filter {
+            if let Some(order_sql) = sql_order_by(sort_key, sort_dir) {
+                let total_sql = format!("SELECT COUNT(*) FROM files f{join_sql}{where_sql}");
+                let total_count: i64 = conn
+                    .query_row(
+                        &total_sql,
+                        rusqlite::params_from_iter(params_vec.iter()),
+                        |row| row.get(0),
+                    )
+                    .map_err(db_error)?;
+                let total = (total_count.max(0) as usize).min(200_000);
+                let mut rows_out: Vec<SearchResultItem> = Vec::new();
+                if total > 0 && offset < total && limit > 0 {
+                    let mut page_params = params_vec.clone();
+                    let limit_placeholder = bind_sql_param(
+                        &mut page_params,
+                        rusqlite::types::Value::Integer(limit as i64),
+                    );
+                    let offset_placeholder = bind_sql_param(
+                        &mut page_params,
+                        rusqlite::types::Value::Integer(offset as i64),
+                    );
+                    let page_sql = format!(
+                        "SELECT f.path, f.name, f.folder, f.kind, f.extension, f.size, f.created_ms, f.modified_ms,
+                                f.metadata_json, f.tags_json, f.comment, f.hidden, f.system, f.content_indexed
+                         FROM files f{join_sql}{where_sql}
+                         ORDER BY {order_sql}
+                         LIMIT {limit_placeholder} OFFSET {offset_placeholder}"
+                    );
+                    let mut statement = conn.prepare(&page_sql).map_err(db_error)?;
+                    let mut query = statement
+                        .query(rusqlite::params_from_iter(page_params.iter()))
+                        .map_err(db_error)?;
+                    while let Some(row) = query.next().map_err(db_error)? {
+                        rows_out.push(result_item_from_row(row, None, &[]).map_err(db_error)?);
+                    }
+                }
+                return Ok((rows_out, total));
+            }
+        }
+
+        let query_sql = format!("{select_sql} FROM files f{join_sql}{where_sql} ORDER BY f.id ASC");
+
+        let mut candidates: Vec<Candidate> = Vec::new();
         {
-            let mut statement = conn.prepare(&sql).map_err(db_error)?;
+            let mut statement = conn.prepare(&query_sql).map_err(db_error)?;
             let mut query = statement
                 .query(rusqlite::params_from_iter(params_vec.iter()))
                 .map_err(db_error)?;
             while let Some(row) = query.next().map_err(db_error)? {
                 let id: i64 = row.get(0).map_err(db_error)?;
                 let path: String = row.get(1).map_err(db_error)?;
-                let name: String = row.get(2).map_err(db_error)?;
-                let folder: String = row.get(3).map_err(db_error)?;
-                let kind: String = row.get(4).map_err(db_error)?;
-                let extension: String = row.get(5).map_err(db_error)?;
+                let name: Option<String> = row.get(2).map_err(db_error)?;
+                let folder: Option<String> = row.get(3).map_err(db_error)?;
+                let kind: Option<String> = row.get(4).map_err(db_error)?;
+                let extension: Option<String> = row.get(5).map_err(db_error)?;
                 let size: i64 = row.get(6).map_err(db_error)?;
                 let created_ms: Option<i64> = row.get(7).map_err(db_error)?;
                 let modified_ms: Option<i64> = row.get(8).map_err(db_error)?;
-                let metadata_json: String = row.get(9).map_err(db_error)?;
-                let tags_json: String = row.get(10).map_err(db_error)?;
-                let comment: String = row.get(11).map_err(db_error)?;
+                let tags_json: Option<String> = row.get(9).map_err(db_error)?;
+                let comment: Option<String> = row.get(10).map_err(db_error)?;
+                let content_text: Option<String> = row.get(11).map_err(db_error)?;
                 let hidden: i64 = row.get(12).map_err(db_error)?;
                 let system: i64 = row.get(13).map_err(db_error)?;
-                let content_indexed: i64 = row.get(14).map_err(db_error)?;
-                let content_text: Option<String> = row.get(15).map_err(db_error)?;
-                let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+
+                let parsed_tags: Vec<String> = if needs.tags || sort_key == "tags" {
+                    tags_json
+                        .as_deref()
+                        .map(|json| serde_json::from_str(json).unwrap_or_default())
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let match_path = if needs.path {
+                    path.clone()
+                } else {
+                    String::new()
+                };
                 let match_row = MatchRow {
-                    name: name.clone(),
-                    path: path.clone(),
-                    folder: folder.clone(),
-                    kind: kind.clone(),
-                    extension: extension.clone(),
+                    name: name.unwrap_or_default(),
+                    path: match_path,
+                    folder: folder.unwrap_or_default(),
+                    kind: kind.unwrap_or_default(),
+                    extension: extension.unwrap_or_default(),
                     size: size.max(0) as u64,
                     modified_ms,
                     created_ms,
-                    tags: tags.clone(),
-                    comment: comment.clone(),
-                    content: content_text.clone(),
+                    tags: parsed_tags,
+                    comment: comment.unwrap_or_default(),
+                    content: content_text,
                     hidden: hidden != 0,
                     system: system != 0,
                 };
-                let matches = expr
-                    .map(|expression| matches_row(&match_row, expression, ctx))
-                    .unwrap_or(true);
-                if !matches {
-                    continue;
+                if let Some(expression) = expr {
+                    if !matches_row(&match_row, expression, ctx) {
+                        continue;
+                    }
                 }
-                total += 1;
-                let metadata: serde_json::Value =
-                    serde_json::from_str(&metadata_json).unwrap_or(serde_json::Value::Null);
-                let mime = metadata
-                    .get("mime")
-                    .and_then(|v| v.as_str())
-                    .map(ToString::to_string);
-                let kind_label = metadata
-                    .get("kindLabel")
-                    .and_then(|v| v.as_str())
-                    .map(ToString::to_string);
-                let taken_ms = metadata
-                    .get("dateTaken")
-                    .and_then(|v| v.as_str())
-                    .and_then(parse_iso_date_ms)
-                    .or(modified_ms);
-                let item = SearchResultItem {
-                    path: path.clone(),
-                    name,
-                    kind,
-                    size: size.max(0) as u64,
-                    modified_ms,
-                    created_ms,
-                    extension,
-                    kind_label,
-                    mime,
-                    tags,
-                    comment,
-                    folder,
-                    snippet: None,
-                    hidden: hidden != 0,
-                    system: system != 0,
-                    content_indexed: content_indexed != 0,
-                    indexed: true,
-                    taken_ms,
+                // Precompute the primary sort key once per matched row; the
+                // folded path tie-breaker is computed lazily only on ties.
+                let primary = match sort_key {
+                    "modified" => SortValue::I64(match_row.modified_ms.unwrap_or(0)),
+                    "created" => SortValue::I64(match_row.created_ms.unwrap_or(0)),
+                    "size" => SortValue::U64(match_row.size),
+                    "kind" => SortValue::Text(match_row.kind.clone()),
+                    "path" => SortValue::Text(fold(&match_row.folder)),
+                    "tags" => SortValue::Text(match_row.tags.join(",")),
+                    _ => SortValue::Text(fold(&match_row.name)),
                 };
-                matched_rows.push((item, match_row, Some(id.to_string())));
-                if matched_rows.len() >= 200_000 {
+                candidates.push(Candidate {
+                    id,
+                    primary,
+                    path,
+                    secondary: OnceCell::new(),
+                });
+                if candidates.len() >= 200_000 {
                     break;
                 }
             }
         }
-        // Sort matches.
-        sort_items(&mut matched_rows, sort_key, sort_dir);
+        let total = candidates.len();
+        let descending = sort_dir.eq_ignore_ascii_case("desc");
+        let mut compare = |a: &Candidate, b: &Candidate| {
+            let ordering = a
+                .primary
+                .cmp(&b.primary)
+                .then_with(|| a.secondary().cmp(b.secondary()));
+            let ordering = if descending {
+                ordering.reverse()
+            } else {
+                ordering
+            };
+            ordering.then_with(|| a.id.cmp(&b.id))
+        };
+        let take = offset.saturating_add(limit).min(total);
+        let page_ids: Vec<i64> = if take == 0 {
+            Vec::new()
+        } else if take < total {
+            // Only the requested page needs a full order; avoid sorting every
+            // match when a query returns tens of thousands of rows.
+            candidates.select_nth_unstable_by(take - 1, &mut compare);
+            candidates.truncate(take);
+            candidates.sort_by(&mut compare);
+            candidates
+                .into_iter()
+                .skip(offset)
+                .take(limit)
+                .map(|candidate| candidate.id)
+                .collect()
+        } else {
+            candidates.sort_by(&mut compare);
+            candidates
+                .into_iter()
+                .skip(offset)
+                .take(limit)
+                .map(|candidate| candidate.id)
+                .collect()
+        };
         let highlight_terms = expr.map(collect_highlight_terms).unwrap_or_default();
-        let slice = matched_rows
-            .into_iter()
-            .skip(offset)
-            .take(limit)
-            .map(|(mut item, match_row, _)| {
-                if let Some(content) = &match_row.content {
-                    item.snippet = make_snippet(content, &highlight_terms);
+        let mut rows_out: Vec<SearchResultItem> = Vec::new();
+        if !page_ids.is_empty() {
+            let content_column = if highlight_terms.is_empty() {
+                "NULL"
+            } else {
+                "content_text"
+            };
+            let final_sql = format!(
+                "SELECT path, name, folder, kind, extension, size, created_ms, modified_ms,
+                        metadata_json, tags_json, comment, hidden, system, content_indexed, {content_column}
+                 FROM files WHERE id = ?1"
+            );
+            let mut statement = conn.prepare(&final_sql).map_err(db_error)?;
+            for id in page_ids {
+                let row = statement
+                    .query_row(params![id], |row| {
+                        let content_text: Option<String> = row.get(14)?;
+                        result_item_from_row(row, content_text, &highlight_terms)
+                    })
+                    .optional()
+                    .map_err(db_error)?;
+                if let Some(item) = row {
+                    rows_out.push(item);
                 }
-                item
-            })
-            .collect::<Vec<_>>();
-        rows_out.extend(slice);
+            }
+        }
         Ok((rows_out, total))
     }
 
@@ -1212,6 +1828,7 @@ impl SearchIndex {
         &self,
         conn: &Connection,
         expr: &Expr,
+        needs: &NeededFields,
         roots: &[ScopeRoot],
         all_indexed: bool,
         include_hidden: bool,
@@ -1222,10 +1839,44 @@ impl SearchIndex {
         offset: usize,
         ctx: &EvalContext,
     ) -> SearchResult<(Vec<SearchResultItem>, usize)> {
-        let mut sql = String::from(
-            "SELECT path, name, folder, kind, extension, size, created_ms, modified_ms,
-                    metadata_json, tags_json, comment, hidden, system, content_indexed, content_text
+        let nullable = |needed: bool, column: &'static str| if needed { column } else { "NULL" };
+        let mut sql = format!(
+            "SELECT path, {} AS name, {} AS folder, {} AS kind, {} AS extension,
+                    {} AS size, {} AS created_ms, {} AS modified_ms, {} AS tags_json,
+                    {} AS comment, {} AS content_text, {} AS hidden, {} AS system, id
              FROM files WHERE 1=1",
+            nullable(needs.name || sort_key == "name", "name"),
+            nullable(needs.folder || sort_key == "path", "folder"),
+            nullable(needs.kind || sort_key == "kind", "kind"),
+            nullable(needs.extension, "extension"),
+            if needs.size || sort_key == "size" {
+                "size"
+            } else {
+                "0"
+            },
+            if needs.created || sort_key == "created" {
+                "created_ms"
+            } else {
+                "NULL"
+            },
+            if needs.modified || sort_key == "modified" {
+                "modified_ms"
+            } else {
+                "NULL"
+            },
+            nullable(needs.tags || sort_key == "tags", "tags_json"),
+            nullable(needs.comment, "comment"),
+            nullable(needs.content, "content_text"),
+            if include_hidden || needs.hidden {
+                "hidden"
+            } else {
+                "0"
+            },
+            if include_system || needs.system {
+                "system"
+            } else {
+                "0"
+            },
         );
         let mut params_vec: Vec<rusqlite::types::Value> = Vec::new();
         if !include_hidden {
@@ -1241,12 +1892,12 @@ impl SearchIndex {
                 let key = path_key(&root.path);
                 if root.recursive {
                     root_clauses.push(format!(
-                        "(folder_key = ?{bind_index} OR folder_key LIKE ?{} OR path_key LIKE ?{})",
+                        "(folder_key = ?{bind_index} OR folder_key GLOB ?{} OR path_key GLOB ?{})",
                         bind_index + 1,
                         bind_index + 1
                     ));
                     params_vec.push(rusqlite::types::Value::Text(key.clone()));
-                    params_vec.push(rusqlite::types::Value::Text(format!("{key}/%")));
+                    params_vec.push(rusqlite::types::Value::Text(subtree_glob(&key)));
                     bind_index += 2;
                 } else {
                     root_clauses.push(format!("folder_key = ?{bind_index}"));
@@ -1256,96 +1907,138 @@ impl SearchIndex {
             }
             sql.push_str(&format!(" AND ({})", root_clauses.join(" OR ")));
         }
-        let mut matched: Vec<(SearchResultItem, MatchRow, Option<String>)> = Vec::new();
-        let mut total = 0usize;
+        // Candidate-only storage bounds memory on large indexes: only id, sort
+        // key and path are retained per match (and columns stay NULL unless the
+        // query/sort needs them); full items are fetched for the page only.
+        let mut candidates: Vec<Candidate> = Vec::new();
         let mut statement = conn.prepare(&sql).map_err(db_error)?;
         let mut query = statement
             .query(rusqlite::params_from_iter(params_vec.iter()))
             .map_err(db_error)?;
         while let Some(row) = query.next().map_err(db_error)? {
             let path: String = row.get(0).map_err(db_error)?;
-            let name: String = row.get(1).map_err(db_error)?;
-            let folder: String = row.get(2).map_err(db_error)?;
-            let kind: String = row.get(3).map_err(db_error)?;
-            let extension: String = row.get(4).map_err(db_error)?;
+            let name: Option<String> = row.get(1).map_err(db_error)?;
+            let folder: Option<String> = row.get(2).map_err(db_error)?;
+            let kind: Option<String> = row.get(3).map_err(db_error)?;
+            let extension: Option<String> = row.get(4).map_err(db_error)?;
             let size: i64 = row.get(5).map_err(db_error)?;
             let created_ms: Option<i64> = row.get(6).map_err(db_error)?;
             let modified_ms: Option<i64> = row.get(7).map_err(db_error)?;
-            let metadata_json: String = row.get(8).map_err(db_error)?;
-            let tags_json: String = row.get(9).map_err(db_error)?;
-            let comment: String = row.get(10).map_err(db_error)?;
+            let tags_json: Option<String> = row.get(8).map_err(db_error)?;
+            let comment: Option<String> = row.get(9).map_err(db_error)?;
+            let content_text: Option<String> = row.get(10).map_err(db_error)?;
             let hidden: i64 = row.get(11).map_err(db_error)?;
             let system: i64 = row.get(12).map_err(db_error)?;
-            let content_indexed: i64 = row.get(13).map_err(db_error)?;
-            let content_text: Option<String> = row.get(14).map_err(db_error)?;
-            let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+            let id: i64 = row.get(13).map_err(db_error)?;
+            let tags: Vec<String> = tags_json
+                .as_deref()
+                .map(|json| serde_json::from_str(json).unwrap_or_default())
+                .unwrap_or_default();
             let match_row = MatchRow {
-                name: name.clone(),
-                path: path.clone(),
-                folder: folder.clone(),
-                kind: kind.clone(),
-                extension: extension.clone(),
+                name: name.unwrap_or_default(),
+                path: if needs.path {
+                    path.clone()
+                } else {
+                    String::new()
+                },
+                folder: folder.unwrap_or_default(),
+                kind: kind.unwrap_or_default(),
+                extension: extension.unwrap_or_default(),
                 size: size.max(0) as u64,
                 modified_ms,
                 created_ms,
-                tags: tags.clone(),
-                comment: comment.clone(),
-                content: content_text.clone(),
+                tags,
+                comment: comment.unwrap_or_default(),
+                content: content_text,
                 hidden: hidden != 0,
                 system: system != 0,
             };
             if !matches_row(&match_row, expr, ctx) {
                 continue;
             }
-            total += 1;
-            let metadata: serde_json::Value =
-                serde_json::from_str(&metadata_json).unwrap_or(serde_json::Value::Null);
-            let item = SearchResultItem {
-                path,
-                name,
-                kind,
-                size: size.max(0) as u64,
-                modified_ms,
-                created_ms,
-                extension,
-                kind_label: metadata
-                    .get("kindLabel")
-                    .and_then(|v| v.as_str())
-                    .map(ToString::to_string),
-                mime: metadata
-                    .get("mime")
-                    .and_then(|v| v.as_str())
-                    .map(ToString::to_string),
-                tags,
-                comment,
-                folder,
-                snippet: None,
-                hidden: hidden != 0,
-                system: system != 0,
-                content_indexed: content_indexed != 0,
-                indexed: true,
-                taken_ms: metadata
-                    .get("dateTaken")
-                    .and_then(|v| v.as_str())
-                    .and_then(parse_iso_date_ms)
-                    .or(modified_ms),
+            let primary = match sort_key {
+                "modified" => SortValue::I64(match_row.modified_ms.unwrap_or(0)),
+                "created" => SortValue::I64(match_row.created_ms.unwrap_or(0)),
+                "size" => SortValue::U64(match_row.size),
+                "kind" => SortValue::Text(match_row.kind.clone()),
+                "path" => SortValue::Text(fold(&match_row.folder)),
+                "tags" => SortValue::Text(match_row.tags.join(",")),
+                _ => SortValue::Text(fold(&match_row.name)),
             };
-            matched.push((item, match_row, None));
+            candidates.push(Candidate {
+                id,
+                primary,
+                path,
+                secondary: OnceCell::new(),
+            });
+            if candidates.len() >= 200_000 {
+                break;
+            }
         }
-        sort_items(&mut matched, sort_key, sort_dir);
+        let total = candidates.len();
+        let descending = sort_dir.eq_ignore_ascii_case("desc");
+        let mut compare = |a: &Candidate, b: &Candidate| {
+            let ordering = a
+                .primary
+                .cmp(&b.primary)
+                .then_with(|| a.secondary().cmp(b.secondary()));
+            let ordering = if descending {
+                ordering.reverse()
+            } else {
+                ordering
+            };
+            ordering.then_with(|| a.id.cmp(&b.id))
+        };
+        let take = offset.saturating_add(limit).min(total);
+        let page_ids: Vec<i64> = if take == 0 {
+            Vec::new()
+        } else if take < total {
+            candidates.select_nth_unstable_by(take - 1, &mut compare);
+            candidates.truncate(take);
+            candidates.sort_by(&mut compare);
+            candidates
+                .into_iter()
+                .skip(offset)
+                .take(limit)
+                .map(|candidate| candidate.id)
+                .collect()
+        } else {
+            candidates.sort_by(&mut compare);
+            candidates
+                .into_iter()
+                .skip(offset)
+                .take(limit)
+                .map(|candidate| candidate.id)
+                .collect()
+        };
         let highlight_terms = collect_highlight_terms(expr);
-        let out = matched
-            .into_iter()
-            .skip(offset)
-            .take(limit)
-            .map(|(mut item, match_row, _)| {
-                if let Some(content) = &match_row.content {
-                    item.snippet = make_snippet(content, &highlight_terms);
+        let mut rows_out: Vec<SearchResultItem> = Vec::new();
+        if !page_ids.is_empty() {
+            let content_column = if highlight_terms.is_empty() {
+                "NULL"
+            } else {
+                "content_text"
+            };
+            let final_sql = format!(
+                "SELECT path, name, folder, kind, extension, size, created_ms, modified_ms,
+                        metadata_json, tags_json, comment, hidden, system, content_indexed, {content_column}
+                 FROM files WHERE id = ?1"
+            );
+            let mut statement = conn.prepare(&final_sql).map_err(db_error)?;
+            for id in page_ids {
+                let row = statement
+                    .query_row(params![id], |row| {
+                        let content_text: Option<String> = row.get(14)?;
+                        result_item_from_row(row, content_text, &highlight_terms)
+                    })
+                    .optional()
+                    .map_err(db_error)?;
+                if let Some(item) = row {
+                    rows_out.push(item);
                 }
-                item
-            })
-            .collect();
-        Ok((out, total))
+            }
+        }
+        Ok((rows_out, total))
     }
 
     // ---- Smart folders -----------------------------------------------------
@@ -1770,6 +2463,55 @@ impl SearchIndex {
     }
 }
 
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> bool {
+    let Ok(mut statement) = conn.prepare(&format!("PRAGMA table_info({table})")) else {
+        return false;
+    };
+    let Ok(rows) = statement.query_map([], |row| row.get::<_, String>(1)) else {
+        return false;
+    };
+    let mut found = false;
+    for name in rows.flatten() {
+        if name == column {
+            found = true;
+            break;
+        }
+    }
+    found
+}
+
+/// Schema 1 -> 2: stored folded sort keys used for SQL-side ordering. Runs
+/// inside the caller's transaction so ALTER TABLE + backfill + version bump are
+/// atomic.
+fn migrate_v1_to_v2(conn: &Connection) -> rusqlite::Result<()> {
+    if !table_has_column(conn, "files", "name_fold") {
+        conn.execute(
+            "ALTER TABLE files ADD COLUMN name_fold TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
+    if !table_has_column(conn, "files", "path_fold") {
+        conn.execute(
+            "ALTER TABLE files ADD COLUMN path_fold TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
+    let rows: Vec<(i64, String, String)> = {
+        let mut statement = conn
+            .prepare("SELECT id, name, path FROM files WHERE name_fold = '' OR path_fold = ''")?;
+        let mapped = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        mapped.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    if !rows.is_empty() {
+        let mut update =
+            conn.prepare("UPDATE files SET name_fold = ?1, path_fold = ?2 WHERE id = ?3")?;
+        for (id, name, path) in rows {
+            update.execute(params![fold(&name), fold(&path), id])?;
+        }
+    }
+    Ok(())
+}
+
 fn folder_label(path: &str) -> String {
     let name = file_name(path);
     if name.is_empty() || name == path {
@@ -1834,6 +2576,39 @@ fn delete_fts(conn: &Connection, id: i64, fts_available: bool) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn write_fts_row(
+    conn: &Connection,
+    id: i64,
+    name: &str,
+    folder: &str,
+    tags: &[String],
+    comment: &str,
+    content: Option<&str>,
+    fts_available: bool,
+) {
+    if !fts_available {
+        return;
+    }
+    let folded_tags = tags
+        .iter()
+        .map(|tag| fold(tag))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let _ = conn.execute("DELETE FROM files_fts WHERE rowid = ?1", params![id]);
+    let _ = conn.execute(
+        "INSERT INTO files_fts (rowid, name, folder, tags, comment, content) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            id,
+            fold(name),
+            fold(folder),
+            folded_tags,
+            fold(comment),
+            content.map(fold).unwrap_or_default()
+        ],
+    );
+}
+
 fn refresh_fts(conn: &Connection, id: i64, fts_available: bool) {
     if !fts_available {
         return;
@@ -1860,85 +2635,65 @@ fn refresh_fts(conn: &Connection, id: i64, fts_available: bool) {
         return;
     };
     let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
-    let folded_tags = tags
-        .iter()
-        .map(|tag| fold(tag))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let _ = conn.execute("DELETE FROM files_fts WHERE rowid = ?1", params![id]);
-    let _ = conn.execute(
-        "INSERT INTO files_fts (rowid, name, folder, tags, comment, content) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            id,
-            fold(&name),
-            fold(&folder),
-            folded_tags,
-            fold(&comment),
-            content.map(|text| fold(&text)).unwrap_or_default()
-        ],
+    write_fts_row(
+        conn,
+        id,
+        &name,
+        &folder,
+        &tags,
+        &comment,
+        content.as_deref(),
+        fts_available,
     );
 }
 
 fn upsert_file_tx(conn: &Connection, file: &IndexedFile, fts_available: bool) -> SearchResult<i64> {
     let key = path_key(&file.path);
     let folder_key = path_key(&file.folder);
+    let name_fold = fold(&file.name);
+    let path_fold = fold(&file.path);
     let tags_json = serde_json::to_string(&file.tags).unwrap_or_else(|_| "[]".into());
-    let existing: Option<i64> = conn
-        .query_row(
-            "SELECT id FROM files WHERE path_key = ?1",
-            params![key],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(db_error)?;
     let now = now_ms();
-    let id = if let Some(id) = existing {
-        conn.execute(
-            "UPDATE files SET location_key = ?1, identity_key = ?2, path = ?3, name = ?4, folder = ?5,
-                folder_key = ?6, kind = ?7, extension = ?8, size = ?9, created_ms = ?10, modified_ms = ?11,
-                metadata_json = ?12, tags_json = ?13, comment = ?14, hidden = ?15, system = ?16,
-                indexed_at = ?17, content_indexed = ?18, content_truncated = ?19, content_text = ?20
-             WHERE id = ?21",
-            params![
-                file.location_key,
-                file.identity_key,
-                file.path,
-                file.name,
-                file.folder,
-                folder_key,
-                file.kind,
-                file.extension,
-                file.size,
-                file.created_ms,
-                file.modified_ms,
-                file.metadata_json,
-                tags_json,
-                file.comment,
-                if file.hidden { 1 } else { 0 },
-                if file.system { 1 } else { 0 },
-                now,
-                if file.content.is_some() { 1 } else { 0 },
-                if file.content_truncated { 1 } else { 0 },
-                file.content,
-                id,
-            ],
-        )
-        .map_err(db_error)?;
-        id
-    } else {
-        conn.execute(
-            "INSERT INTO files (location_key, identity_key, path, path_key, name, folder, folder_key, kind,
+    let id: i64 = conn
+        .query_row(
+            "INSERT INTO files (location_key, identity_key, path, path_key, name, name_fold, folder, folder_key, path_fold, kind,
                 extension, size, created_ms, modified_ms, metadata_json, tags_json, comment, hidden, system,
                 indexed_at, content_indexed, content_truncated, content_text)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
+             ON CONFLICT(path_key) DO UPDATE SET
+                location_key = excluded.location_key,
+                identity_key = excluded.identity_key,
+                path = excluded.path,
+                name = excluded.name,
+                name_fold = excluded.name_fold,
+                folder = excluded.folder,
+                folder_key = excluded.folder_key,
+                path_fold = excluded.path_fold,
+                kind = excluded.kind,
+                extension = excluded.extension,
+                size = excluded.size,
+                created_ms = excluded.created_ms,
+                modified_ms = excluded.modified_ms,
+                metadata_json = excluded.metadata_json,
+                tags_json = excluded.tags_json,
+                comment = excluded.comment,
+                hidden = excluded.hidden,
+                system = excluded.system,
+                indexed_at = excluded.indexed_at,
+                content_indexed = excluded.content_indexed,
+                content_truncated = excluded.content_truncated,
+                content_text = excluded.content_text
+             RETURNING id",
             params![
                 file.location_key,
                 file.identity_key,
                 file.path,
                 key,
                 file.name,
+                name_fold,
                 file.folder,
                 folder_key,
+                path_fold,
                 file.kind,
                 file.extension,
                 file.size,
@@ -1954,11 +2709,19 @@ fn upsert_file_tx(conn: &Connection, file: &IndexedFile, fts_available: bool) ->
                 if file.content_truncated { 1 } else { 0 },
                 file.content,
             ],
+            |row| row.get(0),
         )
         .map_err(db_error)?;
-        conn.last_insert_rowid()
-    };
-    refresh_fts(conn, id, fts_available);
+    write_fts_row(
+        conn,
+        id,
+        &file.name,
+        &file.folder,
+        &file.tags,
+        &file.comment,
+        file.content.as_deref(),
+        fts_available,
+    );
     Ok(id)
 }
 
@@ -2010,9 +2773,23 @@ fn row_to_smart_folder(row: &rusqlite::Row<'_>) -> rusqlite::Result<SmartFolder>
     })
 }
 
+/// FTS term with an optional indexed column scope (single-column filters can
+/// avoid matching unrelated columns, e.g. `name:invoice` must not match
+/// `content` text).
+struct FtsTerm {
+    term: String,
+    column: Option<&'static str>,
+}
+
 /// Collects terms that must match for any row to satisfy `expr` (positive
 /// terms reachable from AND chains; OR branches cannot be guaranteed).
-fn collect_guaranteed_fts_terms(expr: &Expr, out: &mut Vec<String>) {
+fn collect_guaranteed_fts_terms(expr: &Expr, out: &mut Vec<FtsTerm>) {
+    let push = |out: &mut Vec<FtsTerm>, term: &str, column: Option<&'static str>| {
+        out.push(FtsTerm {
+            term: term.to_string(),
+            column,
+        });
+    };
     match expr {
         Expr::And(parts) => {
             for part in parts {
@@ -2021,24 +2798,32 @@ fn collect_guaranteed_fts_terms(expr: &Expr, out: &mut Vec<String>) {
         }
         Expr::Or(_) | Expr::Not(_) => {}
         Expr::Filter(filter) => match filter {
-            crate::query::Filter::Text(term)
-            | crate::query::Filter::Phrase(term)
-            | crate::query::Filter::Content(term) => out.push(term.clone()),
+            crate::query::Filter::Text(term) | crate::query::Filter::Phrase(term) => {
+                push(out, term, None);
+            }
+            crate::query::Filter::Name(term) => push(out, term, Some("name")),
+            crate::query::Filter::Tag(term) => push(out, term, Some("tags")),
+            crate::query::Filter::Content(term) => push(out, term, Some("content")),
+            crate::query::Filter::Comment(term) => push(out, term, Some("comment")),
             _ => {}
         },
     }
 }
 
-fn build_fts_query(terms: &[String]) -> Option<String> {
+fn build_fts_query(terms: &[FtsTerm]) -> Option<String> {
     let mut parts = Vec::new();
     for term in terms {
-        let cleaned = term.replace('"', "\"\"");
+        let cleaned = term.term.replace('"', "\"\"");
         if cleaned.trim().is_empty() {
             continue;
         }
         // Keep only terms with at least 3 non-whitespace characters (trigram
         // indexing requirement); shorter terms are checked by the Rust matcher.
-        parts.push(format!("\"{cleaned}\""));
+        let phrase = format!("\"{cleaned}\"");
+        match term.column {
+            Some(column) => parts.push(format!("{{{column}}} : {phrase}")),
+            None => parts.push(phrase),
+        }
     }
     if parts.is_empty() {
         None
@@ -2047,37 +2832,81 @@ fn build_fts_query(terms: &[String]) -> Option<String> {
     }
 }
 
-fn sort_items(
-    rows: &mut [(SearchResultItem, MatchRow, Option<String>)],
-    sort_key: &str,
-    sort_dir: &str,
-) {
-    let descending = sort_dir.eq_ignore_ascii_case("desc");
-    rows.sort_by(|a, b| {
-        let ordering = match sort_key {
-            "modified" => {
-                a.0.modified_ms
-                    .unwrap_or(0)
-                    .cmp(&b.0.modified_ms.unwrap_or(0))
-            }
-            "created" => {
-                a.0.created_ms
-                    .unwrap_or(0)
-                    .cmp(&b.0.created_ms.unwrap_or(0))
-            }
-            "size" => a.0.size.cmp(&b.0.size),
-            "kind" => a.0.kind.cmp(&b.0.kind),
-            "path" => fold(&a.0.folder).cmp(&fold(&b.0.folder)),
-            "tags" => a.0.tags.join(",").cmp(&b.0.tags.join(",")),
-            _ => fold(&a.0.name).cmp(&fold(&b.0.name)),
-        };
-        let ordering = ordering.then_with(|| fold(&a.0.path).cmp(&fold(&b.0.path)));
-        if descending {
-            ordering.reverse()
-        } else {
-            ordering
-        }
-    });
+fn sql_order_by(sort_key: &str, sort_dir: &str) -> Option<String> {
+    let dir = if sort_dir.eq_ignore_ascii_case("desc") {
+        "DESC"
+    } else {
+        "ASC"
+    };
+    let order = match sort_key {
+        "name" => format!("f.name_fold {dir}, f.path_fold {dir}"),
+        "modified" => format!("COALESCE(f.modified_ms, 0) {dir}, f.path_fold {dir}"),
+        "created" => format!("COALESCE(f.created_ms, 0) {dir}, f.path_fold {dir}"),
+        "size" => format!("f.size {dir}, f.path_fold {dir}"),
+        "kind" => format!("f.kind {dir}, f.path_fold {dir}"),
+        _ => return None,
+    };
+    Some(order)
+}
+
+fn result_item_from_row(
+    row: &rusqlite::Row<'_>,
+    content_text: Option<String>,
+    highlight_terms: &[String],
+) -> rusqlite::Result<SearchResultItem> {
+    let path: String = row.get(0)?;
+    let name: String = row.get(1)?;
+    let folder: String = row.get(2)?;
+    let kind: String = row.get(3)?;
+    let extension: String = row.get(4)?;
+    let size: i64 = row.get(5)?;
+    let created_ms: Option<i64> = row.get(6)?;
+    let modified_ms: Option<i64> = row.get(7)?;
+    let metadata_json: String = row.get(8)?;
+    let tags_json: String = row.get(9)?;
+    let comment: String = row.get(10)?;
+    let hidden: i64 = row.get(11)?;
+    let system: i64 = row.get(12)?;
+    let content_indexed: i64 = row.get(13)?;
+    let metadata: serde_json::Value =
+        serde_json::from_str(&metadata_json).unwrap_or(serde_json::Value::Null);
+    let mime = metadata
+        .get("mime")
+        .and_then(|v| v.as_str())
+        .map(ToString::to_string);
+    let kind_label = metadata
+        .get("kindLabel")
+        .and_then(|v| v.as_str())
+        .map(ToString::to_string);
+    let taken_ms = metadata
+        .get("dateTaken")
+        .and_then(|v| v.as_str())
+        .and_then(parse_iso_date_ms)
+        .or(modified_ms);
+    let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+    let snippet = content_text
+        .as_deref()
+        .and_then(|content| make_snippet(content, highlight_terms));
+    Ok(SearchResultItem {
+        path,
+        name,
+        kind,
+        size: size.max(0) as u64,
+        modified_ms,
+        created_ms,
+        extension,
+        kind_label,
+        mime,
+        tags,
+        comment,
+        folder,
+        snippet,
+        hidden: hidden != 0,
+        system: system != 0,
+        content_indexed: content_indexed != 0,
+        indexed: true,
+        taken_ms,
+    })
 }
 
 fn make_snippet(content: &str, terms: &[String]) -> Option<String> {
@@ -2171,4 +3000,39 @@ pub fn parse_iso_date_ms(value: &str) -> Option<i64> {
     let time = time::Time::from_hms(hour, minute, second).ok()?;
     let dt = date.with_time(time).assume_utc();
     Some(dt.unix_timestamp() * 1000)
+}
+
+#[cfg(test)]
+mod path_key_tests {
+    use super::*;
+
+    #[test]
+    fn path_key_normalizes_platform_separators_and_trailing_slashes() {
+        assert_eq!(path_key("/tmp/folder/"), "/tmp/folder");
+        assert_eq!(path_key("/tmp/folder/file.txt"), "/tmp/folder/file.txt");
+        #[cfg(windows)]
+        {
+            assert_eq!(path_key(r"C:\Users\Rajat\Docs\"), "c:/users/rajat/docs");
+            assert_eq!(parent_folder(r"C:\Users\Rajat\Docs"), r"C:\Users\Rajat");
+            assert_eq!(file_name(r"C:\Users\Rajat\Docs"), "Docs");
+        }
+        #[cfg(not(windows))]
+        {
+            // Backslashes are ordinary filename characters on Unix.
+            assert_ne!(path_key("/tmp/a\\b"), path_key("/tmp/a/b"));
+            assert_eq!(path_key("/tmp/a\\b"), "/tmp/a\\b");
+            assert_eq!(parent_folder("/tmp/a\\b"), "/tmp");
+            assert_eq!(file_name("/tmp/a\\b"), "a\\b");
+        }
+    }
+
+    #[test]
+    fn ensure_location_returns_inserted_location_without_panicking() {
+        let index = SearchIndex::open_in_memory();
+        let info = index.ensure_location("/tmp/kestrel-location-test").unwrap();
+        assert_eq!(info.path, "/tmp/kestrel-location-test");
+        // Re-ensuring the same path updates/returns the same entry.
+        let again = index.ensure_location("/tmp/kestrel-location-test").unwrap();
+        assert_eq!(again.path, info.path);
+    }
 }

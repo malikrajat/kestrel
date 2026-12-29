@@ -105,15 +105,17 @@ impl OperationJournal for RecordingJournal {
 #[test]
 fn copies_file_with_progress_journal_and_undo_redo() {
     let temp = tempfile::tempdir().unwrap();
+    let _trash_env = isolate_trash(temp.path());
     let source = temp.path().join("source.txt");
     fs::write(&source, b"hello phase five").unwrap();
     let dest_dir = temp.path().join("dest");
     fs::create_dir_all(&dest_dir).unwrap();
     let journal = Arc::new(RecordingJournal::default());
-    let engine = OperationEngine::new(EngineConfig {
+    let engine = OperationEngine::try_new(EngineConfig {
         journal: Some(journal.clone()),
         ..EngineConfig::default()
-    });
+    })
+    .expect("operation engine");
     let job = engine
         .start_operation(req(OperationKind::Copy, vec![&source], Some(&dest_dir)))
         .unwrap();
@@ -166,7 +168,7 @@ fn copies_folder_tree_preserving_links_and_rejects_cycles() {
     }
     let dest_dir = temp.path().join("dest");
     fs::create_dir_all(&dest_dir).unwrap();
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     let job = engine
         .start_operation(req(OperationKind::Copy, vec![&source_dir], Some(&dest_dir)))
         .unwrap();
@@ -213,7 +215,7 @@ fn moves_files_and_folders_and_undoes_them() {
     fs::write(source_dir.join("sub/file.txt"), b"move me").unwrap();
     let dest_dir = temp.path().join("dest");
     fs::create_dir_all(&dest_dir).unwrap();
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     let job = engine
         .start_operation(req(OperationKind::Move, vec![&source_dir], Some(&dest_dir)))
         .unwrap();
@@ -244,7 +246,7 @@ fn resolves_conflicts_skip_keepboth_replace_and_apply_to_all() {
     let temp = tempfile::tempdir().unwrap();
     let dest = temp.path().join("dest");
     fs::create_dir_all(&dest).unwrap();
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     // Two files with conflicting names.
     let a = temp.path().join("a.txt");
     let b = temp.path().join("b.txt");
@@ -341,7 +343,7 @@ fn merges_folders_and_resolves_inner_conflicts() {
     fs::write(source.join("shared/only-source.txt"), b"only").unwrap();
     fs::write(merged.join("shared/conflict.txt"), b"dest-conflict").unwrap();
     fs::write(merged.join("existing.txt"), b"existing").unwrap();
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     let job = engine
         .start_operation(req(OperationKind::Copy, vec![&source], Some(&dest_root)))
         .unwrap();
@@ -401,7 +403,7 @@ fn overwrites_case_only_name_without_losing_content() {
     let dest = temp.path().join("dest");
     fs::create_dir_all(&dest).unwrap();
     fs::write(&source, b"lower").unwrap();
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     let job = engine
         .start_operation(req(OperationKind::Copy, vec![&source], Some(&dest)))
         .unwrap();
@@ -473,10 +475,11 @@ fn fault_injection_auto_retries_sharing_violations_then_prompts_and_skips() {
         failures: AtomicUsize::new(2),
         calls: AtomicUsize::new(0),
     });
-    let engine = OperationEngine::new(EngineConfig {
+    let engine = OperationEngine::try_new(EngineConfig {
         fault_injector: Some(injector.clone()),
         ..EngineConfig::default()
-    });
+    })
+    .expect("operation engine");
     let job = engine
         .start_operation(req(OperationKind::Copy, vec![&source], Some(&dest)))
         .unwrap();
@@ -495,10 +498,11 @@ fn fault_injection_auto_retries_sharing_violations_then_prompts_and_skips() {
             ))
         }
     }
-    let engine2 = OperationEngine::new(EngineConfig {
+    let engine2 = OperationEngine::try_new(EngineConfig {
         fault_injector: Some(Arc::new(DiskFullInjector)),
         ..EngineConfig::default()
-    });
+    })
+    .expect("operation engine");
     fs::write(&source, b"newdata").unwrap();
     let dest_full = temp.path().join("dest-full");
     fs::create_dir_all(&dest_full).unwrap();
@@ -615,11 +619,12 @@ fn elevates_access_denied_error_and_retries_failed_with_admin() {
     let elevation = Arc::new(MockElevation {
         calls: AtomicUsize::new(0),
     });
-    let engine = OperationEngine::new(EngineConfig {
+    let engine = OperationEngine::try_new(EngineConfig {
         elevation: Some(elevation.clone()),
         fault_injector: Some(Arc::new(DeniedOnce(AtomicUsize::new(0)))),
         ..EngineConfig::default()
-    });
+    })
+    .expect("operation engine");
     let job = engine
         .start_operation(req(OperationKind::Copy, vec![&source], Some(&dest)))
         .unwrap();
@@ -666,10 +671,11 @@ fn pause_resume_and_cancel_large_multi_file_copy() {
     }
     let dest_pause = temp.path().join("dest-pause");
     fs::create_dir_all(&dest_pause).unwrap();
-    let engine = OperationEngine::new(EngineConfig {
+    let engine = OperationEngine::try_new(EngineConfig {
         fault_injector: Some(Arc::new(SlowInjector)),
         ..EngineConfig::default()
-    });
+    })
+    .expect("operation engine");
     let job = engine
         .start_operation(req(
             OperationKind::Copy,
@@ -771,11 +777,12 @@ fn elevated_job_runner_and_retry_failed_elevated() {
     fs::write(&source, b"protected").unwrap();
     let dest = temp.path().join("dest");
     fs::create_dir_all(&dest).unwrap();
-    let engine = OperationEngine::new(EngineConfig {
+    let engine = OperationEngine::try_new(EngineConfig {
         fault_injector: Some(Arc::new(AlwaysDenied)),
         elevation: Some(Arc::new(CopyElevation)),
         ..EngineConfig::default()
-    });
+    })
+    .expect("operation engine");
     let job = engine
         .start_operation(req(OperationKind::Copy, vec![&source], Some(&dest)))
         .unwrap();
@@ -802,11 +809,12 @@ fn elevated_job_runner_and_retry_failed_elevated() {
 
 // ---- Trash / restore / permanent delete -----------------------------------
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 static TRASH_ENV_LOCK: Mutex<()> = Mutex::new(());
 
 struct TrashEnvGuard {
     old_data_home: Option<std::ffi::OsString>,
+    old_home: Option<std::ffi::OsString>,
     _lock: Option<parking_lot::MutexGuard<'static, ()>>,
 }
 
@@ -815,6 +823,10 @@ impl Drop for TrashEnvGuard {
         match &self.old_data_home {
             Some(value) => std::env::set_var("XDG_DATA_HOME", value),
             None => std::env::remove_var("XDG_DATA_HOME"),
+        }
+        match &self.old_home {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
         }
     }
 }
@@ -829,14 +841,29 @@ fn isolate_trash(temp: &Path) -> TrashEnvGuard {
         std::env::set_var("XDG_DATA_HOME", &data_home);
         TrashEnvGuard {
             old_data_home,
+            old_home: None,
             _lock: Some(lock),
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        let lock = TRASH_ENV_LOCK.lock();
+        let old_home = std::env::var_os("HOME");
+        let home = temp.join("home");
+        fs::create_dir_all(&home).unwrap();
+        std::env::set_var("HOME", &home);
+        TrashEnvGuard {
+            old_data_home: None,
+            old_home,
+            _lock: Some(lock),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = temp;
         TrashEnvGuard {
             old_data_home: None,
+            old_home: None,
             _lock: None,
         }
     }
@@ -848,7 +875,7 @@ fn trash_restore_conflict_and_permanent_delete_round_trip() {
     let _guard = isolate_trash(temp.path());
     let source = temp.path().join("trash-me.txt");
     fs::write(&source, b"trash content").unwrap();
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     let job = engine
         .start_operation(req(OperationKind::Trash, vec![&source], None))
         .unwrap();
@@ -966,13 +993,49 @@ fn trash_restore_conflict_and_permanent_delete_round_trip() {
 }
 
 #[test]
+fn undo_trash_restore_with_replace_keeps_restored_item() {
+    let temp = tempfile::tempdir().unwrap();
+    let _guard = isolate_trash(temp.path());
+    let source = temp.path().join("undo-restore-conflict.txt");
+    fs::write(&source, b"trashed original").unwrap();
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
+    let job = engine
+        .start_operation(req(OperationKind::Trash, vec![&source], None))
+        .unwrap();
+    let done = wait_terminal(&engine, &job.id);
+    assert_eq!(done.status, JobStatus::Completed, "{done:?}");
+    assert!(!source.exists());
+
+    // Undoing the Trash operation restores the item; another file now occupies
+    // the original path, so the undo prompts for a conflict and we choose Replace.
+    fs::write(&source, b"replacement content").unwrap();
+    let undo_job = engine.undo().unwrap();
+    let waiting = wait_until(&engine, &undo_job.id, |job| job.pending_conflict.is_some());
+    let conflict = waiting.pending_conflict.expect("conflict prompt expected");
+    engine
+        .resolve_conflict(
+            &undo_job.id,
+            ConflictResolution {
+                conflict_id: conflict.id,
+                action: ConflictAction::Replace,
+                apply_to_all: false,
+            },
+        )
+        .unwrap();
+    let undone = wait_terminal(&engine, &undo_job.id);
+    assert_eq!(undone.status, JobStatus::Completed, "{undone:?}");
+    assert!(source.exists(), "restored item must not be deleted");
+    assert_eq!(fs::read(&source).unwrap(), b"trashed original");
+}
+
+#[test]
 fn permanent_delete_removes_trees_and_empty_trash_works() {
     let temp = tempfile::tempdir().unwrap();
     let _guard = isolate_trash(temp.path());
     let tree = temp.path().join("delete-tree");
     fs::create_dir_all(tree.join("sub")).unwrap();
     fs::write(tree.join("sub/x.txt"), b"x").unwrap();
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     let job = engine
         .start_operation(req(OperationKind::Delete, vec![&tree], None))
         .unwrap();
@@ -1054,7 +1117,7 @@ fn auto_purge_removes_only_expired_entries() {
     // Pure helper test using a synthetic expired entry on isolated trash.
     let temp = tempfile::tempdir().unwrap();
     let _guard = isolate_trash(temp.path());
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     let old_file = temp.path().join("old.txt");
     fs::write(&old_file, b"old").unwrap();
     let job = engine
@@ -1145,7 +1208,7 @@ fn phase6_req(
 fn creates_folder_text_and_template_items_with_validation_and_undo() {
     let temp = tempfile::tempdir().unwrap();
     let _guard = isolate_trash(temp.path());
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     let root = temp.path();
 
     // Folder creation + undo (trash) + redo (restore from trash).
@@ -1266,7 +1329,7 @@ fn creates_folder_text_and_template_items_with_validation_and_undo() {
 fn renames_items_with_validation_and_undo_redo() {
     let temp = tempfile::tempdir().unwrap();
     let _guard = isolate_trash(temp.path());
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     let root = temp.path();
     let source = root.join("report.txt");
     fs::write(&source, b"rename body").unwrap();
@@ -1374,7 +1437,7 @@ fn renames_items_with_validation_and_undo_redo() {
 fn duplicates_files_and_folders_with_finder_naming_and_undo_redo() {
     let temp = tempfile::tempdir().unwrap();
     let _guard = isolate_trash(temp.path());
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     let root = temp.path();
     let source = root.join("report.txt");
     fs::write(&source, b"duplicate me").unwrap();
@@ -1458,7 +1521,7 @@ fn duplicates_files_and_folders_with_finder_naming_and_undo_redo() {
 fn new_folder_with_items_is_a_single_undoable_operation() {
     let temp = tempfile::tempdir().unwrap();
     let _guard = isolate_trash(temp.path());
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     let root = temp.path();
     let one = root.join("one.txt");
     let two = root.join("two.txt");
@@ -1539,7 +1602,7 @@ fn new_folder_with_items_is_a_single_undoable_operation() {
 fn creates_builtin_new_menu_templates() {
     let temp = tempfile::tempdir().unwrap();
     let _guard = isolate_trash(temp.path());
-    let engine = OperationEngine::new(EngineConfig::default());
+    let engine = OperationEngine::try_new(EngineConfig::default()).expect("operation engine");
     let root = temp.path();
 
     let cases: [(&str, &str, &[u8], &[&str]); 5] = [

@@ -2,6 +2,7 @@
 // Menus, toolbar, shortcuts and context menus derive enabled/visible/checked
 // from this single evaluator so parity gaps stay visible in tests.
 
+import type { MessageKey } from "@/i18n";
 import type { EntryKind, TabProvider, ViewMode } from "@/lib/ipc/types";
 
 export type ActionId =
@@ -70,19 +71,40 @@ export interface ActionContext {
   canRedo?: boolean;
   /** Phase 7 preview setting toggle (Quick Look enabled). */
   quickLookEnabled?: boolean;
+  /** Phase 15: the active volume session has confirmed write access. */
+  volumeWritable?: boolean;
 }
 
 export interface ActionState {
   enabled: boolean;
   visible: boolean;
   checked?: boolean;
-  reason?: string;
+  reason?: MessageKey;
 }
 
 const READ_ONLY = "browser.reason.readOnlyProvider";
+const VOLUME_READ_ONLY = "browser.reason.volumeReadOnly";
+const VOLUME_UNSUPPORTED = "browser.reason.volumeUnsupported";
+const VOLUME_CUT_UNSUPPORTED = "browser.reason.volumeCutUnsupported";
 
 function isLocalWritable(ctx: ActionContext): boolean {
   return ctx.provider === "local" && !ctx.readOnly;
+}
+
+function isVolume(ctx: ActionContext): boolean {
+  return ctx.provider === "volume";
+}
+
+function isVolumeWritable(ctx: ActionContext): boolean {
+  return ctx.provider === "volume" && ctx.volumeWritable === true;
+}
+
+function isWritableFolder(ctx: ActionContext): boolean {
+  return isLocalWritable(ctx) || isVolumeWritable(ctx);
+}
+
+function volumeDisabledReason(ctx: ActionContext): MessageKey {
+  return isVolumeWritable(ctx) ? VOLUME_UNSUPPORTED : VOLUME_READ_ONLY;
 }
 
 /** Providers whose entries are real local files/folders (search results,
@@ -112,11 +134,18 @@ export function getActionState(action: ActionId, ctx: ActionContext): ActionStat
     case "openInNewWindow":
       return { enabled: ctx.hasSelection, visible: true };
     case "rename":
-      if (!isLocalWritable(ctx)) {
-        return { enabled: false, visible: true, reason: READ_ONLY };
+      if (!isWritableFolder(ctx)) {
+        return {
+          enabled: false,
+          visible: true,
+          reason: isVolume(ctx) ? VOLUME_READ_ONLY : READ_ONLY,
+        };
       }
       return { enabled: ctx.hasSelection && ctx.selectionCount === 1, visible: true };
     case "properties":
+      if (isVolume(ctx)) {
+        return { enabled: false, visible: true, reason: VOLUME_UNSUPPORTED };
+      }
       if (ctx.provider === "trash" || ctx.provider === "home" || ctx.provider === "recents") {
         return { enabled: false, visible: true, reason: READ_ONLY };
       }
@@ -125,21 +154,34 @@ export function getActionState(action: ActionId, ctx: ActionContext): ActionStat
         visible: true,
       };
     case "newFolder":
-      if (!isLocalWritable(ctx)) {
-        return { enabled: false, visible: true, reason: READ_ONLY };
+      if (!isWritableFolder(ctx)) {
+        return {
+          enabled: false,
+          visible: true,
+          reason: isVolume(ctx) ? VOLUME_READ_ONLY : READ_ONLY,
+        };
       }
       return { enabled: true, visible: true };
     case "newFolderWithItems":
+      if (isVolume(ctx)) {
+        return { enabled: false, visible: true, reason: volumeDisabledReason(ctx) };
+      }
       if (!isLocalWritable(ctx)) {
         return { enabled: false, visible: true, reason: READ_ONLY };
       }
       return { enabled: ctx.hasSelection && ctx.selectionCount > 0, visible: true };
     case "duplicate":
+      if (isVolume(ctx)) {
+        return { enabled: false, visible: true, reason: volumeDisabledReason(ctx) };
+      }
       if (!isLocalWritable(ctx)) {
         return { enabled: false, visible: true, reason: READ_ONLY };
       }
       return { enabled: ctx.hasSelection && ctx.selectionCount > 0, visible: true };
     case "makeAlias":
+      if (isVolume(ctx)) {
+        return { enabled: false, visible: true, reason: volumeDisabledReason(ctx) };
+      }
       if (!isLocalWritable(ctx)) {
         return { enabled: false, visible: true, reason: READ_ONLY };
       }
@@ -157,6 +199,9 @@ export function getActionState(action: ActionId, ctx: ActionContext): ActionStat
         visible: true,
       };
     case "compress":
+      if (isVolume(ctx)) {
+        return { enabled: false, visible: true, reason: volumeDisabledReason(ctx) };
+      }
       if (ctx.provider !== "local" && !isRealFileProvider(ctx.provider)) {
         return { enabled: false, visible: true, reason: READ_ONLY };
       }
@@ -170,16 +215,30 @@ export function getActionState(action: ActionId, ctx: ActionContext): ActionStat
       }
       return { enabled: true, visible: true };
     case "tag":
+      if (isVolume(ctx)) {
+        return { enabled: false, visible: true, reason: volumeDisabledReason(ctx) };
+      }
       if (ctx.provider === "trash" || ctx.provider === "home" || ctx.provider === "recents") {
         return { enabled: false, visible: true, reason: READ_ONLY };
       }
       return { enabled: ctx.hasSelection && ctx.selectionCount > 0, visible: true };
     case "moveToTrash":
+      if (isVolume(ctx)) {
+        // Volumes have no Trash; permanent deletion is the explicit action.
+        return { enabled: false, visible: true, reason: VOLUME_UNSUPPORTED };
+      }
       if (!canActOnRealFiles(ctx)) {
         return { enabled: false, visible: true, reason: READ_ONLY };
       }
       return { enabled: ctx.hasSelection, visible: true };
     case "permanentDelete":
+      if (isVolume(ctx)) {
+        return {
+          enabled: ctx.hasSelection && isVolumeWritable(ctx),
+          visible: true,
+          reason: VOLUME_READ_ONLY,
+        };
+      }
       if (!canActOnRealFiles(ctx)) {
         return { enabled: false, visible: true, reason: READ_ONLY };
       }
@@ -204,6 +263,13 @@ export function getActionState(action: ActionId, ctx: ActionContext): ActionStat
     case "redo":
       return { enabled: ctx.canRedo === true, visible: true };
     case "cut":
+      if (isVolume(ctx)) {
+        return {
+          enabled: false,
+          visible: true,
+          reason: isVolumeWritable(ctx) ? VOLUME_CUT_UNSUPPORTED : VOLUME_READ_ONLY,
+        };
+      }
       if (!canActOnRealFiles(ctx)) {
         return { enabled: false, visible: true, reason: READ_ONLY };
       }
@@ -213,12 +279,18 @@ export function getActionState(action: ActionId, ctx: ActionContext): ActionStat
         enabled:
           ctx.hasSelection &&
           ctx.selectionCount > 0 &&
-          ((isRealFileProvider(ctx.provider) && !ctx.readOnly) || ctx.provider === "archive"),
+          ((isRealFileProvider(ctx.provider) && !ctx.readOnly) ||
+            ctx.provider === "archive" ||
+            ctx.provider === "volume"),
         visible: true,
       };
     case "paste":
-      if (!isLocalWritable(ctx)) {
-        return { enabled: false, visible: true, reason: READ_ONLY };
+      if (!isWritableFolder(ctx)) {
+        return {
+          enabled: false,
+          visible: true,
+          reason: isVolume(ctx) ? VOLUME_READ_ONLY : READ_ONLY,
+        };
       }
       return {
         enabled: Boolean(ctx.clipboardHasFiles),
@@ -226,28 +298,47 @@ export function getActionState(action: ActionId, ctx: ActionContext): ActionStat
       };
     case "pasteShortcut":
       if (!isLocalWritable(ctx)) {
-        return { enabled: false, visible: true, reason: READ_ONLY };
+        return {
+          enabled: false,
+          visible: true,
+          reason: isVolume(ctx) ? volumeDisabledReason(ctx) : READ_ONLY,
+        };
       }
       return { enabled: Boolean(ctx.clipboardHasFiles), visible: true };
     case "copyPath":
+      if (isVolume(ctx)) {
+        return { enabled: false, visible: true, reason: VOLUME_UNSUPPORTED };
+      }
       return { enabled: ctx.hasSelection || Boolean(ctx.locationPath), visible: true };
     case "copyName":
+      if (isVolume(ctx)) {
+        return { enabled: false, visible: true, reason: VOLUME_UNSUPPORTED };
+      }
       if (!isRealFileProvider(ctx.provider)) {
         return { enabled: false, visible: true, reason: READ_ONLY };
       }
       return { enabled: ctx.hasSelection && ctx.selectionCount > 0, visible: true };
     case "copyFolderPath":
+      if (isVolume(ctx)) {
+        return { enabled: false, visible: true, reason: VOLUME_UNSUPPORTED };
+      }
       return { enabled: ctx.provider === "local" && Boolean(ctx.locationPath), visible: true };
     case "selectAll":
       return {
         enabled:
-          isRealFileProvider(ctx.provider) || ctx.provider === "home" || ctx.provider === "recents",
+          isRealFileProvider(ctx.provider) ||
+          ctx.provider === "home" ||
+          ctx.provider === "recents" ||
+          ctx.provider === "volume",
         visible: true,
       };
     case "selectNone":
       return { enabled: ctx.hasSelection, visible: true };
     case "invertSelection":
-      return { enabled: isRealFileProvider(ctx.provider), visible: true };
+      return {
+        enabled: isRealFileProvider(ctx.provider) || ctx.provider === "volume",
+        visible: true,
+      };
     case "refresh":
       return { enabled: Boolean(ctx.locationPath) || ctx.provider !== "home", visible: true };
     case "quickLook":
@@ -265,6 +356,9 @@ export function getActionState(action: ActionId, ctx: ActionContext): ActionStat
     case "rotateLeft":
     case "rotateRight":
     case "saveRotatedCopy":
+      if (isVolume(ctx)) {
+        return { enabled: false, visible: true, reason: volumeDisabledReason(ctx) };
+      }
       if (ctx.provider === "trash" || ctx.provider === "home" || ctx.provider === "recents") {
         return { enabled: false, visible: true, reason: READ_ONLY };
       }
@@ -277,6 +371,9 @@ export function getActionState(action: ActionId, ctx: ActionContext): ActionStat
         visible: true,
       };
     case "pinFavorite":
+      if (isVolume(ctx)) {
+        return { enabled: false, visible: false, reason: VOLUME_UNSUPPORTED };
+      }
       return {
         enabled: Boolean(ctx.hasSelection) && ctx.contextTargetKind !== null,
         visible: !ctx.isFavorite,
@@ -292,38 +389,15 @@ export function getActionState(action: ActionId, ctx: ActionContext): ActionStat
       };
     case "goUp":
       return {
-        enabled: ctx.provider === "local" || ctx.provider === "archive",
+        enabled:
+          ctx.provider === "local" || ctx.provider === "archive" || ctx.provider === "volume",
         visible: true,
       };
     case "editPath":
       return {
-        enabled: ctx.provider === "local" || ctx.provider === "archive",
+        enabled:
+          ctx.provider === "local" || ctx.provider === "archive" || ctx.provider === "volume",
         visible: true,
       };
   }
-}
-
-/** Simple guard used by commands that act on the active view. */
-export function isActionEnabled(action: ActionId, ctx: ActionContext): boolean {
-  return getActionState(action, ctx).enabled;
-}
-
-export function actionContextFromTab(
-  tab:
-    | {
-        selection: string[];
-        location: { provider: string; path: string };
-      }
-    | null
-    | undefined,
-  extra: Partial<ActionContext> = {},
-): ActionContext {
-  return {
-    hasSelection: Boolean(tab && tab.selection.length > 0),
-    selectionCount: tab?.selection.length ?? 0,
-    provider: tab?.location.provider ?? "home",
-    locationPath: tab?.location.path ?? "",
-    clipboardHasFiles: false,
-    ...extra,
-  };
 }

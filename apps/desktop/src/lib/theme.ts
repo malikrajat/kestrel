@@ -6,10 +6,6 @@ export function setSystemAccent(color: string | null): void {
   systemAccent = color && /^#[0-9a-fA-F]{6}$/.test(color) ? color : null;
 }
 
-export function getSystemAccent(): string | null {
-  return systemAccent;
-}
-
 export function systemPrefersDark(): boolean {
   return typeof window !== "undefined" && typeof window.matchMedia === "function"
     ? window.matchMedia("(prefers-color-scheme: dark)").matches

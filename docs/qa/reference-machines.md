@@ -10,12 +10,14 @@
 | Fedora Workstation (current + previous) | 1 | Fully supported | Wayland first, X11 supported |
 | Debian stable, Arch, openSUSE Tumbleweed | 2 | Community-tested | AppImage fallback; dependencies documented |
 | Linux Arm64 | 3 | Not guaranteed for v1.0 | Source builds only unless promoted |
-| macOS / iOS / Android / Windows 10 | — | Not supported | Never build or test macOS; no Apple frameworks |
+| macOS 11+ (Apple Silicon + Intel universal) | 1 | Fully supported (universal build) | `pnpm dist:mac` universal `.app` + `.dmg`; native platform crate `kestrel-platform-macos`; real-Mac hardware QA listed in `docs/qa/macos-verification.md` |
+| iOS / Android / Windows 10 | — | Not supported | Desktop file manager only |
 
 ## File systems in scope for v1.0 testing
 
 - Windows: NTFS (primary), ReFS (basic), exFAT, FAT32, SMB/UNC.
 - Linux: ext4, btrfs, XFS, exFAT, FAT32, SMB via GVFS.
+- macOS: APFS, HFS+, exFAT, FAT32, SMB/AFP/NFS via Finder mount (diskutil/hdiutil).
 - WSL paths (`\\wsl.localhost\...`): covered in Phase 9.
 
 ## Test reference machines

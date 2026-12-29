@@ -284,6 +284,13 @@ const SVG_CANONICAL: Record<string, string> = {
   radialgradient: "radialGradient",
   clippath: "clipPath",
 };
+const SVG_ATTR_CANONICAL: Record<string, string> = {
+  viewbox: "viewBox",
+  preserveaspectratio: "preserveAspectRatio",
+  gradientunits: "gradientUnits",
+  gradienttransform: "gradientTransform",
+  patternunits: "patternUnits",
+};
 const SVG_DROPPED_CONTENT = new Set([
   "script",
   "foreignobject",
@@ -344,7 +351,7 @@ function serializeSvgNode(node: Node): string {
     const lower = attr.name.toLowerCase();
     if (!SVG_ALLOWED_ATTRS.has(lower)) continue;
     if (!isSafeSvgValue(lower, attr.value)) continue;
-    attrs.push(`${lower}="${escapeHtml(attr.value)}"`);
+    attrs.push(`${SVG_ATTR_CANONICAL[lower] ?? lower}="${escapeHtml(attr.value)}"`);
   }
   if (rawName === "svg") {
     attrs.unshift('xmlns="http://www.w3.org/2000/svg"');

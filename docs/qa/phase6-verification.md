@@ -64,7 +64,7 @@ Frontend:
 - `lib/actions.ts`, `stores/drag.ts`: enablement for rename/properties/new/template/duplicate/tag;
   dropping items on sidebar tags assigns the tag.
 - Components:
-  - `InlineRenameOverlay` (anchors to labels across all seven views), `TagChecklist` +
+  - `InlineRenameOverlay` (anchors to labels across all eight views), `TagChecklist` +
     `EntryTagDots`, `TagEditorDialog` (assign/create/rename/recolor/delete/undo/export/import),
     `GetInfoDialog` (General, Name & Extension, Tags, Comments, Metadata, Permissions/Security +
     native bridges, Sharing/Previous Versions/History bridges, Open With, Preview/Icon, Customize
@@ -171,8 +171,9 @@ tests, Vitest/Playwright and the earlier Phase 4/5 runs.
 - Real UAC elevation/clipboard session availability and interactive Linux WebView flows remain
   environment-dependent; interactive Linux UI behavior is covered by Chromium mock-IPC Playwright
   + Rust/platform tests.
-- Remote GitHub Actions run still pending push (no remote configured); every CI step was
-  reproduced locally on Windows 11 and WSL2 Ubuntu 24.04.
+- Local CI reproduction passed; remote GitHub Actions has not yet validated the current uncommitted
+  working tree (history through 1.7.0 is on origin/main); every CI step was reproduced locally on Windows 11
+  and WSL2 Ubuntu 24.04.
 - Quiet notifications: errors (danger alerts) still surface as required for failure feedback;
   routine completion/copy/move/delete/tag notifications are intentionally suppressed per owner
   request.

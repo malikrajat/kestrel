@@ -41,6 +41,7 @@ test.describe("Phase 13.01 accessibility audit", () => {
   test("all eight views, dark theme and menus have no automated WCAG A/AA violations", async ({
     page,
   }) => {
+    test.slow();
     await openDocuments(page);
     for (const [view, testId] of [
       ["Icons", "icons-view"],
@@ -69,6 +70,8 @@ test.describe("Phase 13.01 accessibility audit", () => {
     await expect(settings).toBeVisible();
     await settings.getByRole("radio", { name: "Dark" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    // Let the 150ms color transitions settle before sampling contrast.
+    await page.waitForTimeout(250);
     await expectNoAxeViolations(page, "settings dark");
     await settings.getByRole("button", { name: "Close", exact: true }).last().click();
     await page

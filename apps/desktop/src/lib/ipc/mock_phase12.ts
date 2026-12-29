@@ -140,8 +140,8 @@ function completeJobLater(jobId: string): void {
       current.paused = false;
     });
   }, 35);
-  if (typeof timer === "object" && timer && "unref" in timer) {
-    (timer as unknown as { unref?: () => void }).unref?.();
+  if (typeof timer === "object" && timer && "unref" in timer && typeof timer.unref === "function") {
+    timer.unref();
   }
 }
 

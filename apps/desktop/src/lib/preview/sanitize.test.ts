@@ -125,6 +125,15 @@ describe("Phase 7 preview sanitization (items 7.02/7.08)", () => {
     expect(decodeURIComponent(encoded)).toContain("Safe label");
   });
 
+  it("preserves canonical SVG attribute casing", () => {
+    const clean = sanitizeSvg(
+      '<svg viewBox="0 0 10 10" preserveAspectRatio="xMidYMid meet"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse"><stop offset="0"/></linearGradient></defs><rect width="1" height="1"/></svg>',
+    );
+    expect(clean).toContain('viewBox="0 0 10 10"');
+    expect(clean).toContain('preserveAspectRatio="xMidYMid meet"');
+    expect(clean).toContain('gradientUnits="userSpaceOnUse"');
+  });
+
   it("renders Markdown safely: raw HTML escaped, remote images inert, dangerous links stripped", () => {
     const markdown = [
       "# Heading",

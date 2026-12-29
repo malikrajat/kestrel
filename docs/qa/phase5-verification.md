@@ -178,5 +178,5 @@ real drag-move, right-drag copy, spring-loading + Esc and Columns Back selection
   (setting default off) and hooks are test-covered. Taskbar/launcher progress is wired through Tauri's
   `set_progress_bar`; OS notification delivery depends on the desktop notification service
   (Windows toast / `notify-send`).
-- Remote GitHub Actions run still pending push (no remote configured); every CI step was reproduced
+- Local CI reproduction passed; remote GitHub Actions has not yet validated the current uncommitted working tree; every CI step was reproduced
   locally on Windows 11 and WSL2 Ubuntu 24.04.

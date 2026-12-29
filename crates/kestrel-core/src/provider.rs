@@ -48,6 +48,31 @@ impl Capabilities {
         }
     }
 
+    /// A writable raw/filesystem volume exposed through the in-app volume
+    /// provider: same actions as a local folder except there is no OS Trash
+    /// (permanent delete requires a separate confirmation), no OS watcher and
+    /// no host-only tagging.
+    pub fn volume_writable() -> Self {
+        Self {
+            can_read: true,
+            can_write: true,
+            can_create: true,
+            can_rename: true,
+            can_delete: true,
+            can_trash: false,
+            can_restore: false,
+            can_watch: false,
+            can_copy_in: true,
+            can_copy_out: true,
+            can_move_in: true,
+            can_move_out: true,
+            can_drop_in: true,
+            can_drop_out: true,
+            can_tag: false,
+            can_preview: true,
+        }
+    }
+
     /// A normal, fully writable local folder in Phase 2+.
     pub fn local_full() -> Self {
         Self {
@@ -163,6 +188,9 @@ mod tests {
         assert!(!read_only.can_write && !read_only.can_paste());
         let full = Capabilities::local_full();
         assert!(full.can_write && full.can_trash && full.can_watch);
+        let volume = Capabilities::volume_writable();
+        assert!(volume.can_read && volume.can_write && volume.can_copy_in);
+        assert!(!volume.can_trash && !volume.can_watch && !volume.can_tag);
         assert!(!Capabilities::none().can_read);
     }
 

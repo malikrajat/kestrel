@@ -398,6 +398,16 @@ pub fn build_document(
     }
 }
 
+/// Size guard that cannot be bypassed by missing file metadata: falls back to
+/// stat'ing the file when `doc.size` is unknown.
+pub(crate) fn exceeds_size_limit(path: &Path, doc: &PreviewDocument, limit: u64) -> bool {
+    let total = doc
+        .size
+        .or_else(|| fs::metadata(path).ok().map(|meta| meta.len()))
+        .unwrap_or(0);
+    total > limit
+}
+
 fn image_preview(path: &Path, doc: &mut PreviewDocument) -> PreviewDocument {
     let ext = extension_of(path);
     let mime = doc
@@ -416,8 +426,7 @@ fn image_preview(path: &Path, doc: &mut PreviewDocument) -> PreviewDocument {
             ..doc.clone()
         };
     }
-    let total = doc.size.unwrap_or(0);
-    if total > MAX_IMAGE_BYTES {
+    if exceeds_size_limit(path, doc, MAX_IMAGE_BYTES) {
         return PreviewDocument {
             status: PreviewStatus::TooLarge,
             message: Some("This image is too large to preview safely.".into()),
@@ -596,8 +605,7 @@ fn image_preview(path: &Path, doc: &mut PreviewDocument) -> PreviewDocument {
 }
 
 fn svg_preview(path: &Path, doc: &mut PreviewDocument) -> PreviewDocument {
-    let total = doc.size.unwrap_or(0);
-    if total > MAX_SVG_BYTES {
+    if exceeds_size_limit(path, doc, MAX_SVG_BYTES) {
         return PreviewDocument {
             status: PreviewStatus::TooLarge,
             message: Some("This SVG file is too large to preview safely.".into()),
@@ -642,8 +650,7 @@ fn svg_preview(path: &Path, doc: &mut PreviewDocument) -> PreviewDocument {
 }
 
 fn pdf_preview(path: &Path, doc: &mut PreviewDocument) -> PreviewDocument {
-    let total = doc.size.unwrap_or(0);
-    if total > MAX_PDF_BYTES {
+    if exceeds_size_limit(path, doc, MAX_PDF_BYTES) {
         return PreviewDocument {
             status: PreviewStatus::TooLarge,
             message: Some("This PDF is too large to preview safely.".into()),
@@ -689,8 +696,8 @@ fn pdf_preview(path: &Path, doc: &mut PreviewDocument) -> PreviewDocument {
     out
 }
 
-fn media_limit_check(doc: &PreviewDocument) -> Option<PreviewDocument> {
-    if doc.size.unwrap_or(0) > MAX_MEDIA_BYTES {
+fn media_limit_check(path: &Path, doc: &PreviewDocument) -> Option<PreviewDocument> {
+    if exceeds_size_limit(path, doc, MAX_MEDIA_BYTES) {
         return Some(PreviewDocument {
             status: PreviewStatus::TooLarge,
             message: Some("This media file is too large for the built-in preview. Open it in the default app instead.".into()),
@@ -701,7 +708,7 @@ fn media_limit_check(doc: &PreviewDocument) -> Option<PreviewDocument> {
 }
 
 fn audio_preview(path: &Path, doc: &mut PreviewDocument) -> PreviewDocument {
-    if let Some(card) = media_limit_check(doc) {
+    if let Some(card) = media_limit_check(path, doc) {
         return card;
     }
     let ext = extension_of(path);
@@ -747,7 +754,7 @@ fn video_preview(path: &Path, doc: &mut PreviewDocument) -> PreviewDocument {
             ..doc.clone()
         };
     }
-    if let Some(card) = media_limit_check(doc) {
+    if let Some(card) = media_limit_check(path, doc) {
         return card;
     }
     let mime = match ext.as_str() {

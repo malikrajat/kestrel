@@ -2,7 +2,9 @@
 //! watcher-driven incremental updates, indexed + live search execution,
 //! Smart Folders, recent searches and the Gallery hub data model.
 
-use crate::content_store::{identity_for_path, path_key as content_path_key, ContentStore};
+use crate::content_store::{
+    identity_for_path, path_key as content_path_key, ContentStore, MetadataCacheEntry,
+};
 use crate::settings_store::SettingsStore;
 use kestrel_core::{standard_locations, AppPaths, KestrelError, Settings};
 use kestrel_metadata::{extract_file, ExtractedMetadata};
@@ -330,7 +332,14 @@ impl SearchService {
         *self.app.write() = Some(app);
         self.handle_settings_changed();
         let settings = self.store.get();
-        if settings.search.index_locations_enabled {
+        // A fresh install with no indexed locations must stay completely idle:
+        // no worker, watcher or reconcile thread until a location is added.
+        let has_enabled_locations = self
+            .index
+            .locations()
+            .iter()
+            .any(|location| location.enabled);
+        if settings.search.index_locations_enabled && has_enabled_locations {
             self.install_watchers();
             self.request_reindex(None, false);
             // Only keep the periodic reconcile thread alive when indexing is
@@ -730,8 +739,12 @@ impl SearchService {
             };
             if path.exists() {
                 if path.is_dir() {
-                    let enrich =
-                        make_crawl_enrich(Arc::clone(&self.content), Arc::clone(&snapshot));
+                    let pending_metadata = Arc::new(Mutex::new(Vec::new()));
+                    let enrich = make_crawl_enrich(
+                        Arc::clone(&self.content),
+                        Arc::clone(&snapshot),
+                        Some(Arc::clone(&pending_metadata)),
+                    );
                     let no_progress = |_progress: kestrel_search::CrawlProgress| {};
                     let no_cancel = || false;
                     let callbacks = CrawlCallbacks {
@@ -746,6 +759,7 @@ impl SearchService {
                         Some(&self.paths),
                     );
                     let outcome = crawl_and_index(&self.index, &options, &callbacks);
+                    flush_pending_metadata(&self.content, &pending_metadata);
                     if outcome.indexed > 0 {
                         changed_paths.push(raw.clone());
                     }
@@ -875,7 +889,7 @@ impl SearchService {
         highlight_terms: &[String],
     ) -> Result<SearchResponse, KestrelError> {
         let ctx = EvalContext::now();
-        let locations = self.index.locations();
+        let locations = self.index.locations_lite();
         let mut indexed_roots: Vec<ScopeRoot> = Vec::new();
         let mut live_roots: Vec<ScopeRoot> = Vec::new();
         let mut all_indexed = request.all_indexed;
@@ -899,15 +913,14 @@ impl SearchService {
         let mut warnings: Vec<String> = Vec::new();
         let mut items: Vec<SearchResultItem> = Vec::new();
         let mut total = 0usize;
+        let mut indexed_scanned = 0u64;
         let mut scanned = 0u64;
         let mut cancelled = false;
         let mut source_parts: Vec<&str> = Vec::new();
         let mut truncated = false;
 
         if all_indexed
-            && self
-                .index
-                .locations()
+            && locations
                 .iter()
                 .all(|location| !location.enabled || !location.exists)
         {
@@ -938,21 +951,27 @@ impl SearchService {
                 Ok((found, found_total)) => {
                     // Offline/disabled roots keep their metadata in the index but
                     // are hidden from active search results until they reconnect.
-                    let online_roots: Vec<String> = locations
+                    let online_roots: Vec<(String, String)> = locations
                         .iter()
                         .filter(|location| location.enabled && location.exists)
-                        .map(|location| path_key(&location.path))
+                        .map(|location| {
+                            let key = path_key(&location.path);
+                            let prefix = if key.ends_with('/') {
+                                key.clone()
+                            } else {
+                                format!("{key}/")
+                            };
+                            (key, prefix)
+                        })
                         .collect();
                     let belongs_to_online = |path: &str| {
                         if locations.is_empty() {
                             return true;
                         }
                         let key = path_key(path);
-                        online_roots.iter().any(|root| {
-                            key == *root
-                                || key.starts_with(&format!("{root}/"))
-                                || (root.ends_with('/') && key.starts_with(root.as_str()))
-                        })
+                        online_roots
+                            .iter()
+                            .any(|(root, prefix)| key == *root || key.starts_with(prefix.as_str()))
                     };
                     let before = found.len();
                     let visible: Vec<SearchResultItem> = found
@@ -960,6 +979,7 @@ impl SearchService {
                         .filter(|item| belongs_to_online(&item.path))
                         .collect();
                     let hidden_count = before.saturating_sub(visible.len());
+                    indexed_scanned += found_total as u64;
                     total += found_total.saturating_sub(hidden_count);
                     truncated = truncated || (found_total > visible.len() && live_roots.is_empty());
                     items.extend(visible);
@@ -1051,10 +1071,9 @@ impl SearchService {
             items.extend(outcome.items);
         }
         if all_indexed || !indexed_roots.is_empty() {
-            // Scanned approximation: index has no per-query scan count; report
-            // the indexed row count for progress-like reporting in tests/UI.
-            let (files, _, _) = self.index.stats();
-            scanned += files;
+            // Scanned approximation: report matched indexed rows instead of
+            // running an extra full-index COUNT(*) on every search.
+            scanned += indexed_scanned;
         }
         if !live_roots.is_empty() && !indexed_roots.is_empty() {
             // Mixed: dedupe and sort the combined set.
@@ -1475,9 +1494,11 @@ fn crawl_options(
         include_hidden: false,
         include_system: false,
         power_saving: settings.search.battery_aware,
-        batch_size: 256,
+        batch_size: 512,
     }
 }
+
+const METADATA_CACHE_BATCH: usize = 512;
 
 fn attachment_flags(path: &Path, is_dir: bool) -> (bool, bool) {
     #[cfg(windows)]
@@ -1500,10 +1521,12 @@ fn attachment_flags(path: &Path, is_dir: bool) -> (bool, bool) {
     (hidden, false)
 }
 
-fn metadata_for_path(
+fn metadata_for_path_with(
     content: &ContentStore,
     path: &Path,
     meta: &std::fs::Metadata,
+    identity_key: Option<&str>,
+    pending: Option<&Mutex<Vec<MetadataCacheEntry>>>,
 ) -> ExtractedMetadata {
     let path_str = path.to_string_lossy().to_string();
     let modified_ms = meta
@@ -1516,13 +1539,55 @@ fn metadata_for_path(
         return cached;
     }
     let extracted = extract_file(path);
-    content.store_metadata(&path_str, modified_ms, size, &extracted);
+    let identity = identity_key
+        .map(ToString::to_string)
+        .unwrap_or_else(|| identity_for_path(&path_str).key);
+    let entry = MetadataCacheEntry {
+        path: path_str,
+        identity_key: identity,
+        modified_ms,
+        size,
+        metadata: extracted.clone(),
+    };
+    match pending {
+        Some(pending) => {
+            let batch = {
+                let mut buffer = pending.lock();
+                buffer.push(entry);
+                if buffer.len() >= METADATA_CACHE_BATCH {
+                    Some(std::mem::take(&mut *buffer))
+                } else {
+                    None
+                }
+            };
+            if let Some(batch) = batch {
+                content.store_metadata_batch(&batch);
+            }
+        }
+        None => content.store_metadata_batch(std::slice::from_ref(&entry)),
+    }
     extracted
+}
+
+fn metadata_for_path(
+    content: &ContentStore,
+    path: &Path,
+    meta: &std::fs::Metadata,
+) -> ExtractedMetadata {
+    metadata_for_path_with(content, path, meta, None, None)
+}
+
+fn flush_pending_metadata(content: &ContentStore, pending: &Mutex<Vec<MetadataCacheEntry>>) {
+    let batch = std::mem::take(&mut *pending.lock());
+    if !batch.is_empty() {
+        content.store_metadata_batch(&batch);
+    }
 }
 
 fn make_crawl_enrich(
     content: Arc<ContentStore>,
     snapshot: Arc<HashMap<String, (Vec<String>, String)>>,
+    pending: Option<Arc<Mutex<Vec<MetadataCacheEntry>>>>,
 ) -> impl Fn(&Path, &std::fs::Metadata, bool) -> CrawlEnrichment {
     move |path, meta, is_dir| {
         let key_string = path.to_string_lossy().to_string();
@@ -1535,8 +1600,15 @@ fn make_crawl_enrich(
         let metadata = if is_dir {
             ExtractedMetadata::default()
         } else {
-            metadata_for_path(&content, path, meta)
+            metadata_for_path_with(
+                &content,
+                path,
+                meta,
+                Some(&identity.key),
+                pending.as_deref(),
+            )
         };
+        let mime = metadata.mime.clone();
         let metadata_json = serde_json::to_string(&metadata).unwrap_or_else(|_| "{}".into());
         let (hidden, system) = attachment_flags(path, is_dir);
         CrawlEnrichment {
@@ -1544,6 +1616,7 @@ fn make_crawl_enrich(
             tags,
             comment,
             metadata_json,
+            mime,
             hidden,
             system,
             hidden_known: true,
@@ -1571,7 +1644,8 @@ fn index_single_file(
         .get(&key_string)
         .cloned()
         .unwrap_or_else(|| (Vec::new(), String::new()));
-    let metadata = metadata_for_path(content, path, &meta);
+    let identity_key = identity_for_path(&path_string).key;
+    let metadata = metadata_for_path_with(content, path, &meta, Some(&identity_key), None);
     let metadata_json = serde_json::to_string(&metadata).unwrap_or_else(|_| "{}".into());
     let mime = metadata.mime.clone();
     let kind = kestrel_search::classify_kind(&name, mime.as_deref(), false).to_string();
@@ -1597,7 +1671,7 @@ fn index_single_file(
         .map(|duration| duration.as_millis() as i64);
     Some(IndexedFile {
         location_key: path_key(location_path),
-        identity_key: identity_for_path(&path_string).key,
+        identity_key,
         path: path_string,
         name,
         folder,
@@ -1712,7 +1786,12 @@ fn run_index_job(service: &Arc<SearchService>, command: &WorkerCommand) {
             continue;
         }
         let snapshot = Arc::new(service.content.search_snapshot());
-        let enrich = make_crawl_enrich(Arc::clone(&service.content), snapshot);
+        let pending_metadata = Arc::new(Mutex::new(Vec::new()));
+        let enrich = make_crawl_enrich(
+            Arc::clone(&service.content),
+            snapshot,
+            Some(Arc::clone(&pending_metadata)),
+        );
         let service_for_progress = Arc::clone(service);
         let location_label = location.path.clone();
         let on_progress = move |progress: kestrel_search::CrawlProgress| {
@@ -1747,6 +1826,7 @@ fn run_index_job(service: &Arc<SearchService>, command: &WorkerCommand) {
             Some(&service.paths),
         );
         let outcome = crawl_and_index(&service.index, &options, &callbacks);
+        flush_pending_metadata(&service.content, &pending_metadata);
         any_indexed = any_indexed || outcome.indexed > 0;
         if outcome.cancelled {
             break;
@@ -1798,7 +1878,7 @@ mod tests {
         let mut settings = store.get();
         settings.search.indexed_locations =
             vec![root.join("indexed").to_string_lossy().to_string()];
-        let _ = store.update(settings);
+        store.update(settings).expect("update settings");
         std::fs::create_dir_all(root.join("indexed")).unwrap();
         let service = SearchService::new(paths.clone(), Arc::clone(&store), Arc::clone(&content));
         (service, store, content, paths)

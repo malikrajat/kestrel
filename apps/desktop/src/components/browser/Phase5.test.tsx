@@ -318,8 +318,21 @@ describe("Phase 5 file operations, Trash, undo and Job Center", () => {
     expect(within(errorDialog).getByText(/Simulated access denied/)).toBeInTheDocument();
     await user.click(within(errorDialog).getByTestId("error-retry-elevated"));
     const elevationConfirm = await screen.findByTestId("elevate-confirm");
+    expect(
+      within(elevationConfirm).getByText("Administrator permission required"),
+    ).toBeInTheDocument();
     expect(within(elevationConfirm).getByText(/administrator privileges/)).toBeInTheDocument();
-    await user.click(within(elevationConfirm).getByTestId("elevate-confirm-button"));
+    expect(within(elevationConfirm).getByTestId("elevate-item")).toHaveTextContent(/notes\.txt/);
+    expect(
+      within(elevationConfirm).getByText(/Kestrel never stores your password or credentials/i),
+    ).toBeInTheDocument();
+    // Cancel leaves the unresolved error prompt untouched; nothing is elevated.
+    await user.click(within(elevationConfirm).getByTestId("elevate-cancel-button"));
+    await waitFor(() => expect(screen.queryByTestId("elevate-confirm")).not.toBeInTheDocument());
+    expect(within(errorDialog).getByTestId("error-retry-elevated")).toBeInTheDocument();
+    await user.click(within(errorDialog).getByTestId("error-retry-elevated"));
+    const elevationAgain = await screen.findByTestId("elevate-confirm");
+    await user.click(within(elevationAgain).getByTestId("elevate-confirm-button"));
     // Retry succeeds and then hits the normal folder conflict prompt.
     const conflict = await screen.findByTestId("conflict-dialog");
     await user.click(within(conflict).getByTestId("conflict-skip"));
@@ -336,6 +349,71 @@ describe("Phase 5 file operations, Trash, undo and Job Center", () => {
     expect(failed.failedItems).toBe(1);
     expect(failed.summary?.errors[0]?.code).toBe("DISK_FULL");
     expect(failed.canRetryFailed).toBe(true);
+  });
+
+  it("opens the administrator confirmation from the Job Center and cancels without elevating", async () => {
+    const user = userEvent.setup();
+    await renderApp();
+    const failedJob: OperationJob = {
+      id: "job-elevate-from-center",
+      kind: "copy",
+      origin: "user",
+      status: "completedWithErrors",
+      sources: ["C:\\Locked\\report.txt"],
+      destination: "C:\\Program Files\\Kestrel",
+      createdAt: Date.now() - 10_000,
+      finishedAt: Date.now(),
+      items: [
+        {
+          id: "item-1",
+          source: "C:\\Locked\\report.txt",
+          destination: "C:\\Program Files\\Kestrel\\report.txt",
+          name: "report.txt",
+          kind: "file",
+          status: "failed",
+          bytesTotal: 128,
+          bytesDone: 0,
+        },
+      ],
+      totalItems: 1,
+      completedItems: 0,
+      skippedItems: 0,
+      failedItems: 1,
+      bytesTotal: 128,
+      bytesDone: 0,
+      bytesPerSec: 0,
+      summary: {
+        completed: 0,
+        skipped: 0,
+        failed: 1,
+        cancelled: false,
+        errors: [
+          {
+            path: "C:\\Locked\\report.txt",
+            destination: "C:\\Program Files\\Kestrel\\report.txt",
+            code: "ACCESS_DENIED",
+            message: "Access is denied.",
+            retryable: true,
+          },
+        ],
+      },
+      undoable: false,
+      canRetryFailed: true,
+    };
+    act(() => {
+      useOperationsStore.setState({ jobs: [failedJob], jobCenterOpen: true });
+    });
+    const center = await screen.findByTestId("job-center");
+    await user.click(within(center).getByTestId("job-retry-elevated"));
+    const confirm = await screen.findByTestId("elevate-confirm");
+    expect(within(confirm).getByText("Administrator permission required")).toBeInTheDocument();
+    expect(within(confirm).getByTestId("elevate-item")).toHaveTextContent(/report\.txt/);
+    expect(within(confirm).getByTestId("elevate-location")).toHaveTextContent(/Program Files/);
+    expect(within(confirm).getByText("Copy 1 item(s)")).toBeInTheDocument();
+    await user.click(within(confirm).getByTestId("elevate-cancel-button"));
+    await waitFor(() => expect(screen.queryByTestId("elevate-confirm")).not.toBeInTheDocument());
+    expect(screen.getByTestId("job-center")).toBeInTheDocument();
+    expect(useOperationsStore.getState().pendingElevation).toBeNull();
   });
 
   it("shows the Trash view, restores items, deletes permanently and empties Trash", async () => {

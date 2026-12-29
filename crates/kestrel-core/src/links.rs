@@ -275,44 +275,7 @@ pub fn path_to_file_url(path: &Path) -> String {
 /// Converts a `file://` URL back to a local path. Returns `None` for invalid or
 /// non-file URLs.
 pub fn file_url_to_path(url: &str) -> Option<PathBuf> {
-    let rest = url.strip_prefix("file://")?;
-    // Reject authorities other than empty/localhost.
-    let path_part = if let Some(after) = rest.strip_prefix("localhost/") {
-        format!("/{after}")
-    } else if rest.starts_with('/') {
-        rest.to_string()
-    } else {
-        return None;
-    };
-    let mut bytes = Vec::with_capacity(path_part.len());
-    let raw = path_part.as_bytes();
-    let mut index = 0;
-    while index < raw.len() {
-        if raw[index] == b'%' {
-            if index + 2 >= raw.len() {
-                return None;
-            }
-            let hi = (raw[index + 1] as char).to_digit(16)?;
-            let lo = (raw[index + 2] as char).to_digit(16)?;
-            bytes.push(((hi << 4) | lo) as u8);
-            index += 3;
-        } else if raw[index] == 0 {
-            return None;
-        } else {
-            bytes.push(raw[index]);
-            index += 1;
-        }
-    }
-    let decoded = String::from_utf8(bytes).ok()?;
-    if decoded.is_empty() || decoded.contains('\0') {
-        return None;
-    }
-    // Windows drive letter (`/C:/...` -> `C:\...`).
-    let bytes = decoded.as_bytes();
-    if cfg!(windows) && bytes.len() >= 3 && bytes[0] == b'/' && bytes[2] == b':' {
-        return Some(PathBuf::from(decoded[1..].replace('/', "\\")));
-    }
-    Some(PathBuf::from(decoded))
+    crate::file_uri::file_uri_to_local_path(url).map(PathBuf::from)
 }
 
 /// Default generated file name conventions (item 11.06).

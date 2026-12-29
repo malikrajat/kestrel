@@ -1,9 +1,6 @@
 // The harness implements the WAI-ARIA grid pattern on purpose: one focusable
 // scroll container owns keyboard navigation (roving focus/aria-selected) while
 // virtualized rows/cells are rendered as lightweight divs for 100k-item perf.
-// biome-ignore-all lint/a11y/useSemanticElements: virtualized ARIA grid cannot be expressed with native table semantics at 100k rows
-// biome-ignore-all lint/a11y/useFocusableInteractive: the grid container is the single tab stop; rows/cells are managed via aria-activedescendant-style selection
-// biome-ignore-all lint/a11y/useKeyWithClickEvents: keyboard navigation is handled by the focusable grid container; click is a pointer convenience
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GaugeIcon, PlayIcon, StopIcon } from "@/components/icons";
@@ -80,6 +77,7 @@ const SyntheticRow = memo(function SyntheticRow({
   onSelect: (index: number) => void;
 }) {
   return (
+    // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useKeyWithClickEvents lint/a11y/useSemanticElements: focusable container owns keyboard navigation; keyboard navigation lives on the container
     <div
       role="row"
       aria-rowindex={index + 1}
@@ -123,6 +121,7 @@ const SyntheticTileRow = memo(function SyntheticTileRow({
 }) {
   const rowItems = tiles.slice(startIndex, startIndex + columns);
   return (
+    // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useSemanticElements: focusable container owns keyboard navigation
     <div
       role="row"
       aria-rowindex={rowIndex + 1}
@@ -138,6 +137,7 @@ const SyntheticTileRow = memo(function SyntheticTileRow({
         const index = startIndex + columnIndex;
         const isSelected = index === selected;
         return (
+          // biome-ignore lint/a11y/useFocusableInteractive lint/a11y/useKeyWithClickEvents lint/a11y/useSemanticElements: focusable container owns keyboard navigation; keyboard navigation lives on the container
           <div
             key={item.id}
             role="gridcell"
@@ -374,6 +374,7 @@ export function VirtualizationHarness() {
           <GaugeIcon size={16} className="text-[var(--accent)]" />
           <h1 className="text-[length:var(--text-base)] font-semibold">{t("harness.title")}</h1>
         </div>
+        {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
         <div
           role="group"
           aria-label={t("harness.modeLabel")}
@@ -478,6 +479,7 @@ export function VirtualizationHarness() {
           onKeyDown={handleKeyDown}
           className="min-h-0 flex-1 bg-[var(--bg-content)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]"
         >
+          {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
           <div
             role="rowgroup"
             className="relative w-full"
@@ -515,6 +517,7 @@ export function VirtualizationHarness() {
           onKeyDown={handleKeyDown}
           className="min-h-0 flex-1 bg-[var(--bg-content)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]"
         >
+          {/* biome-ignore lint/a11y/useSemanticElements: custom WAI-ARIA widget semantics */}
           <div
             role="rowgroup"
             className="relative w-full"

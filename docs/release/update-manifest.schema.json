@@ -1,9 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://updates.kestrel.invalid/schemas/update-manifest-v1.json",
-  "title": "Kestrel signed update manifest (Phase 1 hook; finalized in Phase 13)",
+  "title": "Kestrel signed update manifest (Phase 13.09)",
   "type": "object",
-  "required": ["schemaVersion", "version", "channel", "publishedAt", "notes", "platforms"],
+  "required": [
+    "schemaVersion",
+    "version",
+    "channel",
+    "publishedAt",
+    "notes",
+    "platforms",
+    "manifestSignature"
+  ],
   "additionalProperties": false,
   "properties": {
     "schemaVersion": { "const": 1 },
@@ -18,7 +26,10 @@
     "rollbackFrom": { "type": "array", "items": { "type": "string" } },
     "platforms": {
       "type": "object",
-      "required": ["windows-x86_64", "linux-x86_64"],
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^(windows|linux)-(x86_64|aarch64)$|^macos-(universal|x86_64|aarch64)$"
+      },
       "additionalProperties": {
         "type": "object",
         "required": ["url", "signature", "sizeBytes", "sha256"],
@@ -27,7 +38,8 @@
           "url": { "type": "string", "format": "uri", "pattern": "^https://" },
           "signature": {
             "type": "string",
-            "description": "Detached signature over the artifact (Tauri updater/minisign-compatible, verified before install)"
+            "pattern": "^[A-Za-z0-9+/]{86}==$",
+            "description": "Base64 Ed25519 signature over the raw 32-byte SHA-256 digest of the artifact (verified before install; emitted by scripts/update-manifest.mjs and checked by apps/desktop/src-tauri/src/update_signing.rs)"
           },
           "sizeBytes": { "type": "integer", "minimum": 1 },
           "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
@@ -36,7 +48,8 @@
     },
     "manifestSignature": {
       "type": "string",
-      "description": "Detached signature over the canonical manifest body (excluding this field); verified before parsing updates"
+      "pattern": "^[A-Za-z0-9+/]{86}==$",
+      "description": "Base64 Ed25519 signature over the canonical manifest body (all fields except manifestSignature; compact JSON with lexicographically sorted object keys). When Kestrel is built with KESTREL_UPDATE_PUBLIC_KEY, update checks reject releases with a missing or invalid manifest."
     }
   }
 }
